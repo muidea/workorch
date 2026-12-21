@@ -81,7 +81,7 @@ class SemanticProofContractTest(unittest.TestCase):
         authority = copy.deepcopy(self.authority)
         seed = authority.pop("definitionSeed")
         semantic_prompt = (
-            "### C3.semantic-shared-files\n" + json.dumps({"definitionSeed": seed}) +
+            "### C3.runtime-shared-files\n" + json.dumps({"definitionSeed": seed}) +
             "\n### C3.semantic-authority\n" + json.dumps(authority)
         )
         self.assertEqual(
@@ -89,8 +89,8 @@ class SemanticProofContractTest(unittest.TestCase):
             "seed",
         )
         runtime_prompt = (
-            '### C3.runtime-shared-context\n{"requiredState":"need_assessment"}\n'
-            '### C3.runtime-authority\n{"context":{"focus":{"id":"f1","coverageWorkItemIds":["cwi-001"],"coverageEvidenceBindings":[]}},"outputContract":{"operationContracts":[{"kind":"assessment/produce","allowedOperationFields":["kind","parameters"]}]}}\n'
+            '### C3.runtime-shared-files\n{"workspaceId":"ws","runId":"run"}\n'
+            '### C3.runtime-authority\n{"context":{"requiredState":"need_assessment","focus":{"id":"f1","coverageWorkItemIds":["cwi-001"],"coverageEvidenceBindings":[]}},"outputContract":{"operationContracts":[{"kind":"assessment/produce","allowedOperationFields":["kind","parameters"]}]}}\n'
             '### C4.execution-tail\n{"latestAcceptedEvidence":[{"coverageWorkItemIds":["cwi-001"],"evidenceRefs":["workorch://mcp"]}]}'
         )
         assessment = decision_payload(runtime_prompt, "mcp-test")

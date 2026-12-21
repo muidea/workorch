@@ -397,12 +397,12 @@ func TestSemanticSharedFilesAlignPrefixAcrossCoverageOrderAndProofBatch(t *testi
 			t.Fatalf("request %d prompt_cache_key = %q, want single shared key %q", i, key, cacheKey)
 		}
 		if i > 0 {
-			_, auth, _, _, err := parseRuntimeSemanticC3FromPrompt(p.PromptContext)
+			_, _, _, _, err := parseRuntimeSemanticC3FromPrompt(p.PromptContext)
 			if err != nil {
 				t.Fatalf("unmarshal C3 request %d: %v", i, err)
 			}
-			if len(auth.Schema) == 0 || !strings.Contains(string(auth.Schema), `"validationInputReview"`) {
-				t.Fatalf("request %d omitted intact C3.schema", i)
+			if len(p.Schema) == 0 || !strings.Contains(p.Schema, `"validationInputReview"`) {
+				t.Fatalf("request %d omitted intact ProviderRequest.Schema", i)
 			}
 		}
 	}
@@ -496,7 +496,7 @@ func TestSemanticSharedFilesAlignPrefixAcrossCoverageOrderAndProofBatch(t *testi
 			cloned.PromptContext.Sections[3].Content = string(sharedMap.marshal(t))
 			cloned.PromptContext.Sections[4].Content = string(authMap.marshal(t))
 
-			_, _, unmarshalErr := unmarshalRuntimeSemanticC3([]byte(cloned.PromptContext.Sections[3].Content), []byte(cloned.PromptContext.Sections[4].Content))
+			_, _, unmarshalErr := unmarshalRuntimeSemanticC3([]byte(cloned.PromptContext.Sections[3].Content), []byte(cloned.PromptContext.Sections[4].Content), requests[2].SemanticContext.ModifiedTargetOrder)
 			integrityErr := validateRuntimeSemanticContextIntegrity(
 				requests[2].SemanticContext, requests[2].SemanticManifest, requests[2].CandidateAttempt,
 				requests[2].SemanticCorrectionObservation, requests[2].SemanticCorrectionDirective,
@@ -834,7 +834,7 @@ func TestNeedAssessmentChangeReviewInC3AlignsPrefixAcrossConsecutiveAssessments(
 			t.Fatalf("consecutive assessments drifted C%d", i)
 		}
 	}
-	if p1.PromptContext.Sections[0].Content != runtimeCandidateContractCatalogCurrent() {
+	if p1.PromptContext.Sections[0].Content != runtimeContractCatalog() {
 		t.Fatal("C0 modified unexpectedly")
 	}
 	if p1.ContextBudget.CachePlan.StablePrefixHash != p2.ContextBudget.CachePlan.StablePrefixHash {
@@ -883,7 +883,7 @@ func TestNeedAssessmentChangeReviewInC3AlignsPrefixAcrossConsecutiveAssessments(
 	}
 
 	mC3 := runtimeProviderContextSectionMetrics(p1.PromptContext.Sections[3], p1.PromptContext)
-	if mC3.LocalReferences != len(shared1.ChangeReview.BaselineRefs)+len(shared1.ChangeReview.ValueRefs) || mC3.LocalReferences == 0 || mC3.ExpandedBytes <= mC3.BodyBytes {
+	if mC3.LocalReferences != len(shared1.ChangeReview.FileRefs)+len(shared1.ChangeReview.BaselineRefs)+len(shared1.ChangeReview.ValueRefs) || mC3.LocalReferences == 0 || mC3.ExpandedBytes <= mC3.BodyBytes {
 		t.Fatalf("unexpected C3 shared-context metrics: %+v", mC3)
 	}
 	mC4 := runtimeProviderContextSectionMetrics(p1.PromptContext.Sections[5], p1.PromptContext)
@@ -1386,8 +1386,17 @@ func TestNeedStateChangeSharedFilesMoveLargeInputsOutOfAuthorityAndKeepFreeze(t 
 	if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &shared); err != nil {
 		t.Fatal(err)
 	}
-	if shared.SharedFileReferenceRule != runtimeCandidateSharedFileReferenceRule || len(shared.SharedFiles) != 1 || shared.SharedFiles[0].TargetRef != genFile.TargetRef {
-		t.Fatalf("C3.runtime-shared-context must contain only stable corpus sharedFiles: rule=%q files=%+v", shared.SharedFileReferenceRule, shared.SharedFiles)
+	if shared.SharedFileReferenceRule != runtimeSharedFileReferenceRule || len(shared.SharedFiles) < 1 {
+		t.Fatalf("C3.runtime-shared-files must contain stability-tiered sharedFiles: rule=%q files=%+v", shared.SharedFileReferenceRule, shared.SharedFiles)
+	}
+	foundGen := false
+	for _, sf := range shared.SharedFiles {
+		if sf.TargetRef == genFile.TargetRef {
+			foundGen = true
+		}
+	}
+	if !foundGen {
+		t.Fatalf("C3.runtime-shared-files missing generation corpus %s: %+v", genFile.TargetRef, shared.SharedFiles)
 	}
 
 	var auth struct {
@@ -1402,8 +1411,8 @@ func TestNeedStateChangeSharedFilesMoveLargeInputsOutOfAuthorityAndKeepFreeze(t 
 		t.Fatalf("generation corpus content in C3.runtime-authority.context not deduplicated into sharedFiles: %+v", auth.Context.ValidationGenerationContexts)
 	}
 	projRev := auth.OutputContract.OperationContracts[0].InputRevision
-	if projRev == nil || len(projRev.FileRefs) != 0 || projRev.Binding.InputReview.Files[0].Content != largeBody {
-		t.Fatalf("volatile target inputRevision body must stay inline in C3.runtime-authority: %+v", projRev)
+	if projRev == nil || len(projRev.FileRefs) != 1 || projRev.Binding.InputReview.Files[0].Content != "" {
+		t.Fatalf("inputRevision body must deduplicate via C3.runtime-shared-files.sharedFiles: %+v", projRev)
 	}
 
 	// Editing the active target file in GenerationContext.Files must keep C3.runtime-shared-context byte-identical.
@@ -1422,6 +1431,7 @@ func TestNeedStateChangeSharedFilesMoveLargeInputsOutOfAuthorityAndKeepFreeze(t 
 			}
 		}
 		editedCtx.Resources.OperationAdmissibilities = cats
+		editedCtx.ModifiedTargetOrder = []string{targetRef}
 		editedReq := req
 		editedReq.CandidateContext = editedCtx
 		rendered, renderErr := runtimeProviderRequest(editedReq)
@@ -1432,24 +1442,39 @@ func TestNeedStateChangeSharedFilesMoveLargeInputsOutOfAuthorityAndKeepFreeze(t 
 	}
 	editedP1 := renderWithVolatileCorpus("package validation\n// edit v1\n")
 	editedP2 := renderWithVolatileCorpus("package validation\n// edit v2\n")
-	if editedP1.PromptContext.Sections[3].Content != p.PromptContext.Sections[3].Content ||
-		editedP2.PromptContext.Sections[3].Content != p.PromptContext.Sections[3].Content {
-		t.Fatalf("editing active target file mutated C3.runtime-shared-context")
+	var baseShared, editShared1, editShared2 runtimeCandidateSharedContextProjection
+	if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &baseShared); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(editedP1.PromptContext.Sections[3].Content), &editShared1); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(editedP2.PromptContext.Sections[3].Content), &editShared2); err != nil {
+		t.Fatal(err)
+	}
+	// Tier-0 unmodified corpus file stays first and byte-identical while the edited target sits at tier=1 tail.
+	if len(editShared1.SharedFiles) < 2 || len(editShared2.SharedFiles) < 2 ||
+		editShared1.SharedFiles[0].TargetRef != genFile.TargetRef ||
+		editShared2.SharedFiles[0].TargetRef != genFile.TargetRef ||
+		editShared1.SharedFiles[0] != editShared2.SharedFiles[0] ||
+		editShared1.SharedFiles[len(editShared1.SharedFiles)-1].TargetRef != targetRef ||
+		editShared2.SharedFiles[len(editShared2.SharedFiles)-1].TargetRef != targetRef {
+		t.Fatalf("stability-tiered ordering broken across active target edits: base=%d e1=%+v e2=%+v", len(baseShared.SharedFiles), editShared1.SharedFiles, editShared2.SharedFiles)
 	}
 
 	var tail runtimeCandidateExecutionTailProjection
 	if err := json.Unmarshal([]byte(p.PromptContext.Sections[5].Content), &tail); err != nil {
 		t.Fatal(err)
 	}
-	if len(tail.WorkFileRefs) != 0 || tail.ImplementationWorkContent.Snapshots[0].Content != largeBody {
-		t.Fatalf("volatile edit target in C4 must not enter C3.sharedFiles: %+v", tail.WorkFileRefs)
+	if len(tail.WorkFileRefs) != 1 || tail.ImplementationWorkContent.Snapshots[0].Content != "" {
+		t.Fatalf("workFileRefs must deduplicate exact target snapshot via C3.runtime-shared-files.sharedFiles: %+v", tail.WorkFileRefs)
 	}
 
 	mShared := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[3], p.PromptContext)
 	mAuth := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[4], p.PromptContext)
 	mTail := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[5], p.PromptContext)
-	if mShared.LocalReferences != 0 || mAuth.LocalReferences != 1 || mTail.LocalReferences != 0 ||
-		mAuth.ExpandedBytes <= mAuth.BodyBytes {
+	if mShared.LocalReferences != 0 || mAuth.LocalReferences != 2 || mTail.LocalReferences != 1 ||
+		mAuth.ExpandedBytes <= mAuth.BodyBytes || mTail.ExpandedBytes <= mTail.BodyBytes {
 		t.Fatalf("unexpected section metrics: shared=%+v auth=%+v tail=%+v", mShared, mAuth, mTail)
 	}
 
@@ -1533,91 +1558,8 @@ func TestNeedStateChangeSharedFilesMoveLargeInputsOutOfAuthorityAndKeepFreeze(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(assessPrompt.PromptContext.Sections[3].Content, `"sharedFiles"`) || strings.Contains(assessPrompt.PromptContext.Sections[3].Content, `"sharedFileReferenceRule"`) {
-		t.Fatalf("need_assessment C3.runtime-shared-context unexpectedly included sharedFiles metadata: %s", assessPrompt.PromptContext.Sections[3].Content)
-	}
-}
-
-func TestVolatileEditTargetSetExcludesSequenceExactTargetsAndInputRevisionTargetsFromSharedFiles(t *testing.T) {
-	stableCorpus := makeTestReviewFile("pkg/stable_helper.go", strings.Repeat("package pkg\nfunc StableHelper() {}\n", 20))
-	activeTarget := "pkg/active_edit.go"
-	bodyV1 := strings.Repeat("package pkg\nfunc ActiveV1() {}\n", 20)
-	bodyV2 := strings.Repeat("package pkg\nfunc ActiveV2() {}\n", 20)
-
-	cases := []struct {
-		name  string
-		setup func(*runtimecontract.RuntimeCandidateContext, *runtimecontract.RuntimeCandidateContractManifest)
-	}{
-		{
-			name: "RequiredOperationSequence.TargetRef",
-			setup: func(_ *runtimecontract.RuntimeCandidateContext, m *runtimecontract.RuntimeCandidateContractManifest) {
-				m.RequiredOperationSequence = []runtimecontract.RuntimeRequiredOperationVariant{{
-					RequirementID: "req-1", Kind: runtimecontract.StepKindFileEdit, TargetRef: activeTarget,
-				}}
-			},
-		},
-		{
-			name: "Operation.Target.ExactTargetRefs",
-			setup: func(_ *runtimecontract.RuntimeCandidateContext, m *runtimecontract.RuntimeCandidateContractManifest) {
-				m.Operations = []runtimecontract.RuntimeCandidateOperationManifest{{
-					Kind:   runtimecontract.StepKindFileEdit,
-					Target: runtimecontract.RuntimeOperationTargetAuthorization{ExactTargetRefs: []string{activeTarget}},
-				}}
-			},
-		},
-		{
-			name: "Operation.InputRevision.InputTargetRefs",
-			setup: func(_ *runtimecontract.RuntimeCandidateContext, m *runtimecontract.RuntimeCandidateContractManifest) {
-				m.Operations = []runtimecontract.RuntimeCandidateOperationManifest{{
-					Kind: runtimecontract.StepKindFileEdit,
-					InputRevision: &runtimecontract.RuntimeValidationInputRevision{
-						InputTargetRefs: []string{activeTarget},
-					},
-				}}
-			},
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			renderShared := func(activeBody string) string {
-				f := makeTestReviewFile(activeTarget, activeBody)
-				c := runtimecontract.RuntimeCandidateContext{
-					RequiredState: runtimecontract.ConvergenceStateNeedStateChange,
-				}
-				var m runtimecontract.RuntimeCandidateContractManifest
-				tc.setup(&c, &m)
-
-				targets := runtimeCandidateVolatileEditTargetSet(c, m)
-				if _, ok := targets[activeTarget]; !ok {
-					t.Fatalf("expected %s to populate volatile edit target %q, got %v", tc.name, activeTarget, targets)
-				}
-				shared := runtimeCandidateSharedContextProjection{}
-				volatile := runtimeCandidateVolatileContextProjection{
-					ValidationGenerationContexts: []runtimeValidationGenerationContextProjection{{
-						OwnerModuleID:      runtimecontract.RuntimeModuleShell,
-						ValidationRecipeID: "recipe-1",
-						Context: &runtimecontract.RuntimeValidationGenerationContext{
-							Files: []runtimecontract.RuntimeValidationInputReviewFile{stableCorpus, f},
-						},
-					}},
-				}
-				compactRuntimeCandidateSharedFiles(&shared, &volatile, nil, targets)
-				if len(shared.SharedFiles) != 1 || shared.SharedFiles[0].TargetRef != stableCorpus.TargetRef {
-					t.Fatalf("expected only stable corpus in C3.sharedFiles, got %+v", shared.SharedFiles)
-				}
-				raw, err := json.Marshal(shared)
-				if err != nil {
-					t.Fatal(err)
-				}
-				return string(raw)
-			}
-			first := renderShared(bodyV1)
-			second := renderShared(bodyV2)
-			if first != second {
-				t.Fatalf("mutating %s target altered C3.runtime-shared-context: %s vs %s", tc.name, first, second)
-			}
-		})
+	if !strings.Contains(assessPrompt.PromptContext.Sections[3].Content, `"sharedFiles"`) || !strings.Contains(assessPrompt.PromptContext.Sections[3].Content, `"sharedFileReferenceRule"`) {
+		t.Fatalf("need_assessment C3.runtime-shared-files did not hoist changeReview.current into sharedFiles: %s", assessPrompt.PromptContext.Sections[3].Content)
 	}
 }
 
@@ -1625,8 +1567,7 @@ func TestNeedStateChangeHoistsReadOnlyWorkSnapshotsAndKeepsSharedContextStable(t
 	t.Parallel()
 	r1, p1, _ := candidateBodyReferenceFixture(t, false)
 	// Add a second read-only snapshot in Resources.TargetSnapshots within OwnerScopeTargetRefs
-	// (matching real need_state_change requests where OwnerScopeTargetRefs is workspace-wide
-	// while RequiredOperationSequence / InputRevision identify active edit targets).
+	// (matching real need_state_change requests where OwnerScopeTargetRefs is workspace-wide).
 	extraReadOnly := strings.Repeat("package readonly\nfunc ExtraReadOnly() {}\n", 150)
 	extraHash := runtimecontract.RuntimeValidationInputContentHash(extraReadOnly)
 	r1.CandidateManifest.Operations[0].Target = runtimecontract.RuntimeOperationTargetAuthorization{
@@ -1652,6 +1593,7 @@ func TestNeedStateChangeHoistsReadOnlyWorkSnapshotsAndKeepsSharedContextStable(t
 		budget   *llmmodels.ProviderContextBudget
 	}) {
 		c := r1.CandidateContext.Normalized()
+		c.ModifiedTargetOrder = []string{"work-only"}
 		m := r1.CandidateManifest.Normalized()
 		// Mutate the active edit target ("work-only") across rounds.
 		for i := range c.ImplementationWorkContent.Snapshots {
@@ -1673,7 +1615,7 @@ func TestNeedStateChangeHoistsReadOnlyWorkSnapshotsAndKeepsSharedContextStable(t
 			}},
 		}
 		tail := buildRuntimeCandidateExecutionTailProjection(c, 0, nil, m, nil)
-		compactRuntimeCandidateSharedFiles(&shared, &volatile, &output, runtimeCandidateVolatileEditTargetSet(c, m), &tail)
+		compactRuntimeCandidateSharedFiles(&shared, &volatile, &output, c.ModifiedTargetOrder, &tail)
 		sharedSources := runtimeCandidateSharedFileBodySources(shared.SharedFiles)
 		compactRuntimeCandidateVolatileTargetSnapshots(&volatile, sharedSources)
 		compactRuntimeCandidateFiles(&tail, sharedSources)
@@ -1695,10 +1637,10 @@ func TestNeedStateChangeHoistsReadOnlyWorkSnapshotsAndKeepsSharedContextStable(t
 			t.Fatal(err)
 		}
 		prompt := &llmmodels.PromptContext{Sections: []llmmodels.PromptSection{
-			{ID: "C0.runtime-candidate-contract", Content: p1.PromptContext.Sections[0].Content},
+			{ID: runtimeContractSectionID, Content: p1.PromptContext.Sections[0].Content},
 			{ID: "C1.goal-dod", Content: p1.PromptContext.Sections[1].Content},
 			{ID: "C2.capability-contract", Content: p1.PromptContext.Sections[2].Content},
-			{ID: "C3.runtime-shared-context", Content: string(sharedBytes)},
+			{ID: runtimeSharedFilesSectionID, Content: string(sharedBytes)},
 			{ID: "C3.runtime-authority", Content: string(authBytes)},
 			{ID: "C4.execution-tail", Content: string(tailBytes)},
 		}}
@@ -1716,16 +1658,22 @@ func TestNeedStateChangeHoistsReadOnlyWorkSnapshotsAndKeepsSharedContextStable(t
 	s1 := renderWithActiveBody(strings.Repeat("package work\nfunc Round1() {}\n", 100))
 	s2 := renderWithActiveBody(strings.Repeat("package work\nfunc Round2() {}\n", 100))
 
-	if s1.shared != s2.shared {
-		t.Fatalf("C3.runtime-shared-context changed when active edit target mutated:\n%s\nvs\n%s", s1.shared, s2.shared)
+	if len(s1.sharedFn) != len(s2.sharedFn) || len(s1.sharedFn) < 2 {
+		t.Fatalf("unexpected sharedFiles count across rounds: %d vs %d", len(s1.sharedFn), len(s2.sharedFn))
+	}
+	// Tier 0 unmodified files must come first and remain byte-identical across edits.
+	if s1.sharedFn[len(s1.sharedFn)-1].TargetRef != "work-only" || s2.sharedFn[len(s2.sharedFn)-1].TargetRef != "work-only" {
+		t.Fatalf("expected modified target work-only at tier=1 tail, got %s and %s", s1.sharedFn[len(s1.sharedFn)-1].TargetRef, s2.sharedFn[len(s2.sharedFn)-1].TargetRef)
+	}
+	for i := 0; i < len(s1.sharedFn)-1; i++ {
+		if s1.sharedFn[i] != s2.sharedFn[i] {
+			t.Fatalf("tier=0 unmodified sharedFile %d shifted/changed across edit to work-only: %+v vs %+v", i, s1.sharedFn[i], s2.sharedFn[i])
+		}
 	}
 	foundReadOnly := false
 	for _, f := range s1.sharedFn {
 		if f.TargetRef == "pkg/readonly_extra.go" {
 			foundReadOnly = true
-		}
-		if f.TargetRef == "work-only" || f.TargetRef == "reviewed" {
-			t.Fatalf("active volatile target %q leaked into C3.sharedFiles", f.TargetRef)
 		}
 	}
 	if !foundReadOnly {

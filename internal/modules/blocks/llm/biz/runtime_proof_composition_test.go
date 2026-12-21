@@ -40,9 +40,13 @@ func TestRuntimeProofCompositionV3IsExactProtectedC3Only(t *testing.T) {
 	}
 	projection := mustParseSemanticC3(t, before.PromptContext)
 	reviews := projection.Manifest.ProofObligations[0].ValidationProofRequirement.InputReviews
+	if !strings.Contains(projection.OutputInstruction, "input_review_obligations_common") {
+		t.Fatalf("missing input_review_obligations_common selector: %s", projection.OutputInstruction)
+	}
+	c0 := before.PromptContext.Sections[0].Content
 	for _, rule := range []string{"nonempty set of unique exact declared refs in any order", "Across every check's obligations", "never selectable alternatives"} {
-		if !strings.Contains(projection.OutputInstruction, rule) {
-			t.Fatalf("consumer-set instruction disagrees with unordered unique schema: %s", rule)
+		if !strings.Contains(c0, rule) {
+			t.Fatalf("consumer-set C0 rule disagrees with unordered unique schema: %s", rule)
 		}
 	}
 	if len(reviews[0].ProofResponsibilities) != 5 || reviews[0].ProofResponsibilities[0].ConsumerRef != "validation_input" {
@@ -59,13 +63,13 @@ func TestRuntimeProofCompositionV3IsExactProtectedC3Only(t *testing.T) {
 	if !reflect.DeepEqual(reviews[0].RequiredProofConsumerRefs, runtimecontract.RuntimeValidationProofConsumerRefs(*binding.InputReview)) {
 		t.Fatal("mandatory consumers were left for the model to reconstruct")
 	}
-	if len(reviews) != 1 || !reflect.DeepEqual(reviews[0].LineageAssertions, assertions) || !strings.Contains(projection.OutputInstruction, "NOT existing ACKs") {
+	if len(reviews) != 1 || !reflect.DeepEqual(reviews[0].LineageAssertions, assertions) || !strings.Contains(projection.OutputInstruction, "input_review_obligations_lineage") || !strings.Contains(c0, "NOT existing ACKs") {
 		t.Fatal("v3 scope/rules/observation-only boundary lost")
 	}
-	if strings.Contains(projection.OutputInstruction, "The terminal_owner_operation_receipt uses") || reviews[0].LineageAssertions[1].Rule.TerminalContractRef != runtimecontract.RuntimeTerminalReceiptProofContract {
+	if strings.Contains(projection.OutputInstruction, "input_review_obligations_owner_receipt") || reviews[0].LineageAssertions[1].Rule.TerminalContractRef != runtimecontract.RuntimeTerminalReceiptProofContract {
 		t.Fatal("terminal proof version or original-receipt-only boundary lost")
 	}
-	if !strings.Contains(projection.OutputInstruction, "validationSourceScope/validationSourceId") || !strings.Contains(projection.OutputInstruction, "not existing receipts, snapshots or Results") || reviews[0].LineageAssertions[2].Rule != obligation.LineageAssertions[2] {
+	if !strings.Contains(c0, "validationSourceScope/validationSourceId") || !strings.Contains(c0, "not existing receipts, snapshots or Results") || reviews[0].LineageAssertions[2].Rule != obligation.LineageAssertions[2] {
 		t.Fatal("snapshot obligation/source identity or future-fact boundary lost")
 	}
 	for _, field := range []string{"proofConsumerRefs", "validation_input", "delivery"} {
@@ -233,17 +237,21 @@ func TestRuntimeProofCompositionOptionalValidationInputOnNonBehaviorPostTerminal
 	if !strings.Contains(rev.ProofResponsibilities[0].ReviewResponsibility, "Optional for pure post_terminal_delivery") {
 		t.Fatalf("unexpected validation_input responsibility wording: %s", rev.ProofResponsibilities[0].ReviewResponsibility)
 	}
+	if !strings.Contains(projection.OutputInstruction, "input_review_obligations_optional_val") {
+		t.Fatalf("missing input_review_obligations_optional_val selector: %s", projection.OutputInstruction)
+	}
+	if strings.Contains(projection.OutputInstruction, "input_review_obligations_required_val") {
+		t.Fatal("single non-behavior post-terminal batch unexpectedly selected mandatory behavior rule")
+	}
+	c0Opt := rendered.PromptContext.Sections[0].Content
 	for _, want := range []string{
 		"When validation_input is in allowedProofConsumerRefs but NOT in requiredProofConsumerRefs",
 		"do NOT attach validation_input to a future-artifact obligation",
 		"MUST be judged conflict (never consistent)",
 	} {
-		if !strings.Contains(projection.OutputInstruction, want) {
-			t.Fatalf("outputInstruction missing %q", want)
+		if !strings.Contains(c0Opt, want) {
+			t.Fatalf("C0 contract missing %q", want)
 		}
-	}
-	if strings.Contains(projection.OutputInstruction, "Whenever validation_input is in requiredProofConsumerRefs") {
-		t.Fatal("single non-behavior post-terminal batch unexpectedly emitted mandatory behavior instruction")
 	}
 
 	// Verify preparation helper mirrors ExecutionEnvironment.BehaviorCoverageObservation == NotRequired.

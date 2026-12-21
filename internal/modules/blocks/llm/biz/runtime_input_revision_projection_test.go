@@ -192,14 +192,22 @@ func TestInputRevisionAntiOscillationC3RuleAndStablePrefix(t *testing.T) {
 			t.Fatal(err)
 		}
 		authority := mustParseSemanticC3(t, provider.PromptContext)
-		if !strings.Contains(authority.OutputInstruction, "read_only_ephemeral_copy") ||
-			!strings.Contains(authority.OutputInstruction, "bounded read-only checks") ||
-			!strings.Contains(authority.OutputInstruction, "unbounded multi-file diffs") {
-			t.Fatalf("C3 outputInstruction missing WorkspaceMutation/bounded-diagnostic guidance (purposeOnly=%v): %q", purposeOnly, authority.OutputInstruction)
+		wantTag := "proof_implementation_work"
+		if purposeOnly {
+			wantTag = "purpose_input_revision"
+		}
+		if !strings.Contains(authority.OutputInstruction, wantTag) {
+			t.Fatalf("C3 outputInstruction missing %s selector (purposeOnly=%v): %q", wantTag, purposeOnly, authority.OutputInstruction)
+		}
+		c0 := provider.PromptContext.Sections[0].Content
+		if !strings.Contains(c0, "read_only_ephemeral_copy") ||
+			!strings.Contains(c0, "bounded read-only checks") ||
+			!strings.Contains(c0, "unbounded multi-file diffs") {
+			t.Fatalf("C0 contract missing WorkspaceMutation/bounded-diagnostic guidance (purposeOnly=%v)", purposeOnly)
 		}
 		for _, forbidden := range []string{"read-only diff diagnostics", "instead of filename-only"} {
-			if strings.Contains(authority.OutputInstruction, forbidden) {
-				t.Fatalf("C3 outputInstruction retained contradictory clause %q (purposeOnly=%v): %q", forbidden, purposeOnly, authority.OutputInstruction)
+			if strings.Contains(c0, forbidden) {
+				t.Fatalf("C0 contract retained contradictory clause %q (purposeOnly=%v)", forbidden, purposeOnly)
 			}
 		}
 	}

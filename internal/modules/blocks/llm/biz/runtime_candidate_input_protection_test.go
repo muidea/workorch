@@ -36,7 +36,7 @@ func TestRuntimeCandidateInputExclusionsAgreeAcrossProjectionSchemaAndDecoder(t 
 	if !strings.Contains(output.StructuredOutputInstruction, "Excluded targets cannot be modified by this operation: input.fixture") {
 		t.Fatal("provider instruction lost sealed exclusion")
 	}
-	schema := string(output.Schema)
+	schema := runtimeCandidateSchemaForManifest(manifest)
 	if !strings.Contains(schema, `"not":{"enum":["input.fixture"]}`) || !strings.Contains(schema, `"enum":["implementation","support"]`) {
 		t.Fatalf("provider schema lost sealed exclusion: %s", schema)
 	}

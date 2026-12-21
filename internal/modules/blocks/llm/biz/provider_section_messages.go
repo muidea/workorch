@@ -133,9 +133,8 @@ func responsesPromptCacheKey(request llmmodels.ProviderRequest) string {
 		SchemaFormat string
 		JSONSchema   bool
 		RawText      bool
-		Reasoning    string
 		PrefixHash   string
-	}{"workorch.section-cache.instructions", request.WorkspaceID, request.Config.ID, request.Model, responsesCacheSchemaScope(request), request.SchemaFormat, request.Config.Capabilities.JSONSchemaResponse, request.RawTextOutput, request.ReasoningEffort, sectionMessagePrefixHash(request)})
+	}{"workorch.section-cache.instructions", request.WorkspaceID, request.Config.ID, request.Model, responsesCacheSchemaScope(request), request.SchemaFormat, request.Config.Capabilities.JSONSchemaResponse, request.RawTextOutput, sectionMessagePrefixHash(request)})
 	sum := sha256.Sum256(identity)
 	var uuid [16]byte
 	copy(uuid[:], sum[:16])
@@ -154,25 +153,10 @@ func responsesPromptCacheKey(request llmmodels.ProviderRequest) string {
 func responsesCacheSchemaScope(request llmmodels.ProviderRequest) string {
 	if request.ValidatePromptLayout() == nil && usesSectionMessages(request) {
 		first := request.PromptContext.Sections[0]
-		if first.Role == "system" {
+		if first.Role == "system" && first.ID == runtimeContractSectionID && first.Content == runtimeContractCatalog() {
 			switch request.PromptContext.SchemaVersion {
-			case "workorch.runtime_candidate_prompt":
-				if first.ID == "C0.runtime-candidate-contract" && first.Content == runtimeCandidateContractCatalogCurrent() {
-					var parsed map[string]any
-					if json.Unmarshal([]byte(strings.TrimSpace(request.Schema)), &parsed) == nil && parsed != nil {
-						switch detectResponsesStrictSchemaStage(request, parsed) {
-						case "runtime_candidate_assessment":
-							return "runtime/assessment-schema"
-						case "runtime_candidate_governance":
-							return "runtime/governance-schema"
-						}
-					}
-					return "runtime/operations-schema"
-				}
-			case "workorch.runtime_semantic_plan_prompt":
-				if first.ID == "C0.runtime-semantic-contract" && first.Content == runtimeSemanticPlanContractCatalog() {
-					return "runtime/semantic-plan-schema"
-				}
+			case "workorch.runtime_candidate_prompt", "workorch.runtime_semantic_plan_prompt":
+				return "runtime/workorch-schema"
 			}
 		}
 	}

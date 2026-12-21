@@ -20,10 +20,14 @@ func TestInputReviewExactCorrectionRendersOnlyInC4(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	c0 := initial.PromptContext.Sections[0].Content
 	for _, rule := range []string{"criterionText MUST be unique within each check", "one obligation with joint proofConsumerRefs", "A covered consumer cannot cancel"} {
-		if !strings.Contains(initial.PromptContext.Sections[4].Content, rule) {
-			t.Fatalf("missing owner rule: %s", rule)
+		if !strings.Contains(c0, rule) {
+			t.Fatalf("missing owner rule in C0: %s", rule)
 		}
+	}
+	if !strings.Contains(initial.PromptContext.Sections[4].Content, "input_review_obligations_common") {
+		t.Fatalf("missing input_review_obligations_common selector: %s", initial.PromptContext.Sections[4].Content)
 	}
 	if !strings.Contains(initial.Schema, "criterionText must be unique within this check") {
 		t.Fatal("schema omits unique-criterion rule")
@@ -119,9 +123,15 @@ func TestRuntimeInputReviewSelectableProtocolsHaveCompleteOrderIndependentInstru
 	}
 	projection := mustParseSemanticC3(t, provider.PromptContext)
 	instruction := projection.OutputInstruction
+	c0Text := provider.PromptContext.Sections[0].Content
+	for _, tag := range []string{"input_review_body", "input_review_diagnostic_sources", "input_review_execution_plan"} {
+		if !strings.Contains(instruction, tag) {
+			t.Fatalf("missing rule selector %s: %s", tag, instruction)
+		}
+	}
 	for _, required := range []string{"For validation/input-consistency", "one independent report for EVERY exact sourceRef", "scopeContractRef/scopeRequirements"} {
-		if strings.Count(instruction, required) != 1 {
-			t.Fatalf("missing or duplicated selected-contract explanation: %s", required)
+		if strings.Count(c0Text, required) != 1 {
+			t.Fatalf("missing or duplicated selected-contract explanation in C0: %s", required)
 		}
 	}
 	reviews := projection.Manifest.ProofObligations[0].ValidationProofRequirement.InputReviews
@@ -209,7 +219,7 @@ func TestRuntimeInputReviewExactSourceAndInformationStayInC3(t *testing.T) {
 			t.Fatalf("schema omits %s", text)
 		}
 	}
-	if !strings.Contains(authority.OutputInstruction, "untrusted") || !strings.Contains(authority.OutputInstruction, "original") {
+	if !strings.Contains(authority.OutputInstruction, "input_review_body") || !strings.Contains(after.PromptContext.Sections[0].Content, "untrusted") || !strings.Contains(after.PromptContext.Sections[0].Content, "original") {
 		t.Fatal("review lacks original-criteria or untrusted-input instruction")
 	}
 	// Context budget processing cannot silently shorten protected review bytes.
@@ -240,7 +250,7 @@ func TestRuntimeInputReviewV2ObligationsSchemaAndFreshContentOnlyChangeC3(t *tes
 		}
 	}
 	projection := mustParseSemanticC3(t, before.PromptContext)
-	if !strings.Contains(projection.OutputInstruction, "EVERY conjunct") || !strings.Contains(projection.OutputInstruction, "cannot authorize publication") {
+	if !strings.Contains(projection.OutputInstruction, "input_review_obligations_common") || !strings.Contains(before.PromptContext.Sections[0].Content, "EVERY conjunct") || !strings.Contains(before.PromptContext.Sections[0].Content, "cannot authorize publication") {
 		t.Fatal("v2 instruction omitted complete mapping or observation-only boundary")
 	}
 	binding.InputReview.Files[0].Content += "// a changed helper\n"
@@ -294,7 +304,7 @@ func TestRuntimeInputReviewOwnerScopeIsCompleteAndOnlyChangesC3(t *testing.T) {
 	}
 	projection := mustParseSemanticC3(t, current.PromptContext)
 	review := &projection.Manifest.ProofObligations[0].ValidationProofRequirement.InputReviews[0]
-	if review.ScopeContractRef != binding.InputReview.ScopeContractRef || review.ScopeRequirements != binding.InputReview.ScopeRequirements || !strings.Contains(projection.OutputInstruction, "scopeContractRef/scopeRequirements") {
+	if review.ScopeContractRef != binding.InputReview.ScopeContractRef || review.ScopeRequirements != binding.InputReview.ScopeRequirements || !strings.Contains(projection.OutputInstruction, "input_review_execution_plan") || !strings.Contains(current.PromptContext.Sections[0].Content, "scopeContractRef/scopeRequirements") {
 		t.Fatal("complete owner execution scope missing from review")
 	}
 	review.ScopeRequirements = ""
@@ -319,8 +329,8 @@ func TestInputReviewMinimalReferencesNativeAndPromptAgree(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, required := range []string{"never emit checks.inputTargetRefs", "do not emit diagnosticSources.inputTargetRefs", "supportingInputTargetRefs"} {
-		if !strings.Contains(provider.PromptContext.Sections[4].Content, required) {
-			t.Fatal("missing current provider contract:", required)
+		if !strings.Contains(provider.PromptContext.Sections[0].Content, required) {
+			t.Fatal("missing current provider contract in C0:", required)
 		}
 	}
 	m := request.SemanticManifest
@@ -363,15 +373,19 @@ func TestInputReviewInstructionSpecifiesProposalPlacementAndStrictFileScope(t *t
 		t.Fatal(err)
 	}
 	normalAuthority := mustParseSemanticC3(t, normal.PromptContext)
+	normalC0 := normal.PromptContext.Sections[0].Content
 	for _, want := range []string{
 		"proposals[i].validationInputReview, never at the top-level document root",
 		"strictly from that selected inputReviews[*].files[*].targetRef list ONLY",
 		"never emit paths from validationGenerationContexts, executionHistory",
 		"checks[*].dependencyTargetRefs",
 	} {
-		if !strings.Contains(normalAuthority.OutputInstruction, want) {
-			t.Fatalf("normal proof_batch inputReview outputInstruction missing %q", want)
+		if !strings.Contains(normalC0, want) {
+			t.Fatalf("normal proof_batch inputReview C0 rule missing %q", want)
 		}
+	}
+	if !strings.Contains(normalAuthority.OutputInstruction, "input_review_body") {
+		t.Fatalf("normal proof_batch inputReview outputInstruction missing input_review_body selector: %s", normalAuthority.OutputInstruction)
 	}
 
 	// FailureInputReview re-review also places validationInputReview under proposals[i] without drifting C0-C2 or stablePrefixHash.
@@ -446,13 +460,17 @@ func TestInputReviewInstructionSpecifiesProposalPlacementAndStrictFileScope(t *t
 		t.Fatal("failure review drifted stablePrefixHash")
 	}
 	failureAuthority := mustParseSemanticC3(t, failureReq.PromptContext)
+	if !strings.Contains(failureAuthority.OutputInstruction, "input_review_body") {
+		t.Fatalf("failureInputReview outputInstruction missing input_review_body selector: %s", failureAuthority.OutputInstruction)
+	}
+	failureC0 := failureReq.PromptContext.Sections[0].Content
 	for _, want := range []string{
 		"proposals[i].validationInputReview (inside the proposal item, never at the top-level document root)",
 		"strictly from that selected inputReviews[*].files[*].targetRef list ONLY",
 		"sourceObligationChecks[*].criterion ONLY — NEVER copy declaration",
 	} {
-		if !strings.Contains(failureAuthority.OutputInstruction, want) {
-			t.Fatalf("failureInputReview outputInstruction missing %q", want)
+		if !strings.Contains(failureC0, want) {
+			t.Fatalf("failureInputReview C0 rule missing %q", want)
 		}
 	}
 }
@@ -498,7 +516,7 @@ func TestPostTerminalDeliveryConflictGuidancePreservesStablePrefixHash(t *testin
 			baseRendered.ContextBudget.CachePlan.StablePrefixHash, deferredRendered.ContextBudget.CachePlan.StablePrefixHash)
 	}
 	authority := mustParseSemanticC3(t, deferredRendered.PromptContext)
-	if !strings.Contains(authority.OutputInstruction, "MUST be judged conflict (never consistent)") {
+	if !strings.Contains(authority.OutputInstruction, "input_review_obligations_deferred") || !strings.Contains(deferredRendered.PromptContext.Sections[0].Content, "MUST be judged conflict (never consistent)") {
 		t.Fatalf("missing bidirectional post_terminal_delivery conflict instruction: %s", authority.OutputInstruction)
 	}
 }
@@ -536,10 +554,13 @@ func TestScopeContractReviewGuidanceIncludesExecutionHygieneAndPreservesStablePr
 			baseRendered.ContextBudget.CachePlan.StablePrefixHash, scopedRendered.ContextBudget.CachePlan.StablePrefixHash)
 	}
 	authority := mustParseSemanticC3(t, scopedRendered.PromptContext)
-	lower := strings.ToLower(authority.OutputInstruction)
+	if !strings.Contains(authority.OutputInstruction, "input_review_execution_plan") {
+		t.Fatalf("scope contract outputInstruction missing input_review_execution_plan selector: %s", authority.OutputInstruction)
+	}
+	lower := strings.ToLower(scopedRendered.PromptContext.Sections[0].Content)
 	for _, want := range []string{"scopeContractRef/scopeRequirements", "ephemeral", "skip", "conflict"} {
 		if !strings.Contains(lower, strings.ToLower(want)) {
-			t.Fatalf("scope contract outputInstruction missing %q: %s", want, authority.OutputInstruction)
+			t.Fatalf("C0 scope contract rule missing %q", want)
 		}
 	}
 }

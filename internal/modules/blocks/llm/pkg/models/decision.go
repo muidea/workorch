@@ -101,13 +101,16 @@ type NormalizationManifest struct {
 type ProviderContextBudget struct {
 	WireCachePrefixes []llmaudit.CachePrefixObservation `json:"wireCachePrefixes,omitempty"`
 	// Adapter observations of the outgoing request, never remote cache facts.
-	WireSchemaHash       string `json:"wireSchemaHash,omitempty"`
-	WireCachePrefixHash  string `json:"wireCachePrefixHash,omitempty"`
-	WireCacheMode        string `json:"wireCacheMode,omitempty"`
-	WireCacheBreakpoints int    `json:"wireCacheBreakpoints,omitempty"`
-	RenderContractRef    string `json:"renderContractRef,omitempty"`
-	PromptRenderer       string `json:"promptRenderer,omitempty"`
-	MessageLayout        string `json:"messageLayout,omitempty"`
+	WireSchemaHash            string `json:"wireSchemaHash,omitempty"`
+	WireCachePrefixHash       string `json:"wireCachePrefixHash,omitempty"`
+	RootWirePrefixHash        string `json:"rootWirePrefixHash,omitempty"`
+	SharedFilesWirePrefixHash string `json:"sharedFilesWirePrefixHash,omitempty"`
+	ReasoningEffort           string `json:"reasoningEffort,omitempty"`
+	WireCacheMode             string `json:"wireCacheMode,omitempty"`
+	WireCacheBreakpoints      int    `json:"wireCacheBreakpoints,omitempty"`
+	RenderContractRef         string `json:"renderContractRef,omitempty"`
+	PromptRenderer            string `json:"promptRenderer,omitempty"`
+	MessageLayout             string `json:"messageLayout,omitempty"`
 	// Sealed provider/model identity and revisions for request audit.
 	ProviderID               string `json:"providerId,omitempty"`
 	ModelID                  string `json:"modelId,omitempty"`

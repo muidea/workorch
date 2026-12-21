@@ -82,6 +82,9 @@ func (m *Biz) GenerateCandidate(ctx context.Context, request llmmodels.RuntimeCa
 		budgetSnapshot.WireCachePrefixes = append([]llmaudit.CachePrefixObservation(nil), actual.WireCachePrefixes...)
 		budgetSnapshot.WireSchemaHash = actual.WireSchemaHash
 		budgetSnapshot.WireCachePrefixHash = actual.WireCachePrefixHash
+		budgetSnapshot.RootWirePrefixHash = actual.RootWirePrefixHash
+		budgetSnapshot.SharedFilesWirePrefixHash = actual.SharedFilesWirePrefixHash
+		budgetSnapshot.ReasoningEffort = actual.ReasoningEffort
 		budgetSnapshot.WireCacheMode = actual.WireCacheMode
 		budgetSnapshot.WireCacheBreakpoints = actual.WireCacheBreakpoints
 	}

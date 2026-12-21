@@ -49,7 +49,7 @@ type runtimeCandidateAuthorityFailureTargetProjection struct {
 
 type runtimeCandidateActivationProjection struct {
 	DialogLanguage     string                                        `json:"dialogLanguage,omitempty"`
-	CurrentStage       string                                        `json:"currentStage"`
+	CurrentStage       string                                        `json:"currentStage,omitempty"`
 	Soul               *runtimecontract.RuntimeSoulContext           `json:"soul,omitempty"`
 	Skills             []runtimecontract.RuntimeSkillContext         `json:"skills,omitempty"`
 	SkillContextBudget *runtimecontract.RuntimeSkillContextBudget    `json:"skillContextBudget,omitempty"`
@@ -60,10 +60,11 @@ type runtimeCandidateActivationProjection struct {
 	Continuation       *runtimecontract.RuntimeContinuationContext   `json:"continuation,omitempty"`
 }
 
-const candidateChangeReviewRef = "C3.runtime-shared-context.changeReview"
+const candidateChangeReviewRef = "C3.runtime-shared-files.changeReview"
 
 type runtimeCandidateChangeReviewWire struct {
 	*runtimecontract.RuntimeChangeReviewContext
+	FileRefs     []runtimeChangeReviewFileRef     `json:"changeReviewFileRefs,omitempty"`
 	BaselineRefs []runtimeChangeReviewBaselineRef `json:"changeReviewBaselineRefs,omitempty"`
 	ValueRefs    []runtimeChangeReviewValueRef    `json:"changeReviewValueRefs,omitempty"`
 }
@@ -72,16 +73,20 @@ func compactCandidateAuthorityChangeReview(c *runtimecontract.RuntimeChangeRevie
 	if c == nil {
 		return nil
 	}
-	cloned := c.Clone()
-	baselineRefs, valueRefs := compactChangeReviewBaselinesAndValues(cloned, nil)
 	return &runtimeCandidateChangeReviewWire{
-		RuntimeChangeReviewContext: cloned,
-		BaselineRefs:               baselineRefs,
-		ValueRefs:                  valueRefs,
+		RuntimeChangeReviewContext: c.Clone(),
 	}
 }
 
-func expandCandidateAuthorityChangeReview(wire *runtimeCandidateChangeReviewWire) (*runtimecontract.RuntimeChangeReviewContext, error) {
+func finalizeCandidateAuthorityChangeReview(wire *runtimeCandidateChangeReviewWire, sharedSources []runtimeChangeReviewBodySource) {
+	if wire == nil || wire.RuntimeChangeReviewContext == nil {
+		return
+	}
+	wire.FileRefs = compactChangeReviewFiles(wire.RuntimeChangeReviewContext, sharedSources)
+	wire.BaselineRefs, wire.ValueRefs = compactChangeReviewBaselinesAndValues(wire.RuntimeChangeReviewContext, sharedSources)
+}
+
+func expandCandidateAuthorityChangeReview(wire *runtimeCandidateChangeReviewWire, sharedSources []runtimeChangeReviewBodySource) (*runtimecontract.RuntimeChangeReviewContext, error) {
 	if wire == nil {
 		return nil, nil
 	}
@@ -89,7 +94,10 @@ func expandCandidateAuthorityChangeReview(wire *runtimeCandidateChangeReviewWire
 		return nil, fmt.Errorf("candidate C3 changeReview is empty")
 	}
 	cr := wire.RuntimeChangeReviewContext.Clone()
-	if err := expandChangeReviewBaselinesAndValues(cr, wire.BaselineRefs, wire.ValueRefs, nil); err != nil {
+	if err := expandChangeReviewFiles(cr, wire.FileRefs, sharedSources); err != nil {
+		return nil, err
+	}
+	if err := expandChangeReviewBaselinesAndValues(cr, wire.BaselineRefs, wire.ValueRefs, sharedSources); err != nil {
 		return nil, err
 	}
 	return cr, nil
@@ -99,14 +107,15 @@ type runtimeCandidateSharedContextProjection struct {
 	WorkspaceID             common.WorkspaceID                   `json:"workspaceId"`
 	RunID                   common.RunID                         `json:"runId"`
 	DefinitionRevision      string                               `json:"definitionRevision"`
-	RequiredState           runtimecontract.ConvergenceState     `json:"requiredState"`
-	Activation              runtimeCandidateActivationProjection `json:"activation"`
 	SharedFiles             []runtimeSemanticSharedFile          `json:"sharedFiles,omitempty"`
 	SharedFileReferenceRule string                               `json:"sharedFileReferenceRule,omitempty"`
+	Activation              runtimeCandidateActivationProjection `json:"activation"`
 	ChangeReview            *runtimeCandidateChangeReviewWire    `json:"changeReview,omitempty"`
 }
 
 type runtimeCandidateVolatileContextProjection struct {
+	RequiredState                runtimecontract.ConvergenceState                        `json:"requiredState"`
+	CurrentStage                 string                                                  `json:"currentStage"`
 	ImplementationIntent         *runtimecontract.RuntimeImplementationWorkIntentBinding `json:"implementationIntent,omitempty"`
 	ValidationGenerationContexts []runtimeValidationGenerationContextProjection          `json:"validationGenerationContexts,omitempty"`
 	EvidenceRevision             string                                                  `json:"evidenceRevision"`
@@ -121,15 +130,19 @@ type runtimeCandidateVolatileContextProjection struct {
 }
 
 func splitRuntimeCandidateAuthorityContext(p runtimeCandidateAuthorityProjection) (runtimeCandidateSharedContextProjection, runtimeCandidateVolatileContextProjection) {
+	currentStage := p.Activation.CurrentStage
+	activation := p.Activation
+	activation.CurrentStage = ""
 	shared := runtimeCandidateSharedContextProjection{
 		WorkspaceID:        p.WorkspaceID,
 		RunID:              p.RunID,
 		DefinitionRevision: p.DefinitionRevision,
-		RequiredState:      p.RequiredState,
-		Activation:         p.Activation,
+		Activation:         activation,
 		ChangeReview:       p.ChangeReview,
 	}
 	volatile := runtimeCandidateVolatileContextProjection{
+		RequiredState:                p.RequiredState,
+		CurrentStage:                 currentStage,
 		ImplementationIntent:         p.ImplementationIntent,
 		ValidationGenerationContexts: p.ValidationGenerationContexts,
 		EvidenceRevision:             p.EvidenceRevision,
@@ -146,6 +159,8 @@ func splitRuntimeCandidateAuthorityContext(p runtimeCandidateAuthorityProjection
 }
 
 func mergeRuntimeCandidateAuthorityContext(shared runtimeCandidateSharedContextProjection, volatile runtimeCandidateVolatileContextProjection) runtimeCandidateAuthorityProjection {
+	activation := shared.Activation
+	activation.CurrentStage = volatile.CurrentStage
 	return runtimeCandidateAuthorityProjection{
 		ImplementationIntent:         volatile.ImplementationIntent,
 		ValidationGenerationContexts: volatile.ValidationGenerationContexts,
@@ -155,7 +170,7 @@ func mergeRuntimeCandidateAuthorityContext(shared runtimeCandidateSharedContextP
 		DefinitionRevision:           shared.DefinitionRevision,
 		EvidenceRevision:             volatile.EvidenceRevision,
 		Focus:                        volatile.Focus,
-		RequiredState:                shared.RequiredState,
+		RequiredState:                volatile.RequiredState,
 		RequiredEffectScopes:         volatile.RequiredEffectScopes,
 		RequiredEvidenceKinds:        volatile.RequiredEvidenceKinds,
 		RepairDirective:              volatile.RepairDirective,
@@ -163,7 +178,7 @@ func mergeRuntimeCandidateAuthorityContext(shared runtimeCandidateSharedContextP
 		ValidationProofPreparations:  volatile.ValidationProofPreparations,
 		Resources:                    volatile.Resources,
 		TargetSelectionInstruction:   volatile.TargetSelectionInstruction,
-		Activation:                   shared.Activation,
+		Activation:                   activation,
 	}
 }
 
@@ -988,12 +1003,12 @@ func runtimeCandidateChangeReviewInstruction(c *runtimecontract.RuntimeChangeRev
 	if c == nil {
 		return ""
 	}
-	return "C4.changeReviewRef points to the complete C3.runtime-shared-context.changeReview object (with its internal changeReviewBaselineRefs and changeReviewValueRefs)." + runtimeChangeReviewCoreResponsibility
+	return "C4.changeReviewRef points to C3.runtime-shared-files.changeReview; apply C0 [RULE:change_review]."
 }
 
 func runtimeChangeReviewInstruction(c *runtimecontract.RuntimeChangeReviewContext) string {
 	if c == nil {
 		return ""
 	}
-	return runtimeChangeReviewReferenceRule + runtimeChangeReviewCoreResponsibility
+	return " Apply C0 [RULE:change_review]."
 }

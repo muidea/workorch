@@ -1,7 +1,6 @@
 package integration_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -9,68 +8,6 @@ import (
 
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
-
-func fixtureExpandPromptSchema(raw json.RawMessage) (json.RawMessage, error) {
-	var root map[string]any
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	if err := d.Decode(&root); err != nil {
-		return nil, err
-	}
-	defs, _ := root["$defs"].(map[string]any)
-	var expand func(any, map[string]bool) (any, error)
-	expand = func(value any, active map[string]bool) (any, error) {
-		switch v := value.(type) {
-		case map[string]any:
-			if ref, found := v["$ref"]; found {
-				s, ok := ref.(string)
-				if !ok || !strings.HasPrefix(s, "#/$defs/") || len(v) != 1 || active[s] {
-					return nil, fmt.Errorf("fixture schema reference invalid or cyclic")
-				}
-				body, found := defs[strings.TrimPrefix(s, "#/$defs/")]
-				if !found {
-					return nil, fmt.Errorf("fixture schema reference unresolved")
-				}
-				active[s] = true
-				result, err := expand(body, active)
-				delete(active, s)
-				return result, err
-			}
-			result := make(map[string]any, len(v))
-			for k, child := range v {
-				if k == "$defs" {
-					continue
-				}
-				if k == "const" || k == "enum" || k == "default" || k == "examples" {
-					result[k] = child
-					continue
-				}
-				item, err := expand(child, active)
-				if err != nil {
-					return nil, err
-				}
-				result[k] = item
-			}
-			return result, nil
-		case []any:
-			result := make([]any, len(v))
-			for i, child := range v {
-				item, err := expand(child, active)
-				if err != nil {
-					return nil, err
-				}
-				result[i] = item
-			}
-			return result, nil
-		}
-		return value, nil
-	}
-	value, err := expand(root, map[string]bool{})
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(value)
-}
 
 // The synthetic provider consumes the same frozen-request aliases as a model.
 // Resolve only the declared local corpus, then retain the existing complete
@@ -112,7 +49,7 @@ func fixtureFrozenWorkSource(input fixtureResponsesInput, context, outputContrac
 	}
 	sources := map[string]rc.RuntimeValidationInputReviewFile{}
 	for i, f := range authority.SharedFiles {
-		sources[fmt.Sprintf("C3.runtime-shared-context.sharedFiles[%d].content", i)] = f
+		sources[fmt.Sprintf("C3.runtime-shared-files.sharedFiles[%d].content", i)] = f
 	}
 	_ = outputContract
 	seen := map[int]bool{}
@@ -137,7 +74,7 @@ func fixtureFrozenWorkSource(input fixtureResponsesInput, context, outputContrac
 func TestFixtureFrozenWorkSourceCurrentReferences(t *testing.T) {
 	f := rc.RuntimeValidationInputReviewFile{TargetRef: "exact-target", Content: "完整原文\r\n"}
 	f.ContentHash = rc.RuntimeValidationInputContentHash(f.Content)
-	source := "C3.runtime-shared-context.sharedFiles[0].content"
+	source := "C3.runtime-shared-files.sharedFiles[0].content"
 	context, _ := json.Marshal(map[string]any{"sharedFiles": []any{f}})
 	output, _ := json.Marshal(map[string]any{"operationContracts": []any{}})
 	for _, invalid := range []string{"", "unknown-source", "wrong-hash", "duplicate"} {

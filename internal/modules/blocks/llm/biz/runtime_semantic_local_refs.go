@@ -10,7 +10,7 @@ import (
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-// These aliases have a closed, typed address space across C3.semantic-shared-files
+// These aliases have a closed, typed address space across C3.runtime-shared-files
 // and C3.semantic-authority inside one request. They never resolve a mutable file,
 // another request, an external hash or an owner store.
 type runtimeSemanticIntentRef struct {
@@ -19,11 +19,14 @@ type runtimeSemanticIntentRef struct {
 }
 
 type runtimeSemanticSharedFilesWire struct {
-	WorkspaceID     string                                  `json:"workspaceId"`
-	RunID           string                                  `json:"runId"`
-	DefinitionSeed  runtimeSemanticDefinitionSeedProjection `json:"definitionSeed"`
-	ContextEncoding string                                  `json:"contextEncoding,omitempty"`
-	SharedFiles     []runtimeSemanticSharedFile             `json:"sharedFiles,omitempty"`
+	WorkspaceID             string                                  `json:"workspaceId"`
+	RunID                   string                                  `json:"runId"`
+	DefinitionRevision      string                                  `json:"definitionRevision"`
+	SharedFiles             []runtimeSemanticSharedFile             `json:"sharedFiles,omitempty"`
+	SharedFileReferenceRule string                                  `json:"sharedFileReferenceRule,omitempty"`
+	DefinitionSeed          runtimeSemanticDefinitionSeedProjection `json:"definitionSeed"`
+	ContextEncoding         string                                  `json:"contextEncoding,omitempty"`
+	Soul                    *rc.RuntimeSoulContext                  `json:"soul,omitempty"`
 }
 
 type runtimeSemanticAuthoritySectionWire struct {
@@ -34,7 +37,6 @@ type runtimeSemanticAuthoritySectionWire struct {
 	OutputInstruction string                            `json:"outputInstruction"`
 	SharedFileRefs    []runtimeSemanticSharedFileRef    `json:"sharedFileRefs,omitempty"`
 	IntentRefs        []runtimeSemanticIntentRef        `json:"intentRefs,omitempty"`
-	Schema            json.RawMessage                   `json:"schema"`
 	BatchID           string                            `json:"batchId,omitempty"`
 	BatchSequence     *int                              `json:"batchSequence,omitempty"`
 	BatchCoverageIDs  []common.CoverageWorkItemID       `json:"batchCoverageWorkItemIds,omitempty"`
@@ -42,7 +44,7 @@ type runtimeSemanticAuthoritySectionWire struct {
 
 type runtimeSemanticAuthorityInline runtimeSemanticAuthorityProjection
 
-const semanticLocalReferenceRule = "C3.semantic-shared-files.sharedFiles is the canonical sorted unique file body inventory ({targetRef, content, contentHash}) for files already included in this C3 request. sharedFileRefs replace empty content slots in scope=work_snapshot (workContext.content.Snapshots[slot]), work_review_snapshot (workContext.content.reviewSnapshots[slot]), input_revision (implementationWork.inputRevision input files[slot], work=-1 for implementationPurpose or proofObligations[work].implementationWork), generation (manifest.validationGenerationContexts[owner].context.Files[slot]), input_review (manifest.proofObligations[owner].validationProofRequirement.inputReviews[group].files[slot]), and previous_round_before (implementationWork.previousRound.Before[slot]) with exact C3.semantic-shared-files.sharedFiles[shared] (matching targetRef and contentHash, or when segments is present on previous_round_before, losslessly reconstructing contentHash from UTF-8 byte slices {start, end} of C3.semantic-shared-files.sharedFiles[shared].content interleaved with literal {text} segments). intentRefs replace only null previousRound.intentBinding.intent with exact workContext.priorRounds[round].intent (matching ordinal, dispatch and receipt set). Expand these same-C3 aliases before review; all original conflict reports, before-content, criteria and lineage remain mandatory."
+const semanticLocalReferenceRule = "C3.runtime-shared-files.sharedFiles is the canonical stability-tiered unique file body inventory ({targetRef, content, contentHash}) for files already included in this C3 request. sharedFileRefs replace empty content slots in scope=work_snapshot (workContext.content.Snapshots[slot]), work_review_snapshot (workContext.content.reviewSnapshots[slot]), input_revision (implementationWork.inputRevision input files[slot], work=-1 for implementationPurpose or proofObligations[work].implementationWork), generation (manifest.validationGenerationContexts[owner].context.Files[slot]), input_review (manifest.proofObligations[owner].validationProofRequirement.inputReviews[group].files[slot]), and previous_round_before (implementationWork.previousRound.Before[slot]) with exact C3.runtime-shared-files.sharedFiles[shared] (matching targetRef and contentHash, or when segments is present on previous_round_before, losslessly reconstructing contentHash from UTF-8 byte slices {start, end} of C3.runtime-shared-files.sharedFiles[shared].content interleaved with literal {text} segments). intentRefs replace only null previousRound.intentBinding.intent with exact workContext.priorRounds[round].intent (matching ordinal, dispatch and receipt set). Expand these same-C3 aliases before review; all original conflict reports, before-content, criteria and lineage remain mandatory."
 
 func semanticLocalWork(p *runtimeSemanticAuthorityProjection, index int) *runtimeSemanticImplementationWorkProjection {
 	if index == -1 {
@@ -62,7 +64,7 @@ func semanticLocalWorkIndexes(p *runtimeSemanticAuthorityProjection) []int {
 	return ret
 }
 
-func marshalRuntimeSemanticC3(p runtimeSemanticAuthorityProjection) (sharedJSON, authorityJSON []byte, err error) {
+func marshalRuntimeSemanticC3(p runtimeSemanticAuthorityProjection, soul *rc.RuntimeSoulContext, modifiedOrder []string) (sharedJSON, authorityJSON []byte, err error) {
 	// Detach all nested values. No provider projection may alter its manifest,
 	// original rejected review or the complete trusted prior-round ledger.
 	raw, err := json.Marshal(runtimeSemanticAuthorityInline(p))
@@ -90,17 +92,25 @@ func marshalRuntimeSemanticC3(p runtimeSemanticAuthorityProjection) (sharedJSON,
 			}
 		}
 	}
-	sharedFiles, sharedRefs := compactSemanticSharedFiles(&p)
+	sharedFiles, sharedRefs := compactSemanticSharedFiles(&p, modifiedOrder)
+	compactSemanticRecipeDeclarations(&p.Manifest)
 	rule := ""
 	if len(sharedFiles)+len(sharedRefs)+len(intentRefs) > 0 {
 		rule = semanticLocalReferenceRule
 	}
+	sharedRule := ""
+	if len(sharedFiles) > 0 {
+		sharedRule = runtimeSharedFileReferenceRule
+	}
 	sharedWire := runtimeSemanticSharedFilesWire{
-		WorkspaceID:     p.WorkspaceID,
-		RunID:           p.RunID,
-		DefinitionSeed:  p.DefinitionSeed,
-		ContextEncoding: p.ContextEncoding,
-		SharedFiles:     sharedFiles,
+		WorkspaceID:             p.WorkspaceID,
+		RunID:                   p.RunID,
+		DefinitionRevision:      p.DefinitionSeed.DefinitionRevision,
+		SharedFiles:             sharedFiles,
+		SharedFileReferenceRule: sharedRule,
+		DefinitionSeed:          p.DefinitionSeed,
+		ContextEncoding:         p.ContextEncoding,
+		Soul:                    soul,
 	}
 	authWire := runtimeSemanticAuthoritySectionWire{
 		WorkContext:       p.WorkContext,
@@ -110,7 +120,6 @@ func marshalRuntimeSemanticC3(p runtimeSemanticAuthorityProjection) (sharedJSON,
 		OutputInstruction: p.OutputInstruction,
 		SharedFileRefs:    sharedRefs,
 		IntentRefs:        intentRefs,
-		Schema:            p.Schema,
 		BatchID:           p.BatchID,
 		BatchSequence:     p.BatchSequence,
 		BatchCoverageIDs:  p.BatchCoverageIDs,
@@ -134,23 +143,23 @@ func marshalRuntimeSemanticC3(p runtimeSemanticAuthorityProjection) (sharedJSON,
 	return sharedJSON, authorityJSON, nil
 }
 
-func unmarshalRuntimeSemanticC3(sharedRaw, authorityRaw []byte) (runtimeSemanticSharedFilesWire, runtimeSemanticAuthorityProjection, error) {
+func unmarshalRuntimeSemanticC3(sharedRaw, authorityRaw []byte, modifiedOrder []string) (runtimeSemanticSharedFilesWire, runtimeSemanticAuthorityProjection, error) {
 	var sharedFields map[string]json.RawMessage
 	if err := json.Unmarshal(sharedRaw, &sharedFields); err != nil {
 		return runtimeSemanticSharedFilesWire{}, runtimeSemanticAuthorityProjection{}, err
 	}
 	for key := range sharedFields {
 		switch key {
-		case "workspaceId", "runId", "definitionSeed", "contextEncoding", "sharedFiles":
+		case "workspaceId", "runId", "definitionRevision", "sharedFiles", "sharedFileReferenceRule", "definitionSeed", "contextEncoding", "soul":
 		default:
-			return runtimeSemanticSharedFilesWire{}, runtimeSemanticAuthorityProjection{}, fmt.Errorf("unexpected field %q in C3.semantic-shared-files", key)
+			return runtimeSemanticSharedFilesWire{}, runtimeSemanticAuthorityProjection{}, fmt.Errorf("unexpected field %q in C3.runtime-shared-files", key)
 		}
 	}
 	var authorityFields map[string]json.RawMessage
 	if err := json.Unmarshal(authorityRaw, &authorityFields); err != nil {
 		return runtimeSemanticSharedFilesWire{}, runtimeSemanticAuthorityProjection{}, err
 	}
-	for _, forbidden := range []string{"soul", "workspaceId", "runId", "definitionSeed", "contextEncoding", "sharedFiles"} {
+	for _, forbidden := range []string{"soul", "workspaceId", "runId", "definitionRevision", "definitionSeed", "contextEncoding", "sharedFiles", "sharedFileReferenceRule", "schema"} {
 		if _, exists := authorityFields[forbidden]; exists {
 			return runtimeSemanticSharedFilesWire{}, runtimeSemanticAuthorityProjection{}, fmt.Errorf("forbidden field %q in C3.semantic-authority", forbidden)
 		}
@@ -158,6 +167,12 @@ func unmarshalRuntimeSemanticC3(sharedRaw, authorityRaw []byte) (runtimeSemantic
 	var shared runtimeSemanticSharedFilesWire
 	if err := json.Unmarshal(sharedRaw, &shared); err != nil {
 		return runtimeSemanticSharedFilesWire{}, runtimeSemanticAuthorityProjection{}, err
+	}
+	if len(shared.SharedFiles) > 0 && shared.SharedFileReferenceRule != runtimeSharedFileReferenceRule {
+		return runtimeSemanticSharedFilesWire{}, runtimeSemanticAuthorityProjection{}, fmt.Errorf("semantic shared files require exact reference rule")
+	}
+	if len(shared.SharedFiles) == 0 && shared.SharedFileReferenceRule != "" {
+		return runtimeSemanticSharedFilesWire{}, runtimeSemanticAuthorityProjection{}, fmt.Errorf("semantic shared file reference rule present without sharedFiles")
 	}
 	var wire runtimeSemanticAuthoritySectionWire
 	if err := json.Unmarshal(authorityRaw, &wire); err != nil {
@@ -177,14 +192,16 @@ func unmarshalRuntimeSemanticC3(sharedRaw, authorityRaw []byte) (runtimeSemantic
 		ContextEncoding:   shared.ContextEncoding,
 		WorkContext:       wire.WorkContext,
 		Manifest:          wire.Manifest,
-		Schema:            wire.Schema,
 		OutputInstruction: wire.OutputInstruction,
 		PlanStep:          wire.PlanStep,
 		BatchID:           wire.BatchID,
 		BatchSequence:     wire.BatchSequence,
 		BatchCoverageIDs:  wire.BatchCoverageIDs,
 	}
-	if err := expandSemanticSharedFiles(&value, shared.SharedFiles, wire.SharedFileRefs); err != nil {
+	if err := expandSemanticRecipeDeclarations(&value.Manifest); err != nil {
+		return runtimeSemanticSharedFilesWire{}, runtimeSemanticAuthorityProjection{}, err
+	}
+	if err := expandSemanticSharedFiles(&value, shared.SharedFiles, wire.SharedFileRefs, modifiedOrder); err != nil {
 		return runtimeSemanticSharedFilesWire{}, runtimeSemanticAuthorityProjection{}, err
 	}
 	if len(wire.IntentRefs) > 0 && value.WorkContext == nil {
@@ -204,7 +221,7 @@ func unmarshalRuntimeSemanticC3(sharedRaw, authorityRaw []byte) (runtimeSemantic
 	return shared, value, nil
 }
 
-func parseRuntimeSemanticC3FromPrompt(prompt *llmmodels.PromptContext) (runtimeSemanticSharedFilesWire, runtimeSemanticAuthorityProjection, []byte, []byte, error) {
+func parseRuntimeSemanticC3FromPrompt(prompt *llmmodels.PromptContext, modifiedOrder ...[]string) (runtimeSemanticSharedFilesWire, runtimeSemanticAuthorityProjection, []byte, []byte, error) {
 	if prompt == nil {
 		return runtimeSemanticSharedFilesWire{}, runtimeSemanticAuthorityProjection{}, nil, nil, fmt.Errorf("semantic C3 requires prompt")
 	}
@@ -212,7 +229,7 @@ func parseRuntimeSemanticC3FromPrompt(prompt *llmmodels.PromptContext) (runtimeS
 	sharedCount, authorityCount := 0, 0
 	for _, section := range prompt.Sections {
 		switch section.ID {
-		case "C3.semantic-shared-files":
+		case runtimeSharedFilesSectionID:
 			sharedRaw = []byte(section.Content)
 			sharedCount++
 		case "C3.semantic-authority":
@@ -223,7 +240,11 @@ func parseRuntimeSemanticC3FromPrompt(prompt *llmmodels.PromptContext) (runtimeS
 	if sharedCount != 1 || authorityCount != 1 {
 		return runtimeSemanticSharedFilesWire{}, runtimeSemanticAuthorityProjection{}, nil, nil, fmt.Errorf("semantic C3 requires unique shared-files and authority sections")
 	}
-	shared, authority, err := unmarshalRuntimeSemanticC3(sharedRaw, authorityRaw)
+	var order []string
+	if len(modifiedOrder) > 0 {
+		order = modifiedOrder[0]
+	}
+	shared, authority, err := unmarshalRuntimeSemanticC3(sharedRaw, authorityRaw, order)
 	if err != nil {
 		return runtimeSemanticSharedFilesWire{}, runtimeSemanticAuthorityProjection{}, nil, nil, err
 	}

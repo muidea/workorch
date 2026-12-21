@@ -248,19 +248,22 @@ type PromptStage string
 // CacheObservation describes the actual owner rendering, never cache support
 // inferred from a model name or endpoint. Empty metadata remains unavailable.
 type CacheObservation struct {
-	WireCachePrefixes    []CachePrefixObservation
-	WireSchemaHash       string
-	WireCachePrefixHash  string
-	WireCacheMode        string
-	WireCacheBreakpoints int
-	RenderContractRef    string
-	Stage                PromptStage
-	Renderer             string
-	MessageLayout        string
-	MetadataState        string
-	SourceSectionCount   int
-	RecordedSectionCount int
-	RequestedHints       string
+	WireCachePrefixes         []CachePrefixObservation
+	WireSchemaHash            string
+	WireCachePrefixHash       string
+	RootWirePrefixHash        string
+	SharedFilesWirePrefixHash string
+	ReasoningEffort           string
+	WireCacheMode             string
+	WireCacheBreakpoints      int
+	RenderContractRef         string
+	Stage                     PromptStage
+	Renderer                  string
+	MessageLayout             string
+	MetadataState             string
+	SourceSectionCount        int
+	RecordedSectionCount      int
+	RequestedHints            string
 }
 
 // Exact adapter-local prefixes, including the non-message cache scope. These
@@ -290,6 +293,9 @@ func (v CacheObservation) Payload() workorcheventpayload.Payload {
 		workorcheventpayload.Field{Name: "wireCachePrefixes", Value: workorcheventpayload.Value{Kind: workorcheventpayload.ValueArray, Array: prefixes}},
 		workorcheventpayload.StringField("wireSchemaHash", v.WireSchemaHash),
 		workorcheventpayload.StringField("wireCachePrefixHash", v.WireCachePrefixHash),
+		workorcheventpayload.StringField("rootWirePrefixHash", v.RootWirePrefixHash),
+		workorcheventpayload.StringField("sharedFilesWirePrefixHash", v.SharedFilesWirePrefixHash),
+		workorcheventpayload.StringField("reasoningEffort", v.ReasoningEffort),
 		workorcheventpayload.StringField("wireCacheMode", v.WireCacheMode),
 		workorcheventpayload.IntField("wireCacheBreakpoints", int64(v.WireCacheBreakpoints)),
 		workorcheventpayload.StringField("schemaVersion", "workorch.cache_observation/v1"),

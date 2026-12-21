@@ -842,6 +842,9 @@ func providerContextBudgetAudit(budget *llmmodels.ProviderContextBudget) llmaudi
 	ret.CacheObservation.WireSchemaHash = budget.WireSchemaHash
 	ret.CacheObservation.WireCachePrefixes = append([]llmaudit.CachePrefixObservation(nil), budget.WireCachePrefixes...)
 	ret.CacheObservation.WireCachePrefixHash = budget.WireCachePrefixHash
+	ret.CacheObservation.RootWirePrefixHash = budget.RootWirePrefixHash
+	ret.CacheObservation.SharedFilesWirePrefixHash = budget.SharedFilesWirePrefixHash
+	ret.CacheObservation.ReasoningEffort = budget.ReasoningEffort
 	ret.CacheObservation.WireCacheMode = budget.WireCacheMode
 	ret.CacheObservation.WireCacheBreakpoints = budget.WireCacheBreakpoints
 	if budget.CachePlan != nil {

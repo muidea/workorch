@@ -231,6 +231,7 @@ func (m *Biz) requestRuntimeSemanticPlanDocument(ctx context.Context, aggregate 
 		Activation: aggregate.Facts.Activation, ProviderCeiling: aggregate.Facts.Resources.ProviderCeiling,
 		PlanStep: expected.PlanStep, BatchID: expected.BatchID, BatchSequence: expected.BatchSequence,
 		BatchCoverageWorkItemIDs: append([]common.CoverageWorkItemID(nil), expected.BatchCoverageWorkItemIDs...),
+		ModifiedTargetOrder:      runtimecontract.RuntimeModifiedTargetOrder(aggregate.OperationReceipts),
 	}
 	feedback, feedbackErr := runtime.SemanticExecutionFeedback(aggregate, semanticContext, manifest)
 	if feedbackErr != nil {

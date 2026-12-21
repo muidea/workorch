@@ -471,14 +471,19 @@ def provider_request_from_payload(payload):
     # prompt text.
     if semantic_authority is not None:
         semantic_shared = {}
-        if "C3.semantic-shared-files" in sections:
-            semantic_shared = leading_section_json("C3.semantic-shared-files", sections["C3.semantic-shared-files"], dict)
+        if "C3.runtime-shared-files" in sections:
+            semantic_shared = leading_section_json("C3.runtime-shared-files", sections["C3.runtime-shared-files"], dict)
         manifest = object_value(semantic_authority, "manifest", "Manifest")
         definition_seed = object_value(semantic_shared, "definitionSeed", "DefinitionSeed") or object_value(semantic_authority, "definitionSeed", "DefinitionSeed")
         workspace_id = object_value(semantic_shared, "workspaceId", "WorkspaceID") or object_value(semantic_authority, "workspaceId", "WorkspaceID") or ""
         run_id = object_value(semantic_shared, "runId", "RunID") or object_value(semantic_authority, "runId", "RunID") or ""
         plan_step = object_value(semantic_authority, "planStep", "PlanStep") or ""
         semantic_schema = object_value(semantic_authority, "schema", "Schema")
+        if semantic_schema is None:
+            contract_text = sections.get("C0.runtime-contract") or ""
+            match = re.search(r'Document schemaVersion const is "([^"]+)"', contract_text)
+            if match:
+                semantic_schema = {"properties": {"schemaVersion": {"const": match.group(1)}}}
         batch_id = object_value(semantic_authority, "batchId", "BatchID") or ""
         batch_sequence = object_value(semantic_authority, "batchSequence", "BatchSequence")
         batch_coverage = unique_strings(string_list(object_value(semantic_authority, "batchCoverageWorkItemIds", "BatchCoverageWorkItemIDs")))
@@ -509,8 +514,8 @@ def provider_request_from_payload(payload):
         }
     if authority is not None:
         runtime_shared = {}
-        if "C3.runtime-shared-context" in sections:
-            runtime_shared = leading_section_json("C3.runtime-shared-context", sections["C3.runtime-shared-context"], dict)
+        if "C3.runtime-shared-files" in sections:
+            runtime_shared = leading_section_json("C3.runtime-shared-files", sections["C3.runtime-shared-files"], dict)
         context = object_value(authority, "context", "Context")
         transaction = object_value(authority, "transaction", "Transaction")
         if not isinstance(context, dict):
@@ -519,7 +524,7 @@ def provider_request_from_payload(payload):
         workspace_id = object_value(merged_context, "workspaceId", "WorkspaceID") or ""
         run_id = object_value(merged_context, "runId", "RunID") or ""
         step_id = object_value(transaction, "authoritySnapshotId", "AuthoritySnapshotID") or ""
-        required_state = object_value(merged_context, "requiredState", "RequiredState") or ""
+        required_state = object_value(context, "requiredState", "RequiredState") or object_value(runtime_shared, "requiredState", "RequiredState") or ""
         focus = object_value(merged_context, "focus", "Focus") or {}
         focus_id = object_value(focus, "id", "ID") or ""
         coverage = unique_strings(string_list(object_value(focus, "coverageWorkItemIds", "CoverageWorkItemIDs")))
@@ -858,8 +863,8 @@ def provider_request_parser_self_test():
     if not preparation_contents[0].startswith("module workorch.fixture\n") or "func TestWorkOrchCWI_DEADBEEF(t *testing.T)" not in preparation_contents[1]:
         raise AssertionError("native proof preparation did not produce the owner-attested Go inputs: %r" % preparation_contents)
     typed_seq_request = provider_request_from_payload({"input": [
-        {"role": "user", "content": [{"type": "input_text", "text": '### C3.runtime-shared-context\n{"workspaceId":"ws-prep2","runId":"run-prep2","requiredState":"need_state_change"}'}]},
-        {"role": "user", "content": [{"type": "input_text", "text": '### C3.runtime-authority\n{"transaction":{"authoritySnapshotId":"authority-prep2"},"outputContract":{"requiredOperationSequence":[{"requiredOperationRef":"slot-1","compiledKind":"file/write","targetRef":"go.mod"},{"requiredOperationRef":"slot-2","compiledKind":"file/write","targetRef":"workorch_validation/cwi_native_test.go"}],"structuredOutputInstruction":"Apply C0","wireRules":[{"requiredOperationRef":"slot-1","compiledKind":"file/write","providerFields":["requiredOperationRef","parameters"],"requiredProviderFields":["requiredOperationRef","parameters"],"providerParameterNames":["content"],"requiredProviderParameterNames":["content"]},{"requiredOperationRef":"slot-2","compiledKind":"file/write","providerFields":["requiredOperationRef","parameters"],"requiredProviderFields":["requiredOperationRef","parameters"],"providerParameterNames":["content"],"requiredProviderParameterNames":["content"]}],"operationContracts":[{"kind":"file/write"}]},"context":{"focus":{"id":"focus-prep2","coverageWorkItemIds":["cwi-prep2"],"prospectiveTargetRefs":["go.mod","workorch_validation/cwi_native_test.go"]},"validationProofPreparations":[{"validationRecipeId":"recipe-native","requiredCheckRef":"workorch-cwi-check-deadbeef","observationProtocolRef":"shell/go-test-json/v1","nativeCheckRef":"TestWorkOrchCWI_OBLIGATION_DEADBEEF","targetRef":"workorch_validation/cwi_native_test.go"}]}}'}]},
+        {"role": "user", "content": [{"type": "input_text", "text": '### C3.runtime-shared-files\n{"workspaceId":"ws-prep2","runId":"run-prep2"}'}]},
+        {"role": "user", "content": [{"type": "input_text", "text": '### C3.runtime-authority\n{"transaction":{"authoritySnapshotId":"authority-prep2"},"outputContract":{"requiredOperationSequence":[{"requiredOperationRef":"slot-1","compiledKind":"file/write","targetRef":"go.mod"},{"requiredOperationRef":"slot-2","compiledKind":"file/write","targetRef":"workorch_validation/cwi_native_test.go"}],"structuredOutputInstruction":"Apply C0","wireRules":[{"requiredOperationRef":"slot-1","compiledKind":"file/write","providerFields":["requiredOperationRef","parameters"],"requiredProviderFields":["requiredOperationRef","parameters"],"providerParameterNames":["content"],"requiredProviderParameterNames":["content"]},{"requiredOperationRef":"slot-2","compiledKind":"file/write","providerFields":["requiredOperationRef","parameters"],"requiredProviderFields":["requiredOperationRef","parameters"],"providerParameterNames":["content"],"requiredProviderParameterNames":["content"]}],"operationContracts":[{"kind":"file/write"}]},"context":{"requiredState":"need_state_change","focus":{"id":"focus-prep2","coverageWorkItemIds":["cwi-prep2"],"prospectiveTargetRefs":["go.mod","workorch_validation/cwi_native_test.go"]},"validationProofPreparations":[{"validationRecipeId":"recipe-native","requiredCheckRef":"workorch-cwi-check-deadbeef","observationProtocolRef":"shell/go-test-json/v1","nativeCheckRef":"TestWorkOrchCWI_OBLIGATION_DEADBEEF","targetRef":"workorch_validation/cwi_native_test.go"}]}}'}]},
     ]})
     typed_seq_ops = state_change_ops(typed_seq_request).get("operations") or []
     if [value.get("requiredOperationRef") for value in typed_seq_ops] != ["slot-1", "slot-2"]:
@@ -932,13 +937,13 @@ def provider_request_parser_self_test():
         raise AssertionError("provider probe did not use its fixed no-side-effect response")
     sectioned_messages = provider_request_from_payload({"input": [
         {"role": "developer", "content": [{"type": "input_text", "text": "### C0.runtime-contract\ncontract"}]},
-        {"role": "user", "content": [{"type": "input_text", "text": '### C3.runtime-shared-context\n{"workspaceId":"ws-msg","runId":"run-msg","requiredState":"need_assessment"}'}]},
-        {"role": "user", "content": [{"type": "input_text", "text": '### C3.runtime-authority\n{"context":{"focus":{"id":"focus-001","coverageWorkItemIds":["cwi-msg"]}},"outputContract":{"operationContracts":[{"kind":"assessment/produce"}]},"transaction":{"authoritySnapshotId":"snap-msg"}}'}]},
+        {"role": "user", "content": [{"type": "input_text", "text": '### C3.runtime-shared-files\n{"workspaceId":"ws-msg","runId":"run-msg"}'}]},
+        {"role": "user", "content": [{"type": "input_text", "text": '### C3.runtime-authority\n{"context":{"requiredState":"need_assessment","focus":{"id":"focus-001","coverageWorkItemIds":["cwi-msg"]}},"outputContract":{"operationContracts":[{"kind":"assessment/produce"}]},"transaction":{"authoritySnapshotId":"snap-msg"}}'}]},
     ]})
     if sectioned_messages.get("requiredState") != "need_assessment" or sectioned_messages.get("workspaceId") != "ws-msg" or sectioned_messages.get("runId") != "run-msg":
         raise AssertionError("Responses message-list runtime shared context failed: %r" % sectioned_messages)
     sectioned_semantic = provider_request_from_payload({"input": [
-        {"role": "user", "content": [{"type": "input_text", "text": '### C3.semantic-shared-files\n{"workspaceId":"ws-sem-msg","runId":"run-sem-msg","definitionSeed":{"hash":"seed-sem-msg"}}'}]},
+        {"role": "user", "content": [{"type": "input_text", "text": '### C3.runtime-shared-files\n{"workspaceId":"ws-sem-msg","runId":"run-sem-msg","definitionSeed":{"hash":"seed-sem-msg"}}'}]},
         {"role": "user", "content": [{"type": "input_text", "text": '### C3.semantic-authority\n{"planStep":"coverage_order","manifest":{"hash":"manifest-sem-msg","coverageItems":[{"id":"cwi-sem-msg"}]},"schema":{"properties":{"schemaVersion":{"const":"workorch.runtime_semantic_plan_document.v2"}}}}'}]},
     ]})
     if sectioned_semantic.get("workspaceId") != "ws-sem-msg" or sectioned_semantic.get("definitionSeed", {}).get("hash") != "seed-sem-msg":

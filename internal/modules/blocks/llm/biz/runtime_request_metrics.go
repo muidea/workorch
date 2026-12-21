@@ -77,16 +77,17 @@ func runtimeMetricComponentNames(section string) map[string]bool {
 	switch section {
 	case "C1.goal-dod":
 		t = reflect.TypeFor[runtimeDefinitionWire]()
-	case "C3.semantic-shared-files":
-		t = reflect.TypeFor[runtimeSemanticSharedFilesWire]()
+	case runtimeSharedFilesSectionID:
+		t = reflect.TypeFor[runtimeCandidateSharedContextProjection]()
+		for _, name := range []string{"definitionSeed", "contextEncoding", "soul"} {
+			ret[name] = true
+		}
 	case "C3.semantic-authority":
 		t = reflect.TypeFor[runtimeSemanticAuthoritySectionWire]()
 	case "C4.semantic-tail":
 		t = reflect.TypeFor[runtimeSemanticTailProjection]()
 	case "C4.execution-tail":
 		t = reflect.TypeFor[runtimeCandidateExecutionTailProjection]()
-	case "C3.runtime-shared-context":
-		t = reflect.TypeFor[runtimeCandidateSharedContextProjection]()
 	case "C3.runtime-authority":
 		for _, name := range []string{"decision", "transaction", "outputContract", "context"} {
 			ret[name] = true
@@ -96,7 +97,7 @@ func runtimeMetricComponentNames(section string) map[string]bool {
 			ret[name] = true
 		}
 	case "C2.capability-contract":
-		for _, name := range []string{"soul", "kinds", "capabilityKinds", "executionContract"} {
+		for _, name := range []string{"capabilityKinds", "executionContract"} {
 			ret[name] = true
 		}
 	}
@@ -142,7 +143,6 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 				Manifest:          inline.Manifest,
 				PlanStep:          inline.PlanStep,
 				OutputInstruction: inline.OutputInstruction,
-				Schema:            inline.Schema,
 				BatchID:           inline.BatchID,
 				BatchSequence:     inline.BatchSequence,
 				BatchCoverageIDs:  inline.BatchCoverageIDs,
@@ -151,16 +151,18 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 				m.ExpandedBytes = len(raw)
 			}
 		}
-	case "C3.runtime-shared-context":
+	case runtimeSharedFilesSectionID:
 		var shared runtimeCandidateSharedContextProjection
 		if json.Unmarshal([]byte(s.Content), &shared) == nil {
 			recomputeExpanded := false
 			if shared.ChangeReview != nil {
-				refsCount := len(shared.ChangeReview.BaselineRefs) + len(shared.ChangeReview.ValueRefs)
+				refsCount := len(shared.ChangeReview.FileRefs) + len(shared.ChangeReview.BaselineRefs) + len(shared.ChangeReview.ValueRefs)
 				if refsCount != 0 {
 					m.LocalReferences += refsCount
-					if expanded, err := expandCandidateAuthorityChangeReview(shared.ChangeReview); err == nil {
+					sharedSources := runtimeCandidateSharedFileBodySources(shared.SharedFiles)
+					if expanded, err := expandCandidateAuthorityChangeReview(shared.ChangeReview, sharedSources); err == nil {
 						shared.ChangeReview.RuntimeChangeReviewContext = expanded
+						shared.ChangeReview.FileRefs = nil
 						shared.ChangeReview.BaselineRefs = nil
 						shared.ChangeReview.ValueRefs = nil
 						recomputeExpanded = true
@@ -172,7 +174,9 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 					m.ExpandedBytes = len(raw)
 				}
 			}
-			add("activation.memories", "owner.activation.memories", "explicit_activation_snapshot_no_stage_selector", len(shared.Activation.Memories) > 0, shared.Activation.Memories)
+			if shared.Activation.Memories != nil || len(shared.Activation.Skills) > 0 || len(shared.Activation.MCPServerIDs) > 0 {
+				add("activation.memories", "owner.activation.memories", "explicit_activation_snapshot_no_stage_selector", len(shared.Activation.Memories) > 0, shared.Activation.Memories)
+			}
 		}
 	case "C3.runtime-authority":
 		var p struct {
@@ -287,11 +291,13 @@ func runtimeProviderContextSectionMetrics(s models.PromptSection, prompt *models
 			}
 			changeReviewReason := "exact_current_target_mutation_corpus"
 			for _, section := range prompt.Sections {
-				if section.ID != "C3.runtime-shared-context" {
+				if section.ID != "C3.runtime-authority" {
 					continue
 				}
-				var shared runtimeCandidateSharedContextProjection
-				if json.Unmarshal([]byte(section.Content), &shared) == nil && !rc.RuntimeCandidateChangeReviewApplicable(shared.RequiredState) && tail.ChangeReview == nil {
+				var auth struct {
+					Context runtimeCandidateVolatileContextProjection `json:"context"`
+				}
+				if json.Unmarshal([]byte(section.Content), &auth) == nil && !rc.RuntimeCandidateChangeReviewApplicable(auth.Context.RequiredState) && tail.ChangeReview == nil {
 					changeReviewReason = "non_assessment_stage_consumes_sealed_task_not_change_review"
 				}
 			}

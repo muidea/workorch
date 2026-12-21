@@ -226,6 +226,7 @@ func TestSectionMessageCacheConcurrentWorkspacesPreserveRequestsAndUsage(t *test
 				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{media}}, Body: io.NopCloser(strings.NewReader(output))}, nil
 			})}
 			config := testAIProxyProviderConfig("https://fixture.invalid/v1")
+			config.ContextProfile.MaxRequestBytes = 128 * 1024
 			config.Capabilities.JSONSchemaResponse = scenario.runtime
 			provider := NewHTTPProviderWithClient(config, client)
 			var wg sync.WaitGroup
@@ -237,8 +238,8 @@ func TestSectionMessageCacheConcurrentWorkspacesPreserveRequestsAndUsage(t *test
 						request := sectionCacheRequest(fmt.Sprintf("ws-%d", ws), fmt.Sprintf("review-%d", review))
 						if scenario.runtime {
 							request.PromptContext.SchemaVersion = "workorch.runtime_semantic_plan_prompt"
-							request.PromptContext.Sections[0].ID = "C0.runtime-semantic-contract"
-							request.PromptContext.Sections[0].Content = runtimeSemanticPlanContractCatalog()
+							request.PromptContext.Sections[0].ID = runtimeContractSectionID
+							request.PromptContext.Sections[0].Content = runtimeContractCatalog()
 							request.Schema = fmt.Sprintf(`{"type":"string","const":%q}`, request.PromptContext.Sections[3].Content)
 						}
 						var result llmmodels.ProviderCompletionResult
@@ -369,14 +370,14 @@ func TestSectionMessageWireEnvelopeRespectsConfiguredByteLimit(t *testing.T) {
 }
 
 func TestCardinalityRuntimeCacheScopeConcurrentWorkspaceProfileIsolation(t *testing.T) {
-	testRuntimeCacheScopeConcurrentWorkspaceProfileIsolation(t, runtimeCandidateContractCatalogCurrent())
+	testRuntimeCacheScopeConcurrentWorkspaceProfileIsolation(t, runtimeContractCatalog())
 }
 
 func testRuntimeCacheScopeConcurrentWorkspaceProfileIsolation(t *testing.T, catalog string) {
 	makeRequest := func(workspace, profile, schema string) llmmodels.ProviderRequest {
 		r := sectionCacheRequest(workspace, "operations")
 		r.PromptContext.SchemaVersion = "workorch.runtime_candidate_prompt"
-		r.PromptContext.Sections[0].ID = "C0.runtime-candidate-contract"
+		r.PromptContext.Sections[0].ID = runtimeContractSectionID
 		r.PromptContext.Sections[0].Content = catalog
 		r.PromptContext.Sections[2].Content = profile
 		r.Schema = schema
@@ -445,13 +446,13 @@ func mustParseSemanticC3(t testing.TB, prompt *llmmodels.PromptContext) runtimeS
 
 func setSemanticC3(t testing.TB, prompt *llmmodels.PromptContext, authority runtimeSemanticAuthorityProjection) {
 	t.Helper()
-	sharedRaw, authRaw, err := marshalRuntimeSemanticC3(authority)
+	sharedRaw, authRaw, err := marshalRuntimeSemanticC3(authority, nil, nil)
 	if err != nil {
 		t.Fatalf("marshalRuntimeSemanticC3: %v", err)
 	}
 	for i := range prompt.Sections {
 		switch prompt.Sections[i].ID {
-		case "C3.semantic-shared-files":
+		case runtimeSharedFilesSectionID:
 			prompt.Sections[i].Content = string(sharedRaw)
 		case "C3.semantic-authority":
 			prompt.Sections[i].Content = string(authRaw)
@@ -465,7 +466,7 @@ func TestSemanticWorkPhysicalBoundaryIsExactUserDataAndSeparateFromTail(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	sharedSection := findPromptSection(t, p.PromptContext, "C3.semantic-shared-files")
+	sharedSection := findPromptSection(t, p.PromptContext, runtimeSharedFilesSectionID)
 	authSection := findPromptSection(t, p.PromptContext, "C3.semantic-authority")
 	msgs := sectionMessages(p, false)
 	if len(msgs) < 5 ||
@@ -511,7 +512,7 @@ func TestSemanticCacheBoundariesReuseContentAcrossIntentAndHistoryChanges(t *tes
 			r.PromptContext.Sections[0],
 			r.PromptContext.Sections[1],
 			r.PromptContext.Sections[2],
-			{ID: "C3.semantic-shared-files", Role: "user", DisplayOrder: 3, Content: `{"workspaceId":"ws","sharedFiles":[]}`},
+			{ID: runtimeSharedFilesSectionID, Role: "user", DisplayOrder: 3, Content: `{"workspaceId":"ws","sharedFiles":[]}`},
 			{ID: "C3.semantic-authority", Role: "user", DisplayOrder: 4, Content: `{"workContext":{"content":{"Snapshots":[{"Content":"` + body + `"}]},"priorRounds":["` + history + `"],"intent":"` + intent + `"},"manifest":"` + authority + `"}`},
 			{ID: "C4.semantic-tail", Role: "user", DisplayOrder: 5, Content: tail},
 		}
@@ -560,18 +561,18 @@ func TestProviderSectionMessagesSplitOperationsAuthorityWithoutChangingBytes(t *
 		r := sectionCacheRequest("ws", "phase")
 		r.PromptContext.SchemaVersion = "workorch.runtime_candidate_prompt"
 		r.PromptContext.Sections = []llmmodels.PromptSection{
-			{ID: "C0.runtime-candidate-contract", Role: "system", DisplayOrder: 0, Content: runtimeCandidateContractCatalogCurrent()},
+			{ID: runtimeContractSectionID, Role: "system", DisplayOrder: 0, Content: runtimeContractCatalog()},
 			r.PromptContext.Sections[1],
 			r.PromptContext.Sections[2],
-			{ID: "C3.runtime-shared-context", Role: "user", DisplayOrder: 3, Content: `{"workspaceId":"ws","requiredState":"need_assessment","activation":"` + activation + `","changeReview":{"workspaceId":"ws"}}`},
-			{ID: "C3.runtime-authority", Role: "user", DisplayOrder: 4, Content: `{"outputContract":{"kind":"ops"},"context":{"resources":"` + resources + `","evidenceRevision":"` + evRev + `","focus":"` + focus + `"},"decision":{"action":"need_assessment"},"transaction":{"authoritySnapshotId":"` + snapID + `"}}`},
+			{ID: runtimeSharedFilesSectionID, Role: "user", DisplayOrder: 3, Content: `{"workspaceId":"ws","activation":"` + activation + `","changeReview":{"workspaceId":"ws"}}`},
+			{ID: "C3.runtime-authority", Role: "user", DisplayOrder: 4, Content: `{"outputContract":{"kind":"ops"},"context":{"requiredState":"need_assessment","resources":"` + resources + `","evidenceRevision":"` + evRev + `","focus":"` + focus + `"},"decision":{"action":"need_assessment"},"transaction":{"authoritySnapshotId":"` + snapID + `"}}`},
 			{ID: "C4.execution-tail", Role: "user", DisplayOrder: 5, Content: tail},
 		}
 		return r
 	}
 	base := render("act1", "res1", "ev1", "focus1", "snap1", "attempt0")
 	original := sectionMessages(base, false)
-	if len(original[3].Content) != 1 || original[3].Type != "message" || original[3].Content[0].Text != "### C3.runtime-shared-context\n"+base.PromptContext.Sections[3].Content ||
+	if len(original[3].Content) != 1 || original[3].Type != "message" || original[3].Content[0].Text != "### "+runtimeSharedFilesSectionID+"\n"+base.PromptContext.Sections[3].Content ||
 		len(original[4].Content) != 1 || original[4].Type != "message" || original[4].Content[0].Text != "### C3.runtime-authority\n"+base.PromptContext.Sections[4].Content {
 		t.Fatalf("operations C3 blocks or exact text changed: %+v", original[3:5])
 	}
@@ -656,10 +657,10 @@ func TestProviderSectionMessagesSplitActivationAndSemanticManifestPrefix(t *test
 		r := sectionCacheRequest("ws", "phase")
 		r.PromptContext.SchemaVersion = "workorch.runtime_semantic_prompt"
 		r.PromptContext.Sections = []llmmodels.PromptSection{
-			{ID: "C0.runtime-semantic-contract", Role: "system", DisplayOrder: 0, Content: runtimeSemanticPlanContractCatalog()},
+			{ID: runtimeContractSectionID, Role: "system", DisplayOrder: 0, Content: runtimeContractCatalog()},
 			r.PromptContext.Sections[1],
 			r.PromptContext.Sections[2],
-			{ID: "C3.semantic-shared-files", Role: "user", DisplayOrder: 3, Content: `{"workspaceId":"ws","runId":"run","sharedFiles":[{"targetRef":"` + target + `","content":"body"}]}`},
+			{ID: runtimeSharedFilesSectionID, Role: "user", DisplayOrder: 3, Content: `{"workspaceId":"ws","runId":"run","sharedFiles":[{"targetRef":"` + target + `","content":"body"}]}`},
 			{ID: "C3.semantic-authority", Role: "user", DisplayOrder: 4, Content: `{"referenceRule":"rule-1","manifest":{"schemaVersion":"v1","ownerCatalogs":"cat","validationGenerationContexts":"` + genCtx + `","proofObligations":"` + obligations + `"},"planStep":"proof_batch","schema":"` + schema + `"}`},
 			{ID: "C4.semantic-tail", Role: "user", DisplayOrder: 5, Content: "tail"},
 		}
@@ -690,11 +691,8 @@ func TestProviderSectionMessagesSplitActivationAndSemanticManifestPrefix(t *test
 }
 
 func TestResponsesLargeSharedContextDispatchesSinglePhysicalCallWithoutWarmup(t *testing.T) {
-	if strings.Contains(runtimeSemanticPlanContractCatalog(), "only a shared context section") {
-		t.Fatal("runtimeSemanticPlanContractCatalog still contains removed warmup placeholder rule")
-	}
-	if strings.Contains(runtimeCandidateContractCatalogCurrent(), "only a shared context section") {
-		t.Fatal("runtimeCandidateContractCatalogCurrent still contains removed warmup placeholder rule")
+	if strings.Contains(runtimeContractCatalog(), "only a shared context section") {
+		t.Fatal("runtimeContractCatalog still contains removed warmup placeholder rule")
 	}
 
 	const strictSchema = `{"type":"object","additionalProperties":false,"properties":{"result":{"type":"string"}},"required":["result"]}`
@@ -716,9 +714,9 @@ func TestResponsesLargeSharedContextDispatchesSinglePhysicalCallWithoutWarmup(t 
 			name:          "operations",
 			kind:          "runtime_candidate",
 			schemaVersion: "workorch.runtime_candidate_prompt",
-			c0ID:          "C0.runtime-candidate-contract",
-			c0Content:     runtimeCandidateContractCatalogCurrent(),
-			sharedID:      "C3.runtime-shared-context",
+			c0ID:          runtimeContractSectionID,
+			c0Content:     runtimeContractCatalog(),
+			sharedID:      runtimeSharedFilesSectionID,
 			sharedContent: `{"workspaceId":"ws-single","shared":"` + largeFiller + `"}`,
 			authID:        "C3.runtime-authority",
 			authContent:   `{"context":{"focus":"f1"},"outputContract":{"kind":"ops"}}`,
@@ -728,9 +726,9 @@ func TestResponsesLargeSharedContextDispatchesSinglePhysicalCallWithoutWarmup(t 
 			name:          "semantic_plan",
 			kind:          "runtime_semantic_plan",
 			schemaVersion: "workorch.runtime_semantic_prompt",
-			c0ID:          "C0.runtime-semantic-contract",
-			c0Content:     runtimeSemanticPlanContractCatalog(),
-			sharedID:      "C3.semantic-shared-files",
+			c0ID:          runtimeContractSectionID,
+			c0Content:     runtimeContractCatalog(),
+			sharedID:      runtimeSharedFilesSectionID,
 			sharedContent: `{"workspaceId":"ws-single","runId":"run-1","sharedFiles":[{"targetRef":"a.go","content":"` + largeFiller + `"}]}`,
 			authID:        "C3.semantic-authority",
 			authContent:   `{"planStep":"coverage_order","manifest":{"schemaVersion":"v1"}}`,

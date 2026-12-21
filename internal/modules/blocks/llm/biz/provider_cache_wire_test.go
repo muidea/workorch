@@ -1,16 +1,39 @@
 package llm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
 	models "github.com/muidea/workorch/internal/modules/blocks/llm/pkg/models"
 )
+
+func sameJSONBytes(actual, expected []byte) bool {
+	decode := func(raw []byte) (any, error) {
+		var value any
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.UseNumber()
+		if err := d.Decode(&value); err != nil {
+			return nil, err
+		}
+		if err := d.Decode(new(any)); err != io.EOF {
+			return nil, fmt.Errorf("trailing JSON")
+		}
+		return value, nil
+	}
+	a, err := decode(actual)
+	if err != nil {
+		return false
+	}
+	b, err := decode(expected)
+	return err == nil && reflect.DeepEqual(a, b)
+}
 
 func TestResponsesWireCacheAuditObservesActualAdapterAndFrozenInput(t *testing.T) {
 	r, original := frozenProviderFixture(t)
@@ -39,7 +62,7 @@ func TestResponsesWireCacheAuditObservesActualAdapterAndFrozenInput(t *testing.T
 				}
 				wantInstr, wantMsgs := splitResponsesSectionMessages(frozenMsgs)
 				wantIn, _ := json.Marshal(wantMsgs)
-				if wire.Instructions != wantInstr || !samePromptSchemaJSON(wire.Input, wantIn) || wire.Stream != stream || wire.Text == nil || wire.Text.Format == nil {
+				if wire.Instructions != wantInstr || !sameJSONBytes(wire.Input, wantIn) || wire.Stream != stream || wire.Text == nil || wire.Text.Format == nil {
 					return nil, fmt.Errorf("outgoing frozen instructions/messages/schema lost")
 				}
 				output := `{"status":"completed","output_text":"{}","usage":{"input_tokens":100,"output_tokens":1,"total_tokens":101}}`
@@ -155,11 +178,8 @@ func TestResponsesWireCacheFingerprintSeparatesSchemaFromMessagePrefix(t *testin
 	if legacyGot.WireSchemaHash != "" || legacyGot.WireCacheMode != "" || len(legacyGot.WireCachePrefixes) != 0 {
 		t.Fatal("stale audit retained for unrequested cache")
 	}
-	for _, sharedID := range []string{"C3.semantic-shared-files", "C3.runtime-shared-context"} {
-		authID := "C3.semantic-authority"
-		if sharedID == "C3.runtime-shared-context" {
-			authID = "C3.runtime-authority"
-		}
+	for _, authID := range []string{"C3.semantic-authority", "C3.runtime-authority"} {
+		sharedID := runtimeSharedFilesSectionID
 		split := sectionCacheRequest("ws-split", "current")
 		split.PromptContext.Sections = []models.PromptSection{
 			split.PromptContext.Sections[0],

@@ -346,19 +346,121 @@ func TestSemanticExecutionHistoryVisibleLatestAndSummaryProjection(t *testing.T)
 	if err := h.Validate(reqCtx, manifest); err != nil {
 		t.Fatalf("projected SemanticExecutionHistory failed Validate: %v", err)
 	}
-	if len(h.Receipts) != 3 {
-		t.Fatalf("expected 3 receipts, got %d", len(h.Receipts))
+	if len(h.Receipts) != 2 || h.TotalReceipts != 3 || h.OmittedReceipts != 1 {
+		t.Fatalf("expected 2 scoped receipts (total=3, omitted=1), got len=%d total=%d omitted=%d", len(h.Receipts), h.TotalReceipts, h.OmittedReceipts)
 	}
-	for _, idx := range []int{0, 1} {
-		if h.Receipts[idx].Validation != nil || h.Receipts[idx].ValidationSummary == nil {
-			t.Fatalf("receipt %d expected summary-only validation, got val=%v sum=%v", idx, h.Receipts[idx].Validation, h.Receipts[idx].ValidationSummary)
-		}
-		if len(h.Receipts[idx].ValidationSummary.FailedSourceInputRefs) != 1 || len(h.Receipts[idx].ValidationSummary.DiagnosticComparisons) != 1 {
-			t.Fatalf("receipt %d summary dropped refs/comparisons: %+v", idx, h.Receipts[idx].ValidationSummary)
+	if h.Receipts[0].ReceiptSequence != 2 || h.Receipts[1].ReceiptSequence != 3 {
+		t.Fatalf("expected original 1-based sequences [2, 3], got [%d, %d]", h.Receipts[0].ReceiptSequence, h.Receipts[1].ReceiptSequence)
+	}
+	if h.Receipts[0].Validation != nil || h.Receipts[0].ValidationSummary == nil {
+		t.Fatalf("receipt 0 expected summary-only validation, got val=%v sum=%v", h.Receipts[0].Validation, h.Receipts[0].ValidationSummary)
+	}
+	if len(h.Receipts[0].ValidationSummary.FailedSourceInputRefs) != 1 || len(h.Receipts[0].ValidationSummary.DiagnosticComparisons) != 1 {
+		t.Fatalf("receipt 0 summary dropped refs/comparisons: %+v", h.Receipts[0].ValidationSummary)
+	}
+	if h.Receipts[1].Validation == nil || h.Receipts[1].ValidationSummary != nil || len(h.Receipts[1].Validation.CheckFailures) != 1 || len(h.Receipts[1].Validation.FailedSourceInputs) != 1 {
+		t.Fatalf("latest visible receipt did not retain full validation: %+v", h.Receipts[1])
+	}
+
+	// A receipt whose CoverageItemIDs belong to cwi-other is still retained when
+	// its targets intersect the visible target scope (e.g., InputReview.Files).
+	dSharedTarget, rSharedTarget := mkDispatch(4, "cwi-other", validationObs("shared-target", "review.txt"))
+	dSharedTarget.Candidate.StateChange.Operations[0].Operation.TargetRefs = []string{"review.txt"}
+	rSharedTarget.TargetRefs = []string{"review.txt"}
+	dSharedTarget.OperationExecutions[0].OperationHash = runtimecontract.StableRuntimeOperationHash(dSharedTarget.Candidate.StateChange.Operations[0].Operation)
+	dSharedTarget.OperationExecutions[0].OwnerReceiptHash = runtimecontract.StableRuntimeOperationReceiptHash(rSharedTarget)
+	scopedManifest := manifest.Clone()
+	srcSum := sha256.Sum256([]byte(strings.TrimSpace(items[0].TargetText)))
+	proofReq := runtimecontract.RuntimeValidationProofRequirement{
+		SchemaVersion:      runtimecontract.RuntimeValidationProofRequirementSchemaCurrent,
+		DefinitionRevision: facts.DefinitionRevision,
+		CoverageWorkItemID: "cwi-visible",
+		SourceScope:        items[0].SourceScope,
+		SourceID:           items[0].SourceID,
+		SourceTextHash:     "runtime-validation-source-" + hex.EncodeToString(srcSum[:])[:20],
+		DeclarationRef:     runtimecontract.CanonicalRuntimeDefinitionEvidenceDeclarationRef(items[0].SourceScope, items[0].SourceID),
+		ValidationRecipeID: "recipe-review",
+		RequiredCheckRefs:  []string{"check-review"},
+	}
+	proofReq.Hash = runtimecontract.StableRuntimeValidationProofRequirementHash(proofReq)
+	reviewBinding := runtimecontract.RuntimeValidationProofRequirementBinding{
+		RequirementHash:    proofReq.Hash,
+		DefinitionRevision: facts.DefinitionRevision,
+		CoverageWorkItemID: "cwi-visible",
+		DeclarationRef:     proofReq.DeclarationRef,
+		ValidationRecipeID: "recipe-review",
+		RequiredCheckRefs:  []string{"check-review"},
+		CheckAttestations: []runtimecontract.RuntimeValidationCheckAttestationBinding{{
+			RequiredCheckRef:       "check-review",
+			ObservationProtocolRef: "owner/opaque-all-of/v1",
+			NativeCheckRef:         "native-check-review",
+		}},
+	}
+	reviewSubject := runtimecontract.RuntimeValidationInputReviewSubject{
+		ProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol,
+		Files:       []runtimecontract.RuntimeValidationInputReviewFile{{TargetRef: "review.txt", Content: "body", ContentHash: runtimecontract.RuntimeValidationInputContentHash("body")}},
+	}
+	reviewSubject.Hash = runtimecontract.StableRuntimeValidationInputReviewSubjectHash(reviewSubject, reviewBinding)
+	reviewBinding.InputReview = &reviewSubject
+	shellCatalog := runtimecontract.RuntimeOperationAdmissibility{
+		PrerequisiteID:       "shell-review",
+		OwnerModuleID:        runtimecontract.RuntimeModuleShell,
+		OperationKinds:       []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
+		ValidationRecipeRefs: []string{"recipe-review"},
+		ObservedRevision:     "shell-rev-1",
+		ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{{
+			ID:                     "recipe-review",
+			AdapterRef:             "owner/review",
+			Command:                "check",
+			InputReviewProtocolRef: runtimecontract.RuntimeValidationInputReviewProtocol,
+		}},
+		ValidationSurfaces: []runtimecontract.RuntimeValidationSurface{{
+			ID:                       "recipe-review",
+			OwnerModuleID:            runtimecontract.RuntimeModuleShell,
+			OperationKind:            runtimecontract.RuntimeBlockKindManagedValidationSession,
+			Readiness:                runtimecontract.RuntimeValidationSurfaceReady,
+			InputSchemaHash:          "schema-review",
+			InputBindingRef:          "binding-review",
+			CheckRefs:                []string{"check-review"},
+			EffectScope:              runtimecontract.RuntimeEffectEphemeralSession,
+			IdempotencyClass:         runtimecontract.RuntimeOperationIdempotencySafeToReplay,
+			ProofApplicability:       runtimecontract.RuntimeValidationProofDirect,
+			ProofRequirementBindings: []runtimecontract.RuntimeValidationProofRequirementBinding{reviewBinding},
+		}},
+	}
+	shellCatalog.SnapshotID = runtimecontract.StableRuntimeOperationAdmissibilitySnapshotID(shellCatalog)
+	scopedManifest.OwnerCatalogs = append(scopedManifest.OwnerCatalogs, shellCatalog)
+	scopedManifest.AllowedOwnerModuleIDs = append(scopedManifest.AllowedOwnerModuleIDs, runtimecontract.RuntimeModuleShell)
+	scopedManifest.AllowedOperationKinds = append(scopedManifest.AllowedOperationKinds, runtimecontract.RuntimeBlockKindManagedValidationSession)
+	for i := range scopedManifest.ProofObligations {
+		if scopedManifest.ProofObligations[i].CoverageWorkItemID == "cwi-visible" {
+			scopedManifest.ProofObligations[i].DeclarationRef = proofReq.DeclarationRef
+			scopedManifest.ProofObligations[i].ValidationProofRequirement = &proofReq
+			break
 		}
 	}
-	if h.Receipts[2].Validation == nil || h.Receipts[2].ValidationSummary != nil || len(h.Receipts[2].Validation.CheckFailures) != 1 || len(h.Receipts[2].Validation.FailedSourceInputs) != 1 {
-		t.Fatalf("latest visible receipt did not retain full validation: %+v", h.Receipts[2])
+	scopedManifest.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(scopedManifest)
+	scopedReqCtx := reqCtx
+	scopedReqCtx.CoverageProgress, err = runtimecontract.BuildRuntimeSemanticCoverageProgress(scopedReqCtx, scopedManifest, facts, a.StateRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aScoped := a
+	aScoped.CompletedDispatches = []runtimecontract.RuntimeDispatchRecord{d1, d2, d3, dSharedTarget}
+	aScoped.OperationReceipts = []runtimecontract.RuntimeOperationReceipt{r1, r2, r3, rSharedTarget}
+	aScoped.SemanticPlanning.Manifest = &scopedManifest
+	hScoped, err := SemanticExecutionHistory(aScoped, scopedReqCtx, scopedManifest)
+	if err != nil {
+		t.Fatalf("SemanticExecutionHistory target-scope failed: %v", err)
+	}
+	if err := hScoped.Validate(scopedReqCtx, scopedManifest); err != nil {
+		t.Fatalf("target-scoped SemanticExecutionHistory failed Validate: %v", err)
+	}
+	if hScoped.TotalReceipts != 4 || hScoped.OmittedReceipts != 1 || len(hScoped.Receipts) != 3 {
+		t.Fatalf("expected target-overlapping receipt retained: total=%d omitted=%d len=%d", hScoped.TotalReceipts, hScoped.OmittedReceipts, len(hScoped.Receipts))
+	}
+	if hScoped.Receipts[0].ReceiptSequence != 2 || hScoped.Receipts[1].ReceiptSequence != 3 || hScoped.Receipts[2].ReceiptSequence != 4 {
+		t.Fatalf("expected sequences [2,3,4], got [%d,%d,%d]", hScoped.Receipts[0].ReceiptSequence, hScoped.Receipts[1].ReceiptSequence, hScoped.Receipts[2].ReceiptSequence)
 	}
 
 	// FailureInputReview excludes ExecutionHistory cleanly.

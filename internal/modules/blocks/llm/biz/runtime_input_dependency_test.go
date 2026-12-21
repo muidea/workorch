@@ -23,13 +23,19 @@ func TestInputRevisionPurposeRetainsOwnerObservationMethodAndDeliveryWork(t *tes
 	if got.ScopeRequirements != v.Binding.InputReview.ScopeRequirements || got.ScopeContractRef != v.Binding.InputReview.ScopeContractRef {
 		t.Fatal("purpose lost the original owner's legal observation method")
 	}
-	for _, rule := range []string{"create/correct required delivery dependencies", "does not confine delivery work", "current edit targets do not define execution permissions"} {
+	for _, rule := range []string{"purpose_input_revision", "shared_work_refs"} {
 		if !strings.Contains(a.OutputInstruction, rule) {
-			t.Fatalf("purpose still confines dependency work or guesses execution authority: %s", rule)
+			t.Fatalf("purpose selector omitted %s: %s", rule, a.OutputInstruction)
+		}
+	}
+	c0 := findPromptSection(t, p.PromptContext, runtimeContractSectionID).Content
+	for _, rule := range []string{"create/correct required delivery dependencies", "does not confine delivery work", "current edit targets do not define execution permissions"} {
+		if !strings.Contains(c0, rule) {
+			t.Fatalf("C0 contract still confines dependency work or guesses execution authority: %s", rule)
 		}
 	}
 	got.ScopeRequirements += " altered"
-	sharedRaw, authRaw, err := marshalRuntimeSemanticC3(a)
+	sharedRaw, authRaw, err := marshalRuntimeSemanticC3(a, nil, r.SemanticContext.ModifiedTargetOrder)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +65,7 @@ func TestDependencyTaskProjectionAndIntegrityUseExactOwnerScope(t *testing.T) {
 		t.Fatal("existing-only fixture invented prospective authority")
 	}
 	w.DependencyTasks[0].CandidatePolicies = []rc.RuntimeOperationTargetPolicy{rc.RuntimeOperationTargetPolicyProspectiveOwnerTarget}
-	sharedRaw, authRaw, err := marshalRuntimeSemanticC3(a)
+	sharedRaw, authRaw, err := marshalRuntimeSemanticC3(a, nil, r.SemanticContext.ModifiedTargetOrder)
 	if err != nil {
 		t.Fatal(err)
 	}

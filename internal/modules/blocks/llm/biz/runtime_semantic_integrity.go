@@ -1,10 +1,8 @@
 package llm
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"reflect"
 	"strings"
 
@@ -28,10 +26,10 @@ func validateRuntimeSemanticRenderedIntegrity(schema string, context runtimecont
 		id    string
 		group string
 	}{
-		{"C0.runtime-semantic-contract", "C0"},
+		{runtimeContractSectionID, "C0"},
 		{"C1.goal-dod", "C1"},
 		{"C2.capability-contract", "C2"},
-		{"C3.semantic-shared-files", "C3"},
+		{runtimeSharedFilesSectionID, "C3"},
 		{"C3.semantic-authority", "C3"},
 		{"C4.semantic-tail", "C4"},
 	} {
@@ -61,17 +59,23 @@ func validateRuntimeSemanticRenderedIntegrity(schema string, context runtimecont
 		}
 	}
 	expectedWorkContext := runtimeSemanticVisibleWorkContext(context, manifest)
-	var capability runtimeSemanticCapabilityProjection
+	var capability runtimeCapabilityContractProjection
+	expectedCapability := runtimeCapabilityContractProjection{
+		CapabilityKinds:   context.Definition.CapabilityContract,
+		ExecutionContract: context.Activation.ExecutionContract.ExecutionMethod(),
+	}
 	if json.Unmarshal([]byte(sectionContents["C2.capability-contract"]), &capability) != nil ||
-		!reflect.DeepEqual(capability.Soul, runtimeCandidateSoul(context.Activation, "planning")) {
+		!reflect.DeepEqual(capability, expectedCapability) {
 		missing = append(missing, "P0.semantic_capability_contract")
 	}
 	var tail runtimeSemanticTailProjection
 	tailErr := json.Unmarshal([]byte(sectionContents["C4.semantic-tail"]), &tail)
-	_, authority, sharedRaw, _, authorityErr := parseRuntimeSemanticC3FromPrompt(prompt)
+	shared, authority, sharedRaw, _, authorityErr := parseRuntimeSemanticC3FromPrompt(prompt, context.ModifiedTargetOrder)
 	if authorityErr == nil && (authority.WorkspaceID != string(context.WorkspaceID) ||
 		authority.RunID != string(context.RunID) ||
-		authority.DefinitionSeed.Hash != context.DefinitionSeed.Hash) {
+		authority.DefinitionSeed.Hash != context.DefinitionSeed.Hash ||
+		shared.DefinitionRevision != context.DefinitionSeed.DefinitionRevision ||
+		!reflect.DeepEqual(shared.Soul, runtimeCandidateSoul(context.Activation, "planning"))) {
 		missing = append(missing, "P0.semantic_shared_files_identity")
 	}
 	var authorityFields map[string]json.RawMessage
@@ -80,7 +84,7 @@ func validateRuntimeSemanticRenderedIntegrity(schema string, context runtimecont
 			missing = append(missing, "P0.semantic_authority_soul_moved")
 		}
 	}
-	if authorityErr != nil || !samePromptSchemaJSON(authority.Schema, compactSemanticPlanPromptSchema([]byte(schema))) {
+	if strings.TrimSpace(schema) == "" || !json.Valid([]byte(schema)) {
 		missing = append(missing, "P0.semantic_output_schema")
 	}
 	if expandSemanticExecutionHistoryValidationRefs(&tail) != nil {
@@ -132,7 +136,7 @@ func validateRuntimeSemanticRenderedIntegrity(schema string, context runtimecont
 		if authorityErr != nil || !reflect.DeepEqual(authority.Manifest, projection) {
 			missing = append(missing, "P0.implementation_work_preimage")
 		}
-		if sectionContents["C0.runtime-semantic-contract"] != runtimeSemanticPlanContractCatalog() {
+		if sectionContents[runtimeContractSectionID] != runtimeContractCatalog() {
 			missing = append(missing, "P0.implementation_work_static_contract")
 		}
 		break
@@ -205,27 +209,4 @@ func runtimeRequestScope(request llmmodels.RuntimeCandidateRequest) (string, str
 		return string(request.SemanticContext.WorkspaceID), string(request.SemanticContext.RunID)
 	}
 	return string(request.CandidateContext.WorkspaceID), string(request.CandidateContext.RunID)
-}
-
-// Object member order is a rendering choice; every schema value and array
-// position must still equal the owner-compiled prompt schema.
-func samePromptSchemaJSON(actual, expected []byte) bool {
-	decode := func(raw []byte) (any, error) {
-		var value any
-		d := json.NewDecoder(bytes.NewReader(raw))
-		d.UseNumber()
-		if err := d.Decode(&value); err != nil {
-			return nil, err
-		}
-		if err := d.Decode(new(any)); err != io.EOF {
-			return nil, fmt.Errorf("trailing schema JSON")
-		}
-		return value, nil
-	}
-	a, err := decode(actual)
-	if err != nil {
-		return false
-	}
-	b, err := decode(expected)
-	return err == nil && reflect.DeepEqual(a, b)
 }

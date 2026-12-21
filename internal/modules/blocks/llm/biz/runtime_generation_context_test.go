@@ -305,7 +305,6 @@ func TestRuntimeCacheNamespacePreservesExactDynamicSchemaAndAdmission(t *testing
 		func(r *llmmodels.ProviderRequest) { r.WorkspaceID = "different-project" },
 		func(r *llmmodels.ProviderRequest) { r.Model = "other" },
 		func(r *llmmodels.ProviderRequest) { r.Config.ID = "other" },
-		func(r *llmmodels.ProviderRequest) { r.ReasoningEffort = "other" },
 		func(r *llmmodels.ProviderRequest) { r.SchemaFormat = "other" },
 		func(r *llmmodels.ProviderRequest) { r.Config.Capabilities.JSONSchemaResponse = true },
 		func(r *llmmodels.ProviderRequest) { r.RawTextOutput = true },
@@ -321,6 +320,11 @@ func TestRuntimeCacheNamespacePreservesExactDynamicSchemaAndAdmission(t *testing
 		if responsesPromptCacheKey(changed) == responsesPromptCacheKey(first) {
 			t.Fatal("different scope/format/contract reused key")
 		}
+	}
+	effortChanged := first
+	effortChanged.ReasoningEffort = "other"
+	if responsesPromptCacheKey(effortChanged) != responsesPromptCacheKey(first) {
+		t.Fatal("changing ReasoningEffort must preserve prompt_cache_key for shared KV prefix reuse")
 	}
 }
 
@@ -406,15 +410,13 @@ func TestRuntimeGenerationContextIntegrityRejectsLostForgedAndForeignSource(t *t
 				manifest.AllowedOperationKinds = manifest.AllowedOperationKinds[:len(manifest.AllowedOperationKinds)-1]
 			}
 			manifest.Hash = runtimecontract.StableRuntimeSemanticPlanManifestHash(manifest)
-			schema, err := runtimecontract.RuntimeSemanticPlanJSONSchemaForRequest(manifest, semantic.SemanticContext.PlanStep, semantic.SemanticContext.BatchID, semantic.SemanticContext.BatchSequence, semantic.SemanticContext.BatchCoverageWorkItemIDs)
-			if err != nil {
+			if _, err := runtimecontract.RuntimeSemanticPlanJSONSchemaForRequest(manifest, semantic.SemanticContext.PlanStep, semantic.SemanticContext.BatchID, semantic.SemanticContext.BatchSequence, semantic.SemanticContext.BatchCoverageWorkItemIDs); err != nil {
 				t.Fatal(err)
 			}
 			semAuthority := mustParseSemanticC3(t, provider.PromptContext)
 			semAuthority.Manifest = projection
-			semAuthority.Schema = compactSemanticPlanPromptSchema([]byte(schema))
 			semAuthority.OutputInstruction = runtimeSemanticOutputInstruction(semantic.SemanticContext, manifest)
-			sharedBytes, authBytes, err := marshalRuntimeSemanticC3(semAuthority)
+			sharedBytes, authBytes, err := marshalRuntimeSemanticC3(semAuthority, runtimeCandidateSoul(semantic.SemanticContext.Activation, "planning"), semantic.SemanticContext.ModifiedTargetOrder)
 			if err != nil {
 				t.Fatal(err)
 			}

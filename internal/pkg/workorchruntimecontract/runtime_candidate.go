@@ -39,6 +39,8 @@ type RuntimeCandidateContext struct {
 	Activation                RuntimeActivationContext
 	// Frozen source input only; never receipt or execution authority.
 	ImplementationWorkContent *RuntimeImplementationWorkContent
+	// Read-only owner-derived first-modification ordering for cache stability.
+	ModifiedTargetOrder []string
 }
 
 func RuntimeCandidateContextFromFacts(facts RuntimeFacts) RuntimeCandidateContext {
@@ -126,7 +128,64 @@ func (c RuntimeCandidateContext) Normalized() RuntimeCandidateContext {
 	c.Activation = facts.Activation
 	c.ImplementationWorkContent = c.ImplementationWorkContent.Clone()
 	c.ChangeReview = c.ChangeReview.Clone()
+	c.ModifiedTargetOrder = normalizeOrderedUniqueStrings(c.ModifiedTargetOrder)
 	return c
+}
+
+// RuntimeModifiedTargetOrder derives a deterministic, read-only list of
+// targetRefs modified (Changed == true) in persistence order of committed
+// OperationReceipts. Within each receipt, TargetRefs are sorted ascending so
+// the order is canonical; across receipts, each target keeps its first
+// modification position.
+func RuntimeModifiedTargetOrder(receipts []RuntimeOperationReceipt) []string {
+	if len(receipts) == 0 {
+		return nil
+	}
+	var ordered []string
+	seen := make(map[string]struct{})
+	for _, receipt := range receipts {
+		if !receipt.Changed || len(receipt.TargetRefs) == 0 {
+			continue
+		}
+		targets := normalizeStrings(receipt.TargetRefs)
+		for _, target := range targets {
+			if target == "" {
+				continue
+			}
+			if _, exists := seen[target]; exists {
+				continue
+			}
+			seen[target] = struct{}{}
+			ordered = append(ordered, target)
+		}
+	}
+	if len(ordered) == 0 {
+		return nil
+	}
+	return ordered
+}
+
+func normalizeOrderedUniqueStrings(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	ret := make([]string, 0, len(values))
+	seen := make(map[string]struct{}, len(values))
+	for _, raw := range values {
+		val := strings.TrimSpace(raw)
+		if val == "" {
+			continue
+		}
+		if _, exists := seen[val]; exists {
+			continue
+		}
+		seen[val] = struct{}{}
+		ret = append(ret, val)
+	}
+	if len(ret) == 0 {
+		return nil
+	}
+	return ret
 }
 
 func (c RuntimeCandidateContext) Validate(decision RuntimeDecision) error {

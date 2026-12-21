@@ -18,7 +18,9 @@ import (
 func setCandidateFixtureSections(p *models.ProviderRequest, authCtx runtimeCandidateAuthorityProjection, output runtimeCandidateOutputContractProjection, tailJSON string) {
 	shared, volatile := splitRuntimeCandidateAuthorityContext(authCtx)
 	compactRuntimeCandidateSharedFiles(&shared, &volatile, &output, nil)
-	compactRuntimeCandidateVolatileTargetSnapshots(&volatile, runtimeCandidateSharedFileBodySources(shared.SharedFiles))
+	sharedBodySources := runtimeCandidateSharedFileBodySources(shared.SharedFiles)
+	finalizeCandidateAuthorityChangeReview(shared.ChangeReview, sharedBodySources)
+	compactRuntimeCandidateVolatileTargetSnapshots(&volatile, sharedBodySources)
 	sharedJSON, _ := json.Marshal(shared)
 	authority, _ := json.Marshal(struct {
 		Context        runtimeCandidateVolatileContextProjection `json:"context"`
@@ -26,10 +28,10 @@ func setCandidateFixtureSections(p *models.ProviderRequest, authCtx runtimeCandi
 		Decision       struct{ FocusRef string }                 `json:"decision"`
 	}{volatile, output, struct{ FocusRef string }{"context.focus"}})
 	p.PromptContext.Sections = []models.PromptSection{
-		{ID: "C0.runtime-candidate-contract", Role: "system", DisplayOrder: 0, Content: runtimeCandidateContractCatalogCurrent()},
+		{ID: runtimeContractSectionID, Role: "system", DisplayOrder: 0, Content: runtimeContractCatalog()},
 		p.PromptContext.Sections[1],
 		p.PromptContext.Sections[2],
-		{ID: "C3.runtime-shared-context", Role: "user", DisplayOrder: 3, Content: string(sharedJSON)},
+		{ID: runtimeSharedFilesSectionID, Role: "user", DisplayOrder: 3, Content: string(sharedJSON)},
 		{ID: "C3.runtime-authority", Role: "user", DisplayOrder: 4, Content: string(authority)},
 		{ID: "C4.execution-tail", Role: "user", DisplayOrder: 5, Content: tailJSON},
 		p.PromptContext.Sections[len(p.PromptContext.Sections)-1],
@@ -68,7 +70,9 @@ func candidateBodyReferenceFixture(t *testing.T, structural bool) (models.Runtim
 	c := rc.RuntimeCandidateContext{WorkspaceID: semantic.SemanticContext.WorkspaceID, RunID: semantic.SemanticContext.RunID, RequiredState: rc.ConvergenceStateNeedStateChange,
 		Focus: rc.CoverageFocus{ID: "focus", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi"}}, ImplementationWorkContent: source,
 	}
-	c.Resources.ProviderCeiling = semantic.SemanticContext.ProviderCeiling
+	ceiling := *semantic.SemanticContext.ProviderCeiling
+	ceiling.MaxBytes = 192 * 1024
+	c.Resources.ProviderCeiling = &ceiling
 	c.Resources.OperationAdmissibilities = []rc.RuntimeOperationAdmissibility{{PrerequisiteID: "catalog", SnapshotID: "snapshot", OwnerModuleID: "owner", ValidationSurfaces: []rc.RuntimeValidationSurface{{ID: "recipe", GenerationContext: &rc.RuntimeValidationGenerationContext{Files: []rc.RuntimeValidationInputReviewFile{files[0], files[1]}}, ProofRequirementBindings: []rc.RuntimeValidationProofRequirementBinding{{CoverageWorkItemID: "cwi", RequirementHash: "requirement", RequiredCheckRefs: []string{"check"}}}}}}}
 	m := rc.RuntimeCandidateContractManifest{Hash: "manifest", RequiredOperationSequence: []rc.RuntimeRequiredOperationVariant{{RequirementID: "one", TargetRef: "reviewed"}, {RequirementID: "two", TargetRef: "work-only"}},
 		ImplementationWorkingBinding: &rc.RuntimeImplementationWorkingBinding{IntentBinding: &rc.RuntimeImplementationWorkIntentBinding{Source: rc.RuntimeImplementationWorkPurposeChoice{ScopeRequestID: "scope"}, Intent: &rc.RuntimeImplementationIntent{ContentHash: source.Hash()}}},
@@ -143,7 +147,9 @@ func candidateAssessmentChangeReviewFixture(t *testing.T) (models.RuntimeCandida
 			},
 		},
 	}
-	c.Resources.ProviderCeiling = semantic.SemanticContext.ProviderCeiling
+	ceiling := *semantic.SemanticContext.ProviderCeiling
+	ceiling.MaxBytes = 192 * 1024
+	c.Resources.ProviderCeiling = &ceiling
 	m := rc.RuntimeCandidateContractManifest{
 		Hash:       "manifest",
 		Operations: []rc.RuntimeCandidateOperationManifest{{Kind: rc.StepKindFileEdit, InputRevision: revision}},
@@ -236,7 +242,7 @@ func TestCandidateRequestLocalBodiesRoundtripAndAccounting(t *testing.T) {
 			t.Fatal("request accounting did not use C4.changeReviewRef expansion", metrics)
 		}
 		c3Metrics := runtimeProviderContextSectionMetrics(p.PromptContext.Sections[3], p.PromptContext)
-		c3Refs := len(shared.ChangeReview.BaselineRefs) + len(shared.ChangeReview.ValueRefs)
+		c3Refs := len(shared.ChangeReview.FileRefs) + len(shared.ChangeReview.BaselineRefs) + len(shared.ChangeReview.ValueRefs)
 		if c3Metrics.LocalReferences != c3Refs || c3Metrics.ExpandedBytes <= c3Metrics.BodyBytes {
 			t.Fatal("C3 request accounting did not include ChangeReview baseline/value expansion", c3Metrics)
 		}
@@ -623,10 +629,12 @@ func TestCandidateChangeReviewBaselinesCompactLosslesslyAcrossDispatches(t *test
 		{TargetRef: target, OperationID: op2.ID, Operation: op2, OperationHash: rc.StableRuntimeOperationHash(op2), BeforeHash: v2Hash, AfterHash: currentHash, Baseline: &rc.RuntimeValidationInputReviewFile{TargetRef: target, Content: v2, ContentHash: v2Hash}},
 	}
 	authorityContext := runtimeCandidateAuthorityContextProjection(r.CandidateContext, r.CandidateManifest)
-	if authorityContext.ChangeReview == nil || len(authorityContext.ChangeReview.BaselineRefs) != 2 ||
-		authorityContext.ChangeReview.BaselineRefs[0].Change != 1 || authorityContext.ChangeReview.BaselineRefs[0].SourceKind != "parameter" || authorityContext.ChangeReview.BaselineRefs[0].SourceIndex != 0 || authorityContext.ChangeReview.BaselineRefs[0].SourceParameter != 0 ||
-		authorityContext.ChangeReview.BaselineRefs[1].Change != 2 || authorityContext.ChangeReview.BaselineRefs[1].SourceKind != "parameter" || authorityContext.ChangeReview.BaselineRefs[1].SourceIndex != 1 || authorityContext.ChangeReview.BaselineRefs[1].SourceParameter != 1 {
-		t.Fatalf("expected C3 baselines 1 and 2 to reference prior operation parameters, got %+v", authorityContext.ChangeReview)
+	checkCopy := runtimeCandidateAuthorityContextProjection(r.CandidateContext, r.CandidateManifest)
+	finalizeCandidateAuthorityChangeReview(checkCopy.ChangeReview, nil)
+	if checkCopy.ChangeReview == nil || len(checkCopy.ChangeReview.BaselineRefs) != 2 ||
+		checkCopy.ChangeReview.BaselineRefs[0].Change != 1 || checkCopy.ChangeReview.BaselineRefs[0].SourceKind != "parameter" || checkCopy.ChangeReview.BaselineRefs[0].SourceIndex != 0 || checkCopy.ChangeReview.BaselineRefs[0].SourceParameter != 0 ||
+		checkCopy.ChangeReview.BaselineRefs[1].Change != 2 || checkCopy.ChangeReview.BaselineRefs[1].SourceKind != "parameter" || checkCopy.ChangeReview.BaselineRefs[1].SourceIndex != 1 || checkCopy.ChangeReview.BaselineRefs[1].SourceParameter != 1 {
+		t.Fatalf("expected C3 baselines 1 and 2 to reference prior operation parameters, got %+v", checkCopy.ChangeReview)
 	}
 	output := runtimeCandidateOutputContractProjection{OperationContracts: []runtimeCandidateOperationContractProjection{{Kind: rc.StepKindFileEdit, InputRevision: inputRevisionForProvider(r.CandidateManifest.Operations[0].InputRevision)}}}
 	tail := buildRuntimeCandidateExecutionTailProjection(r.CandidateContext, 0, nil, r.CandidateManifest, nil)
@@ -844,6 +852,7 @@ func TestCandidateOperationContractInputRevisionFileRefsRoundtripAndRejectTamper
 	r.CandidateManifest.Operations[0].InputRevision = rev
 
 	authorityContext := runtimeCandidateAuthorityContextProjection(r.CandidateContext, r.CandidateManifest)
+	finalizeCandidateAuthorityChangeReview(authorityContext.ChangeReview, nil)
 	outputContract := runtimeCandidateOutputContractProjection{
 		OperationContracts: []runtimeCandidateOperationContractProjection{{
 			Kind:          rc.StepKindFileEdit,
@@ -866,7 +875,7 @@ func TestCandidateOperationContractInputRevisionFileRefsRoundtripAndRejectTamper
 	if err := json.Unmarshal([]byte(p.PromptContext.Sections[3].Content), &renderedShared); err != nil {
 		t.Fatal(err)
 	}
-	if renderedShared.SharedFileReferenceRule != runtimeCandidateSharedFileReferenceRule || len(renderedShared.SharedFiles) != 2 {
+	if renderedShared.SharedFileReferenceRule != runtimeSharedFileReferenceRule || len(renderedShared.SharedFiles) != 2 {
 		t.Fatalf("expected C3.runtime-shared-context.sharedFiles with 2 entries, got rule=%q files=%d", renderedShared.SharedFileReferenceRule, len(renderedShared.SharedFiles))
 	}
 

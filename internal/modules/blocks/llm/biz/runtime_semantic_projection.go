@@ -1,19 +1,12 @@
 package llm
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
-
-type runtimeSemanticCapabilityProjection struct {
-	Soul              *runtimecontract.RuntimeSoulContext      `json:"soul,omitempty"`
-	CapabilityKinds   []string                                 `json:"capabilityKinds"`
-	ExecutionContract runtimecontract.RuntimeExecutionContract `json:"executionContract"`
-}
 
 type runtimeSemanticAuthorityProjection struct {
 	WorkContext       *runtimeSemanticWorkProjection          `json:"workContext,omitempty"`
@@ -22,7 +15,6 @@ type runtimeSemanticAuthorityProjection struct {
 	RunID             string                                  `json:"runId"`
 	DefinitionSeed    runtimeSemanticDefinitionSeedProjection `json:"definitionSeed"`
 	Manifest          runtimeSemanticManifestProjection       `json:"manifest"`
-	Schema            json.RawMessage                         `json:"schema"`
 	OutputInstruction string                                  `json:"outputInstruction"`
 	PlanStep          runtimecontract.RuntimeSemanticPlanStep `json:"planStep"`
 	BatchID           string                                  `json:"batchId,omitempty"`
@@ -40,6 +32,7 @@ type runtimeSemanticDefinitionSeedProjection struct {
 type runtimeSemanticManifestProjection struct {
 	FailureInputReviewSubjectHash string                                         `json:"failureInputReviewSubjectHash,omitempty"`
 	ValidationGenerationContexts  []runtimeValidationGenerationContextProjection `json:"validationGenerationContexts,omitempty"`
+	RecipeDeclarations            []runtimeSemanticRecipeDeclaration             `json:"recipeDeclarations,omitempty"`
 	SchemaVersion                 string                                         `json:"schemaVersion"`
 	Hash                          string                                         `json:"hash"`
 	DefinitionRevision            string                                         `json:"definitionRevision"`
@@ -189,7 +182,8 @@ func runtimeSemanticSourceObligationChecksForProvider(values []runtimecontract.R
 
 type runtimeSemanticInputReviewProjection struct {
 	AllowedProofConsumerRefs []string                                        `json:"allowedProofConsumerRefs"`
-	ProofResponsibilities    []runtimeInputProofResponsibility               `json:"proofResponsibilities"`
+	RecipeDeclRef            *int                                            `json:"recipeDeclRef,omitempty"`
+	ProofResponsibilities    []runtimeInputProofResponsibility               `json:"proofResponsibilities,omitempty"`
 	Recipe                   *runtimecontract.RuntimeValidationRecipe        `json:"recipe,omitempty"`
 	ExecutionPlan            *runtimecontract.RuntimeValidationExecutionPlan `json:"executionPlan,omitempty"`
 	// Pure requirement projection, not a model conclusion or proof receipt.
@@ -223,6 +217,7 @@ type runtimeSemanticNativeCheckAttestationProjection struct {
 	ContentRequirements        string                                                 `json:"contentRequirements,omitempty"`
 	ExecutionEnvironment       *runtimecontract.RuntimeValidationExecutionEnvironment `json:"executionEnvironment,omitempty"`
 	LineageAssertions          []runtimecontract.RuntimeLineageAssertion              `json:"lineageAssertions,omitempty"`
+	RecipeDeclRef              *int                                                   `json:"recipeDeclRef,omitempty"`
 	ProofResponsibilities      []runtimeInputProofResponsibility                      `json:"proofResponsibilities,omitempty"`
 }
 

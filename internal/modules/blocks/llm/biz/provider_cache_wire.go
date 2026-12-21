@@ -19,7 +19,13 @@ func observeResponsesCacheWire(budget *models.ProviderContextBudget, wire respon
 		return
 	}
 	budget.WireSchemaHash, budget.WireCachePrefixHash, budget.WireCacheMode, budget.WireCacheBreakpoints = "", "", "", 0
+	budget.RootWirePrefixHash, budget.SharedFilesWirePrefixHash = "", ""
 	budget.WireCachePrefixes = nil
+	if wire.Reasoning != nil {
+		budget.ReasoningEffort = wire.Reasoning.Effort
+	} else {
+		budget.ReasoningEffort = ""
+	}
 	if wire.PromptCacheKey == "" {
 		return
 	}
@@ -72,12 +78,24 @@ func observeResponsesCacheWire(budget *models.ProviderContextBudget, wire respon
 			Hash:         budget.WireCachePrefixHash,
 		})
 	}
+	rootPrefixHash := func(prefix []responsesInputMessage) string {
+		raw, _ := json.Marshal(struct {
+			Model        string
+			Instructions string
+			Key          string
+			Messages     []responsesInputMessage
+		}{wire.Model, wire.Instructions, wire.PromptCacheKey, prefix})
+		sum := sha256.Sum256(raw)
+		return "sha256:" + hex.EncodeToString(sum[:])
+	}
 	if lastPrefix >= 0 {
 		p := append([]responsesInputMessage(nil), messages[:lastPrefix+1]...)
 		p[lastPrefix].Content = p[lastPrefix].Content[:1]
 		recordPrefix(lastPrefix, 0, p)
+		budget.RootWirePrefixHash = rootPrefixHash(p)
 	} else if wire.Instructions != "" {
 		recordPrefix(-1, 0, nil)
+		budget.RootWirePrefixHash = rootPrefixHash(nil)
 	}
 	for i, message := range messages {
 		if message.Role != "user" || len(message.Content) == 0 {
@@ -92,10 +110,11 @@ func observeResponsesCacheWire(budget *models.ProviderContextBudget, wire respon
 			continue
 		}
 		switch sectionID {
-		case "C3.semantic-shared-files", "C3.runtime-shared-context":
+		case runtimeSharedFilesSectionID:
 			p := append([]responsesInputMessage(nil), messages[:i+1]...)
 			p[i].Content = append([]responsesInputContent(nil), message.Content...)
 			recordPrefix(i, 0, p)
+			budget.SharedFilesWirePrefixHash = rootPrefixHash(p)
 		case "C3.semantic-authority", "C3.runtime-authority":
 			content := strings.TrimPrefix(joined, "### "+sectionID+"\n")
 			for j, end := range sectionLogicalC3PrefixEnds(sectionID, content) {

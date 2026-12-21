@@ -117,7 +117,7 @@ func TestCandidateLocalFilesExpandExactlyAndRejectWrongSource(t *testing.T) {
 			OutputContract runtimeCandidateOutputContractProjection  `json:"outputContract"`
 		}{Context: volatile})
 		return &models.PromptContext{Sections: []models.PromptSection{
-			{ID: "C3.runtime-shared-context", Content: string(sharedRaw)},
+			{ID: runtimeSharedFilesSectionID, Content: string(sharedRaw)},
 			{ID: "C3.runtime-authority", Content: string(authRaw)},
 		}}
 	}
@@ -141,7 +141,7 @@ func TestCandidateLocalFilesExpandExactlyAndRejectWrongSource(t *testing.T) {
 			case "duplicate":
 				tail.WorkFileRefs = append(tail.WorkFileRefs, tail.WorkFileRefs[0])
 			case "scope":
-				tail.WorkFileRefs[0].Source = "C3.runtime-shared-context.sharedFiles[1].content"
+				tail.WorkFileRefs[0].Source = "C3.runtime-shared-files.sharedFiles[1].content"
 			case "hash":
 				tail.ImplementationWorkContent.Snapshots[0].ContentHash = "foreign"
 			case "text":
@@ -472,7 +472,7 @@ func TestCandidateInputAdditionGenerationContextIncludesSiblingFilesAndCompactsC
 	if err := json.Unmarshal([]byte(pWith.PromptContext.Sections[3].Content), &shared); err != nil {
 		t.Fatal(err)
 	}
-	if shared.SharedFileReferenceRule != runtimeCandidateSharedFileReferenceRule || len(shared.SharedFiles) != 1 || shared.SharedFiles[0].TargetRef != genCorpusFile.TargetRef {
+	if shared.SharedFileReferenceRule != runtimeSharedFileReferenceRule || len(shared.SharedFiles) != 1 || shared.SharedFiles[0].TargetRef != genCorpusFile.TargetRef {
 		t.Fatalf("unexpected sharedFiles count/rule for ExistingInputFiles: rule=%q files=%+v", shared.SharedFileReferenceRule, shared.SharedFiles)
 	}
 	var auth struct {

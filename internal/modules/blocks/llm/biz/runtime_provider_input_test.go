@@ -316,18 +316,15 @@ func TestFrozenPromptSchemaIsNotRecompactedOnSubmissionOrCorrection(t *testing.T
 	if err := json.Unmarshal(raw, &frozen); err != nil {
 		t.Fatal(err)
 	}
-	// Simulate the original complete, unshared prompt grammar. The original
-	// transaction stays frozen even though a fresh render now shares subtrees.
-	authority := mustParseSemanticC3(t, frozen.Request.PromptContext)
-	authority.Schema = json.RawMessage(frozen.Request.Schema)
-	setSemanticC3(t, frozen.Request.PromptContext, authority)
+	// Simulate an older frozen session shape whose message chunks were split
+	// differently; the original transaction stays frozen as stored.
 	sharedBody := frozen.Request.PromptContext.Sections[3].Content
 	authBody := frozen.Request.PromptContext.Sections[4].Content
 	var messages []responsesInputMessage
 	if err := json.Unmarshal(frozen.Messages, &messages); err != nil {
 		t.Fatal(err)
 	}
-	messages[3].Content = []responsesInputContent{{Type: "input_text", Text: "### C3.semantic-shared-files\n" + sharedBody}}
+	messages[3].Content = []responsesInputContent{{Type: "input_text", Text: "### " + runtimeSharedFilesSectionID + "\n" + sharedBody}}
 	messages[4].Type = ""
 	messages[4].Content = []responsesInputContent{
 		{Type: "input_text", Text: "### C3.semantic-authority\n" + authBody[:16]},

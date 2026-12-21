@@ -666,6 +666,8 @@ type RuntimeSemanticPlanRequestContext struct {
 	ExecutionHistory         RuntimeSemanticExecutionHistory
 	ExecutionBudget          RuntimeSemanticExecutionBudget
 	WorkContext              *RuntimeSemanticWorkContext
+	// Read-only owner-derived first-modification ordering for cache stability.
+	ModifiedTargetOrder []string
 }
 
 func (c RuntimeSemanticPlanRequestContext) Normalized() RuntimeSemanticPlanRequestContext {
@@ -680,6 +682,7 @@ func (c RuntimeSemanticPlanRequestContext) Normalized() RuntimeSemanticPlanReque
 	c.ExecutionBudget = c.ExecutionBudget.Clone()
 	c.WorkContext = c.WorkContext.Clone()
 	c.ChangeReview = c.ChangeReview.Clone()
+	c.ModifiedTargetOrder = normalizeOrderedUniqueStrings(c.ModifiedTargetOrder)
 	for i := range c.ExecutionFeedback {
 		c.ExecutionFeedback[i] = c.ExecutionFeedback[i].Clone()
 	}

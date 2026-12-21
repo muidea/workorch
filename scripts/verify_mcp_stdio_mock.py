@@ -72,33 +72,36 @@ def _current_authority(content: str) -> tuple[dict[str, Any], dict[str, Any], st
     context = _object(authority, "context", "Context")
     if not isinstance(context, dict):
         raise MockContractError("C3.runtime-authority has no context")
-    if "C3.runtime-shared-context" in sections:
-        shared = _leading_json_object(sections["C3.runtime-shared-context"], "C3.runtime-shared-context")
+    if "C3.runtime-shared-files" in sections:
+        shared = _leading_json_object(sections["C3.runtime-shared-files"], "C3.runtime-shared-files")
         context = {**shared, **context}
     return authority, context, sections.get("C4.execution-tail", "")
 
 
-def _semantic_authority(content: str) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+def _semantic_authority(content: str) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], str]:
     sections = _prompt_sections(content)
     body = sections.get("C3.semantic-authority")
     if not body:
         raise MockContractError("missing C3.semantic-authority")
     authority = _leading_json_object(body, "C3.semantic-authority")
     manifest = _object(authority, "manifest", "Manifest")
-    shared = _leading_json_object(sections["C3.semantic-shared-files"], "C3.semantic-shared-files") if "C3.semantic-shared-files" in sections else {}
+    shared = _leading_json_object(sections["C3.runtime-shared-files"], "C3.runtime-shared-files") if "C3.runtime-shared-files" in sections else {}
     seed = _object(shared, "definitionSeed", "DefinitionSeed") or _object(authority, "definitionSeed", "DefinitionSeed")
     if not isinstance(manifest, dict) or not isinstance(seed, dict):
         raise MockContractError("C3 semantic authority has no manifest or definition seed")
-    return authority, manifest, seed
+    return authority, manifest, seed, sections.get("C0.runtime-contract", "")
 
 
 def semantic_plan_payload(user_content: str, expected_server_id: str) -> dict[str, Any]:
-    authority, manifest, seed = _semantic_authority(user_content)
+    authority, manifest, seed, c0_text = _semantic_authority(user_content)
     plan_step = _object(authority, "planStep", "PlanStep")
     schema = _object(authority, "schema", "Schema") or {}
     properties = _object(schema, "properties", "Properties") or {}
     document_schema = _object(properties, "schemaVersion", "SchemaVersion") or {}
     document_schema_version = _object(document_schema, "const", "Const")
+    if not isinstance(document_schema_version, str) or not document_schema_version:
+        match = re.search(r'Document schemaVersion const is "([^"]+)"', c0_text)
+        document_schema_version = match.group(1) if match else ""
     if not isinstance(document_schema_version, str) or not document_schema_version:
         raise MockContractError("semantic request has no sealed document schema version")
     order_schema = _object(properties, "coverageOrder", "CoverageOrder") or {}

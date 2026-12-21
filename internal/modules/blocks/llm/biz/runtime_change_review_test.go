@@ -120,7 +120,7 @@ func TestChangeReviewRenderedIntegrityAndFrozenRecovery(t *testing.T) {
 		case "mixed-value":
 			v.ChangeReview.Changes[0].Operation.Parameters[0].String = &body
 		case "instruction":
-			prompt.Sections[4].Content = strings.Replace(prompt.Sections[4].Content, "changeReview contains", "changeReview does not contain", 1)
+			prompt.Sections[4].Content = strings.Replace(prompt.Sections[4].Content, "change_review", "removed_rule", 1)
 		}
 		if mutate != "instruction" {
 			raw, _ := json.Marshal(v)
@@ -458,12 +458,12 @@ func TestChangeReviewCompactsAndValidatesExcludedReviewSnapshots(t *testing.T) {
 	}
 	foundReviewRef := false
 	for _, ref := range tail.ChangeReviewFileRefs {
-		if strings.HasPrefix(ref.Source, "C3.semantic-shared-files.sharedFiles[") && strings.HasSuffix(ref.Source, "].content") && tail.ChangeReview.Current[ref.Current].TargetRef == target {
+		if strings.HasPrefix(ref.Source, "C3.runtime-shared-files.sharedFiles[") && strings.HasSuffix(ref.Source, "].content") && tail.ChangeReview.Current[ref.Current].TargetRef == target {
 			foundReviewRef = true
 		}
 	}
 	if !foundReviewRef {
-		t.Fatalf("C4 ChangeReviewFileRefs = %+v, want ref to C3.semantic-shared-files.sharedFiles[*].content for %s", tail.ChangeReviewFileRefs, target)
+		t.Fatalf("C4 ChangeReviewFileRefs = %+v, want ref to C3.runtime-shared-files.sharedFiles[*].content for %s", tail.ChangeReviewFileRefs, target)
 	}
 	if err := validateRuntimeSemanticContextIntegrity(r.SemanticContext, r.SemanticManifest, 0, nil, nil, p.ContextBudget, p.PromptContext); err != nil {
 		t.Fatalf("validateRuntimeSemanticContextIntegrity rejected ReviewSnapshots ChangeReview: %v", err)
@@ -842,10 +842,11 @@ func TestNeedAssessmentChangeReviewBaselineCompactsViaSegments(t *testing.T) {
 		}},
 	}
 	wire := compactCandidateAuthorityChangeReview(c)
+	finalizeCandidateAuthorityChangeReview(wire, nil)
 	if len(wire.BaselineRefs) != 1 || len(wire.BaselineRefs[0].Segments) == 0 || wire.Changes[0].Baseline.Content != "" {
 		t.Fatalf("expected need_assessment baseline segmented ref, got %+v", wire)
 	}
-	expanded, err := expandCandidateAuthorityChangeReview(wire)
+	expanded, err := expandCandidateAuthorityChangeReview(wire, nil)
 	if err != nil || !reflect.DeepEqual(expanded, c) {
 		t.Fatalf("need_assessment baseline segment roundtrip failed: err=%v equal=%v", err, reflect.DeepEqual(expanded, c))
 	}

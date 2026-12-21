@@ -18,7 +18,6 @@ type runtimeCandidateOutputContractProjection struct {
 	WireContractHash            string                                        `json:"wireContractHash,omitempty"`
 	MaxOperationCount           int                                           `json:"maxOperationCount,omitempty"`
 	OperationSetPolicy          runtimeCandidateOperationSetPolicyProjection  `json:"operationSetPolicy,omitempty"`
-	Schema                      json.RawMessage                               `json:"schema"`
 	StructuredOutputInstruction string                                        `json:"structuredOutputInstruction"`
 	CanonicalWireLayout         string                                        `json:"canonicalWireLayout,omitempty"`
 	WireRules                   []runtimeCandidateWireRuleProjection          `json:"wireRules,omitempty"`
@@ -257,7 +256,6 @@ func runtimeCandidateOutputContractForManifest(manifest runtimecontract.RuntimeC
 			MaxOperationsPerOwnerTarget:           manifest.OperationSetPolicy.MaxOperationsPerOwnerTarget,
 			AllowRequiredOperationSequenceOverlap: manifest.OperationSetPolicy.AllowRequiredOperationSequenceOverlap,
 		},
-		Schema:                      json.RawMessage(runtimeCandidateSchemaForManifest(manifest)),
 		StructuredOutputInstruction: runtimeCandidateStructuredOutputInstruction(manifest, wire),
 		CanonicalWireLayout:         runtimeCandidateCanonicalWireLayout(manifest, wire),
 		WireRules:                   runtimeCandidateWireRuleProjections(wire),

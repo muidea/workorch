@@ -477,6 +477,14 @@ func assertDelivery(t *testing.T) {
 						observedSuccessfulWorkHistory = true
 					}
 				}
+				if !observedSuccessfulWorkHistory && history.OmittedReceipts > 0 {
+					for _, rec := range persisted.OperationReceipts {
+						if rec.Outcome == runtimecontract.RuntimeOperationOutcomeAccepted && rec.Changed {
+							observedSuccessfulWorkHistory = true
+							break
+						}
+					}
+				}
 				budget := command.SemanticContext.ExecutionBudget
 				persistedRecord := runtimeStateRecordFromAggregate(persisted)
 				durableUsage, durableErr := runtimecontract.RuntimeDurableDispatchUsage(persistedRecord.ActiveDispatch, persistedRecord.CompletedDispatches, persistedRecord.CandidateAttempts)

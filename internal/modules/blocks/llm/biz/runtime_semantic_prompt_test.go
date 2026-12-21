@@ -14,17 +14,6 @@ import (
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-func TestCompactSemanticPlanPromptSchemaRemovesProseMetadata(t *testing.T) {
-	raw := []byte(`{"type":"object","title":"large","description":"prose","properties":{"x":{"type":"string","description":"field prose","examples":["value"]}}}`)
-	compact := string(compactSemanticPlanPromptSchema(raw))
-	if strings.Contains(compact, "description") || strings.Contains(compact, "examples") || strings.Contains(compact, "title") {
-		t.Fatalf("compact schema retained prose metadata: %s", compact)
-	}
-	if !strings.Contains(compact, `"properties"`) || !strings.Contains(compact, `"type":"string"`) {
-		t.Fatalf("compact schema lost structural metadata: %s", compact)
-	}
-}
-
 func runtimeSemanticWorkProviderRequestForTest(t *testing.T, purpose bool, revisions ...*runtimecontract.RuntimeValidationInputRevision) llmmodels.RuntimeCandidateRequest {
 	return runtimeSemanticWorkProviderSourceRequestForTest(t, purpose, 0, revisions...)
 }
@@ -151,8 +140,8 @@ func TestRuntimeSemanticWorkPurposeAndProofProviderContracts(t *testing.T) {
 			if work == nil || work.TerminalEvidenceCredit || !reflect.DeepEqual(work.Scope.TargetRefs, []string{"main.go"}) || !reflect.DeepEqual(work.Policy, request.SemanticManifest.ProofObligations[0].ImplementationWork.Scope.Request.Policy) {
 				t.Fatal("provider lost original no-credit work scope/policy")
 			}
-			if provider.PromptContext.Sections[0].Content != runtimeSemanticPlanContractCatalog() || !strings.Contains(authority.OutputInstruction, "implementation") {
-				t.Fatal("work purpose lost complete C0 or dynamic instruction")
+			if provider.PromptContext.Sections[0].Content != runtimeContractCatalog() || !strings.Contains(authority.OutputInstruction, "[RULE:") {
+				t.Fatal("work purpose lost complete C0 or rule selector instruction")
 			}
 			for _, field := range []string{"main.go", "authority-work", work.RoundHash, work.Scope.SnapshotID} {
 				if strings.Contains(provider.PromptContext.Sections[0].Content, field) {
@@ -312,7 +301,7 @@ func TestRuntimeSemanticWorkPurposeNativeAndPromptRemainEquivalent(t *testing.T)
 }
 
 func TestRuntimeSemanticContractRequiresCompleteCompactOutput(t *testing.T) {
-	contract := runtimeSemanticPlanContractCatalog()
+	contract := runtimeContractCatalog()
 	for _, required := range []string{"exactly one complete compact JSON object", "finish", "unknown fields", "unrequested proposals", "preface", "suffix", "markdown fences", "repeated Goal", "RequiredOwnerFacts", "postcondition, not a current owner fact", "same ownerCatalog fact", "prospective/create-only authority cannot be used for an existing owner target", "prerequisiteClaims", "ownerModuleId", "factKind", "operationKind", "never call a requirement undeclared", "never copy JSON Schema keywords", "additionalProperties", "properties", "required", "$schema", "batchCoverageWorkItemIds", "diagnosticMessage", "No definition clarification required."} {
 		if !strings.Contains(contract, required) {
 			t.Fatalf("runtime semantic contract lost %q: %s", required, contract)
@@ -327,12 +316,16 @@ func TestRuntimeSemanticContractRequiresCompleteCompactOutput(t *testing.T) {
 }
 
 func TestRuntimeSemanticBaseInstructionEnumeratesBranchNullFields(t *testing.T) {
+	catalog := runtimeContractCatalog()
+	for _, required := range []string{"On a normal proof_batch response", "coverageOrder", "implementationPurpose", "implementationIntent", "resultKind", "diagnosticMessage", "On a normal coverage_order response", "batchId", "batchSequence", "batchCoverageWorkItemIds"} {
+		if !strings.Contains(catalog, required) {
+			t.Fatalf("unified C0 contract lost %q", required)
+		}
+	}
 	batchReq := runtimeSemanticProviderTestRequest(t)
 	batchInstruction := runtimeSemanticBaseOutputInstruction(batchReq.SemanticContext, batchReq.SemanticManifest)
-	for _, required := range []string{"On a normal proof_batch response", "coverageOrder", "implementationPurpose", "implementationIntent", "resultKind", "diagnosticMessage"} {
-		if !strings.Contains(batchInstruction, required) {
-			t.Fatalf("proof_batch instruction lost %q: %s", required, batchInstruction)
-		}
+	if !strings.Contains(batchInstruction, "normal_proof_batch_nulls") {
+		t.Fatalf("proof_batch instruction lost null rule selector: %s", batchInstruction)
 	}
 
 	orderReq := runtimeSemanticProviderTestRequest(t)
@@ -340,18 +333,14 @@ func TestRuntimeSemanticBaseInstructionEnumeratesBranchNullFields(t *testing.T) 
 	orderReq.SemanticContext.BatchID = ""
 	orderReq.SemanticContext.BatchCoverageWorkItemIDs = nil
 	orderInstruction := runtimeSemanticBaseOutputInstruction(orderReq.SemanticContext, orderReq.SemanticManifest)
-	for _, required := range []string{"On a normal coverage_order response", "batchId", "batchSequence", "batchCoverageWorkItemIds", "resultKind", "diagnosticMessage"} {
-		if !strings.Contains(orderInstruction, required) {
-			t.Fatalf("regular coverage_order instruction lost %q: %s", required, orderInstruction)
-		}
+	if !strings.Contains(orderInstruction, "normal_coverage_order_nulls") {
+		t.Fatalf("regular coverage_order instruction lost null rule selector: %s", orderInstruction)
 	}
 
 	purposeReq := runtimeSemanticWorkProviderRequestForTest(t, true)
 	purposeInstruction := runtimeSemanticBaseOutputInstruction(purposeReq.SemanticContext, purposeReq.SemanticManifest)
-	for _, required := range []string{"On a normal coverage_order response", "batchId", "batchSequence", "batchCoverageWorkItemIds", "resultKind", "diagnosticMessage"} {
-		if !strings.Contains(purposeInstruction, required) {
-			t.Fatalf("purpose-choice coverage_order instruction lost %q: %s", required, purposeInstruction)
-		}
+	if !strings.Contains(purposeInstruction, "normal_coverage_order_nulls") {
+		t.Fatalf("purpose-choice coverage_order instruction lost null rule selector: %s", purposeInstruction)
 	}
 }
 
@@ -380,7 +369,8 @@ func TestRuntimeSemanticWorkRenderingRejectsLegacyAndSeparatesSelectorDomains(t 
 		t.Fatal(err)
 	}
 	instruction := runtimeSemanticBaseOutputInstruction(request.SemanticContext, request.SemanticManifest)
-	if strings.Contains(instruction, "requiredEffectScopes") || !strings.Contains(instruction, "derived internally") || !strings.Contains(instruction, "Profile targetSelectorRef") {
+	c0 := provider.PromptContext.Sections[0].Content
+	if strings.Contains(instruction, "requiredEffectScopes") || !strings.Contains(c0, "derived internally") || !strings.Contains(c0, "Profile targetSelectorRef") {
 		t.Fatal("work instruction and wire contract diverged")
 	}
 	if strings.Contains(provider.Schema, `"enum":["work-scope"]`) {
@@ -504,7 +494,6 @@ func TestRuntimeSemanticWorkInputRevisionInstructionKeepsStablePrefixFixed(t *te
 		t.Fatal("inputRevision drifted C0..C2 stable prefix hash")
 	}
 
-	baseAuth := mustParseSemanticC3(t, baseProvider.PromptContext)
 	revAuth := mustParseSemanticC3(t, revProvider.PromptContext)
 	for _, required := range []string{
 		"ExecutionPlan.ExecutionEnvironment",
@@ -518,16 +507,19 @@ func TestRuntimeSemanticWorkInputRevisionInstructionKeepsStablePrefixFixed(t *te
 		"resolve all reported findings for that target together in one coherent",
 		"implementationPurpose.information",
 	} {
-		target := revAuth.OutputInstruction
+		target := revProvider.PromptContext.Sections[0].Content
 		if required == "implementationPurpose.information" {
-			target = baseAuth.OutputInstruction
+			target = baseProvider.PromptContext.Sections[0].Content
 		}
 		if !strings.Contains(target, required) {
-			t.Fatalf("missing C3 guidance %q in %q", required, target)
+			t.Fatalf("missing C0 guidance %q", required)
 		}
 	}
+	if !strings.Contains(revAuth.OutputInstruction, "purpose_input_revision") {
+		t.Fatalf("missing purpose_input_revision selector in %q", revAuth.OutputInstruction)
+	}
 	for _, forbidden := range []string{"_test.go", "go test"} {
-		if strings.Contains(revAuth.OutputInstruction, forbidden) {
+		if strings.Contains(revAuth.OutputInstruction, forbidden) || strings.Contains(revProvider.PromptContext.Sections[0].Content, forbidden) {
 			t.Fatalf("core coverage_order instruction leaked domain token %q", forbidden)
 		}
 	}
@@ -555,13 +547,17 @@ func TestRuntimeSemanticWorkInputRevisionInstructionKeepsStablePrefixFixed(t *te
 		t.Fatal("proof_batch inputRevision drifted C0..C2 stable prefix hash")
 	}
 	proofRevAuth := mustParseSemanticC3(t, proofRevProvider.PromptContext)
+	if !strings.Contains(proofRevAuth.OutputInstruction, "proof_implementation_work") {
+		t.Fatalf("missing proof_implementation_work selector in %q", proofRevAuth.OutputInstruction)
+	}
+	proofRevC0 := proofRevProvider.PromptContext.Sections[0].Content
 	for _, required := range []string{"ExecutionPlan.ExecutionEnvironment", "inputRevision.Capacity", "MaxPostimageBytes", "RemainingBytes", "consolidat", "resolve all reported findings for that target together in one coherent"} {
-		if !strings.Contains(proofRevAuth.OutputInstruction, required) {
-			t.Fatalf("missing C3 %q guidance in proof_batch outputInstruction: %q", required, proofRevAuth.OutputInstruction)
+		if !strings.Contains(proofRevC0, required) {
+			t.Fatalf("missing C0 %q guidance in proof_batch contract", required)
 		}
 	}
 	for _, forbidden := range []string{"_test.go", "go test"} {
-		if strings.Contains(proofRevAuth.OutputInstruction, forbidden) {
+		if strings.Contains(proofRevAuth.OutputInstruction, forbidden) || strings.Contains(proofRevC0, forbidden) {
 			t.Fatalf("core proof_batch instruction leaked domain token %q", forbidden)
 		}
 	}
@@ -915,7 +911,7 @@ func TestRuntimeSemanticPurposeChoiceC3CheckpointProjectionPreservesStablePrefix
 }
 
 func TestRuntimeSemanticPlanMultiAttemptFrozenPrefixReuseAndAlignedPrompt(t *testing.T) {
-	catalog := runtimeSemanticPlanContractCatalog()
+	catalog := runtimeContractCatalog()
 	for _, want := range []string{
 		"omit batchId, batchSequence, and batchCoverageWorkItemIds",
 		"omit coverageOrder, implementationPurpose, and implementationIntent",
@@ -930,11 +926,11 @@ func TestRuntimeSemanticPlanMultiAttemptFrozenPrefixReuseAndAlignedPrompt(t *tes
 	req := runtimeSemanticProviderTestRequest(t)
 	req.SemanticContext.PlanStep = runtimecontract.RuntimeSemanticPlanStepProofBatch
 	baseInstruction := runtimeSemanticBaseOutputInstruction(req.SemanticContext, req.SemanticManifest)
-	if !strings.Contains(baseInstruction, "omit coverageOrder, implementationPurpose, implementationIntent") {
-		t.Fatalf("proof_batch base instruction did not instruct omitting cross-branch fields: %s", baseInstruction)
+	if !strings.Contains(baseInstruction, "proof_batch") {
+		t.Fatalf("proof_batch base instruction did not select proof_batch rule: %s", baseInstruction)
 	}
-	if !strings.Contains(baseInstruction, "diagnosticSources is valid only inside proposals[i].validationInputReview.diagnosticSources") {
-		t.Fatalf("proof_batch base instruction did not restrict root-level diagnosticSources: %s", baseInstruction)
+	if !strings.Contains(catalog, "diagnosticSources is valid only inside proposals[i].validationInputReview.diagnosticSources") {
+		t.Fatalf("C0 contract did not restrict root-level diagnosticSources")
 	}
 
 	// Verify omitting all optional/nullOnly fields passes strict wire decoder cleanly.

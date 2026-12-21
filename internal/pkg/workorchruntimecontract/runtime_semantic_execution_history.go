@@ -247,9 +247,8 @@ func (h RuntimeSemanticExecutionHistory) Validate(c RuntimeSemanticPlanRequestCo
 		h.SourceStateRevision != c.CoverageProgress.SourceStateRevision || h.Hash != StableRuntimeSemanticExecutionHistoryHash(h) {
 		return fmt.Errorf("semantic execution history scope, source revision or hash mismatch")
 	}
-	if h.TotalReceipts < 0 || h.OmittedReceipts < 0 || len(h.Receipts) > RuntimeSemanticExecutionHistoryLimit || h.TotalReceipts-h.OmittedReceipts != len(h.Receipts) ||
-		len(h.Receipts) != min(h.TotalReceipts, RuntimeSemanticExecutionHistoryLimit) {
-		return fmt.Errorf("semantic execution history requires the complete bounded receipt suffix")
+	if h.TotalReceipts < 0 || h.OmittedReceipts < 0 || len(h.Receipts) > RuntimeSemanticExecutionHistoryLimit || h.TotalReceipts < len(h.Receipts) || h.TotalReceipts-h.OmittedReceipts != len(h.Receipts) {
+		return fmt.Errorf("semantic execution history requires valid bounded receipt counts")
 	}
 	seedIDs := make(map[common.CoverageWorkItemID]bool, len(c.DefinitionSeed.CoverageItems))
 	for _, item := range c.DefinitionSeed.CoverageItems {
@@ -261,12 +260,14 @@ func (h RuntimeSemanticExecutionHistory) Validate(c RuntimeSemanticPlanRequestCo
 		visibleSet[id] = true
 	}
 	latestValidationSeq := make(map[common.CoverageWorkItemID]int)
-	for i, r := range h.Receipts {
+	prevSeq := 0
+	for _, r := range h.Receipts {
 		descriptor, found := RuntimeOperationDescriptorForKind(r.OperationKind)
-		if r.ReceiptSequence != h.OmittedReceipts+i+1 || r.DispatchID == "" || r.OperationID == "" || r.ReceiptRef == "" || r.ReceiptHash == "" || r.Fence == 0 ||
+		if r.ReceiptSequence <= prevSeq || r.ReceiptSequence > h.TotalReceipts || r.DispatchID == "" || r.OperationID == "" || r.ReceiptRef == "" || r.ReceiptHash == "" || r.Fence == 0 ||
 			!found || descriptor.OwnerModuleID != r.OwnerModuleID || !ValidRuntimeOperationOutcome(r.ObservedState) || !validSealedRuntimeEffectScope(r.ExpectedEffectScope) || !ValidRuntimeEffectScope(r.ObservedEffectScope) {
 			return fmt.Errorf("semantic execution history has invalid receipt identity or observation")
 		}
+		prevSeq = r.ReceiptSequence
 		if seen[r.ReceiptRef] == nil {
 			seen[r.ReceiptRef] = make(map[uint64]bool)
 		}

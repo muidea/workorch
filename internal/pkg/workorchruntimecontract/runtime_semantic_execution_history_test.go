@@ -53,10 +53,13 @@ func TestSemanticExecutionHistoryScopeCapacityAndDetachedClone(t *testing.T) {
 		t.Fatal("clone aliases owner observations")
 	}
 	for name, mutate := range map[string]func(*RuntimeSemanticExecutionHistory){
-		"scope":     func(v *RuntimeSemanticExecutionHistory) { v.RunID = "foreign" },
-		"revision":  func(v *RuntimeSemanticExecutionHistory) { v.SourceStateRevision++ },
-		"count":     func(v *RuntimeSemanticExecutionHistory) { v.OmittedReceipts = 0 },
-		"drop":      func(v *RuntimeSemanticExecutionHistory) { v.Receipts = v.Receipts[1:]; v.OmittedReceipts++ },
+		"scope":    func(v *RuntimeSemanticExecutionHistory) { v.RunID = "foreign" },
+		"revision": func(v *RuntimeSemanticExecutionHistory) { v.SourceStateRevision++ },
+		"count":    func(v *RuntimeSemanticExecutionHistory) { v.OmittedReceipts = 0 },
+		"zero-seq": func(v *RuntimeSemanticExecutionHistory) { v.Receipts[0].ReceiptSequence = 0 },
+		"high-seq": func(v *RuntimeSemanticExecutionHistory) {
+			v.Receipts[len(v.Receipts)-1].ReceiptSequence = v.TotalReceipts + 1
+		},
 		"reorder":   func(v *RuntimeSemanticExecutionHistory) { v.Receipts[0], v.Receipts[1] = v.Receipts[1], v.Receipts[0] },
 		"duplicate": func(v *RuntimeSemanticExecutionHistory) { v.Receipts[1].ReceiptRef = v.Receipts[0].ReceiptRef },
 		"owner":     func(v *RuntimeSemanticExecutionHistory) { v.Receipts[0].OwnerModuleID = RuntimeModuleShell },

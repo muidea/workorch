@@ -122,17 +122,11 @@ func runtimeOperationsProviderRequest(request llmmodels.RuntimeCandidateRequest)
 		return llmmodels.ProviderRequest{}, fmt.Errorf("unsupported operations context encoding")
 	}
 	renderer := runtimecontract.RuntimeOperationsContextEncoding
-	catalog := runtimeCandidateContractCatalogCurrent()
+	catalog := runtimeContractCatalog()
 	promptVersion := "workorch.runtime_candidate_prompt"
 	outputContract := runtimeCandidateCompactOutputContract(manifest, wire)
-	outputContract.StructuredOutputInstruction = "Apply the operation parameter cardinality contract in C0 to this exact outputContract; all request-specific values remain mandatory."
-	outputContract.Schema = json.RawMessage(runtimeCandidateCardinalitySchema(manifest, wire))
-	strictSchema := string(outputContract.Schema)
-	compact, err := compactRuntimePromptSchema(outputContract.Schema)
-	if err != nil {
-		return llmmodels.ProviderRequest{}, err
-	}
-	outputContract.Schema = compact
+	outputContract.StructuredOutputInstruction = "Apply the operations/assessment contract in C0 to this exact outputContract; all request-specific values remain mandatory."
+	strictSchema := runtimeCandidateCardinalitySchema(manifest, wire)
 
 	if err := validateRuntimeCandidateManifestSupportingFacts(manifest, candidateContext.Resources); err != nil {
 		return llmmodels.ProviderRequest{}, fmt.Errorf("runtime candidate manifest supporting facts: %w", err)
@@ -175,18 +169,19 @@ func runtimeOperationsProviderRequest(request llmmodels.RuntimeCandidateRequest)
 	if err != nil {
 		return llmmodels.ProviderRequest{}, err
 	}
-	capabilityJSON, err := json.Marshal(struct {
-		Kinds             []string                                 `json:"kinds"`
-		ExecutionContract runtimecontract.RuntimeExecutionContract `json:"executionContract"`
-	}{definitionContext.CapabilityContract, candidateContext.Activation.ExecutionContract.ExecutionMethod()})
+	capabilityJSON, err := json.Marshal(runtimeCapabilityContractProjection{
+		CapabilityKinds:   definitionContext.CapabilityContract,
+		ExecutionContract: candidateContext.Activation.ExecutionContract.ExecutionMethod(),
+	})
 	if err != nil {
 		return llmmodels.ProviderRequest{}, err
 	}
 	authorityContext := runtimeCandidateAuthorityContextProjection(candidateContext, manifest)
 	sharedContext, volatileContext := splitRuntimeCandidateAuthorityContext(authorityContext)
 	executionTail := buildRuntimeCandidateExecutionTailProjection(candidateContext, request.CandidateAttempt, request.CandidateCorrectionObservation, manifest, request.CandidateCorrection)
-	compactRuntimeCandidateSharedFiles(&sharedContext, &volatileContext, &outputContract, runtimeCandidateVolatileEditTargetSet(candidateContext, manifest), &executionTail)
+	compactRuntimeCandidateSharedFiles(&sharedContext, &volatileContext, &outputContract, candidateContext.ModifiedTargetOrder, &executionTail)
 	sharedBodySources := runtimeCandidateSharedFileBodySources(sharedContext.SharedFiles)
+	finalizeCandidateAuthorityChangeReview(sharedContext.ChangeReview, sharedBodySources)
 	compactRuntimeCandidateVolatileTargetSnapshots(&volatileContext, sharedBodySources)
 	sharedContextJSON, err := json.Marshal(sharedContext)
 	if err != nil {
@@ -234,10 +229,10 @@ func runtimeOperationsProviderRequest(request llmmodels.RuntimeCandidateRequest)
 		ReasoningEffort: resolveRuntimeStageReasoningEffort(*ceiling, request),
 		Schema:          strictSchema,
 		PromptContext: &llmmodels.PromptContext{SchemaVersion: promptVersion, MessageLayout: llmmodels.PromptMessageLayoutSectionsV1, Sections: []llmmodels.PromptSection{
-			{ID: "C0.runtime-candidate-contract", Name: "Runtime candidate contract", Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 0, SourceRefs: []string{"runtime://candidate-contract"}, Content: catalog},
+			{ID: runtimeContractSectionID, Name: "Runtime contract", Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 0, SourceRefs: []string{"runtime://contract"}, Content: catalog},
 			{ID: "C1.goal-dod", Name: "Goal and DoD", Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 1, DefinitionRevision: definitionContext.Revision, SourceRefs: []string{"runtime://definition/" + definitionContext.Revision}, Content: string(definitionJSON)},
 			{ID: "C2.capability-contract", Name: "Capability contract", Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 2, SourceRefs: []string{"runtime://execution-contract/" + definitionContext.Revision}, Content: string(capabilityJSON)},
-			{ID: "C3.runtime-shared-context", Name: "Current runtime shared context", Role: "user", Cacheability: "volatile", Protected: true, DisplayOrder: 3, SourceRefs: []string{"runtime://definition/" + definitionContext.Revision}, Content: string(sharedContextJSON)},
+			{ID: runtimeSharedFilesSectionID, Name: "Current runtime shared files", Role: "user", Cacheability: "volatile", Protected: true, DisplayOrder: 3, SourceRefs: []string{"runtime://definition/" + definitionContext.Revision}, Content: string(sharedContextJSON)},
 			{ID: "C3.runtime-authority", Name: "Current runtime authority", Role: "user", Cacheability: "volatile", Protected: true, DisplayOrder: 4, SourceRefs: []string{"runtime://authority/" + request.Transaction.AuthoritySnapshotID}, Content: string(authorityJSON)},
 			{ID: "C4.execution-tail", Name: "Current failure and evidence", Role: "user", Cacheability: "volatile", Protected: true, DisplayOrder: 5, SourceRefs: []string{"runtime://evidence/" + candidateContext.EvidenceRevision}, Content: string(executionTailJSON)},
 			{ID: "C5.large-refs", Name: "Large and historical references", Role: "user", Cacheability: "volatile", DisplayOrder: 6, SourceRefs: []string{"runtime://remaining-focuses"}, Content: string(largeRefsJSON)},
@@ -416,10 +411,10 @@ func validateRuntimeCandidateContextIntegrity(
 		id    string
 		group string
 	}{
-		{"C0.runtime-candidate-contract", "C0"},
+		{runtimeContractSectionID, "C0"},
 		{"C1.goal-dod", "C1"},
 		{"C2.capability-contract", "C2"},
-		{"C3.runtime-shared-context", "C3"},
+		{runtimeSharedFilesSectionID, "C3"},
 		{"C3.runtime-authority", "C3"},
 		{"C4.execution-tail", "C4"},
 	} {
@@ -434,7 +429,7 @@ func validateRuntimeCandidateContextIntegrity(
 	var sharedFiles []runtimeSemanticSharedFile
 	var usedSources map[string]bool
 	var hasSharedC3 bool
-	if sf, authCtx, outputContract, used, hasC3, err := runtimeCandidateAuthorityTrackedFromPrompt(prompt); err != nil || !hasC3 || authCtx == nil || outputContract == nil {
+	if sf, authCtx, outputContract, used, hasC3, err := runtimeCandidateAuthorityTrackedFromPrompt(prompt, context.ModifiedTargetOrder); err != nil || !hasC3 || authCtx == nil || outputContract == nil {
 		missing = append(missing, "P4.validation_preparation_context")
 		missing = append(missing, "P4.input_revision_sources")
 	} else {
@@ -465,7 +460,7 @@ func validateRuntimeCandidateContextIntegrity(
 			usedSources[ref.Source] = true
 		}
 		for i := range sharedFiles {
-			ref := fmt.Sprintf("C3.runtime-shared-context.sharedFiles[%d].content", i)
+			ref := fmt.Sprintf("C3.runtime-shared-files.sharedFiles[%d].content", i)
 			if !usedSources[ref] {
 				missing = append(missing, "P4.unused_shared_file")
 				break

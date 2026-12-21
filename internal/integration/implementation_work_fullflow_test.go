@@ -677,7 +677,7 @@ func (p *implementationWorkFullflowProvider) serveHTTP(w http.ResponseWriter, r 
 		switch {
 		case value["definitionSeed"] != nil && value["workspaceId"] != nil:
 			sharedSemantic = value
-		case value["requiredState"] != nil && value["activation"] != nil:
+		case value["workspaceId"] != nil && value["activation"] != nil:
 			sharedOpsRaw = json.RawMessage(line)
 		case value["planStep"] != nil || value["outputContract"] != nil:
 			authority = value
@@ -739,12 +739,13 @@ func (p *implementationWorkFullflowProvider) serveHTTP(w http.ResponseWriter, r 
 
 // 以下 DTO 只读 provider-safe C3，绝不从 Run repo 重建 Runtime authority。
 type implementationWorkFullflowWork struct {
-	PreviousRound     *runtimecontract.RuntimeImplementationRoundReviewSource `json:"previousRound,omitempty"`
-	CoverageID        common.CoverageWorkItemID                               `json:"coverageWorkItemId"`
-	PurposeChoiceOnly bool                                                    `json:"purposeChoiceOnly"`
-	EffectAvailable   bool                                                    `json:"effectAvailable"`
-	Ordinal           int                                                     `json:"ordinal"`
-	Policy            runtimecontract.RuntimeImplementationWorkPolicy         `json:"policy"`
+	PreviousRound           *runtimecontract.RuntimeImplementationRoundReviewSource `json:"previousRound,omitempty"`
+	RequiredRequirementRefs []string                                                `json:"requiredRequirementRefs,omitempty"`
+	CoverageID              common.CoverageWorkItemID                               `json:"coverageWorkItemId"`
+	PurposeChoiceOnly       bool                                                    `json:"purposeChoiceOnly"`
+	EffectAvailable         bool                                                    `json:"effectAvailable"`
+	Ordinal                 int                                                     `json:"ordinal"`
+	Policy                  runtimecontract.RuntimeImplementationWorkPolicy         `json:"policy"`
 }
 type implementationWorkFullflowPreparation struct {
 	NativeCheckRef     string `json:"nativeCheckRef"`
@@ -802,24 +803,6 @@ type implementationWorkFullflowObligation struct {
 
 func (p *implementationWorkFullflowProvider) semantic(raw map[string]json.RawMessage) ([]byte, string, error) {
 	var request struct {
-		Schema struct {
-			Properties struct {
-				Intent *struct {
-					Properties struct {
-						Reviews *struct {
-							Items struct {
-								Properties struct {
-									Ref struct {
-										Values []string `json:"enum"`
-									} `json:"requirementRef"`
-								} `json:"properties"`
-							} `json:"items"`
-						} `json:"requirementReviews"`
-					} `json:"properties"`
-				} `json:"implementationIntent"`
-			} `json:"properties"`
-		} `json:"schema"`
-
 		Step        runtimecontract.RuntimeSemanticPlanStep            `json:"planStep"`
 		Batch       string                                             `json:"batchId"`
 		Sequence    int                                                `json:"batchSequence"`
@@ -851,18 +834,7 @@ func (p *implementationWorkFullflowProvider) semantic(raw map[string]json.RawMes
 			} `json:"ownerCatalogs"`
 		} `json:"manifest"`
 	}
-	// Prompt-local schema definitions preserve the full output grammar. The
-	// synthetic model must resolve them before selecting exact const/enum values.
-	expanded, err := fixtureExpandPromptSchema(raw["schema"])
-	if err != nil {
-		return nil, "runtime/semantic", err
-	}
-	decoded := make(map[string]json.RawMessage, len(raw))
-	for key, value := range raw {
-		decoded[key] = value
-	}
-	decoded["schema"] = expanded
-	data, err := json.Marshal(decoded)
+	data, err := json.Marshal(raw)
 	if err != nil {
 		return nil, "runtime/semantic", err
 	}
@@ -943,8 +915,7 @@ func (p *implementationWorkFullflowProvider) semantic(raw map[string]json.RawMes
 			}
 			p.workOrdinal = work.Ordinal
 			document["implementationPurpose"] = purpose
-			if request.Schema.Properties.Intent != nil {
-				decl := request.Schema.Properties.Intent.Properties
+			if len(work.RequiredRequirementRefs) > 0 {
 				// The provider proposes judgments only. Frozen declaration/content
 				// and preceding receipt identities are compiled by the owner.
 				intent := struct {
@@ -957,12 +928,10 @@ func (p *implementationWorkFullflowProvider) semantic(raw map[string]json.RawMes
 						Reason  string                                                  `json:"reason"`
 					} `json:"previousRoundReview,omitempty"`
 				}{RemainingWork: "scripted original requirement implementation or independent validation", Reason: "bounded deterministic fixture purpose bound to exact supplied content"}
-				if decl.Reviews != nil {
-					for _, ref := range decl.Reviews.Items.Properties.Ref.Values {
-						intent.RequirementReviews = append(intent.RequirementReviews, runtimecontract.RuntimeImplementationRequirementReview{RequirementRef: ref, WorkRequired: purpose == runtimecontract.RuntimeImplementationWorkPurposeEffect || purpose == runtimecontract.RuntimeImplementationWorkPurposeStalled})
-						if purpose == runtimecontract.RuntimeImplementationWorkPurposeEffect {
-							intent.SelectedRequirementRefs = append(intent.SelectedRequirementRefs, ref)
-						}
+				for _, ref := range work.RequiredRequirementRefs {
+					intent.RequirementReviews = append(intent.RequirementReviews, runtimecontract.RuntimeImplementationRequirementReview{RequirementRef: ref, WorkRequired: purpose == runtimecontract.RuntimeImplementationWorkPurposeEffect || purpose == runtimecontract.RuntimeImplementationWorkPurposeStalled})
+					if purpose == runtimecontract.RuntimeImplementationWorkPurposeEffect {
+						intent.SelectedRequirementRefs = append(intent.SelectedRequirementRefs, ref)
 					}
 				}
 				if work.PreviousRound != nil {

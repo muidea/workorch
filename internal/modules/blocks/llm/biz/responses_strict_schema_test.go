@@ -174,7 +174,7 @@ func TestResponsesCacheSchemaScopeSeparatesCandidateStages(t *testing.T) {
 			SchemaVersion: "workorch.runtime_candidate_prompt",
 			MessageLayout: llmmodels.PromptMessageLayoutSectionsV1,
 			Sections: []llmmodels.PromptSection{
-				{ID: "C0.runtime-candidate-contract", Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 0, Content: runtimeCandidateContractCatalogCurrent()},
+				{ID: runtimeContractSectionID, Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 0, Content: runtimeContractCatalog()},
 				{ID: "C1.goal-dod", Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 1, Content: `{"goal":"g"}`},
 				{ID: "C2.capability-contract", Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 2, Content: `{"cap":"c"}`},
 				{ID: "C3.runtime-authority", Role: "user", Cacheability: "volatile", Protected: true, DisplayOrder: 3, Content: `{"auth":"a"}`},
@@ -191,7 +191,7 @@ func TestResponsesCacheSchemaScopeSeparatesCandidateStages(t *testing.T) {
 	semReq.Kind = "runtime_semantic_plan"
 	semReq.PromptContext.SchemaVersion = "workorch.runtime_semantic_plan_prompt"
 	semReq.PromptContext.Sections[0] = llmmodels.PromptSection{
-		ID: "C0.runtime-semantic-contract", Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 0, Content: runtimeSemanticPlanContractCatalog(),
+		ID: runtimeContractSectionID, Role: "system", Cacheability: "stable", Protected: true, DisplayOrder: 0, Content: runtimeContractCatalog(),
 	}
 	for _, r := range []llmmodels.ProviderRequest{opsReq, assessReq, govReq, semReq} {
 		if err := r.ValidatePromptLayout(); err != nil {
@@ -199,34 +199,31 @@ func TestResponsesCacheSchemaScopeSeparatesCandidateStages(t *testing.T) {
 		}
 	}
 
-	if got := responsesCacheSchemaScope(opsReq); got != "runtime/operations-schema" {
-		t.Fatalf("operations scope = %q, want runtime/operations-schema", got)
-	}
-	if got := responsesCacheSchemaScope(assessReq); got != "runtime/assessment-schema" {
-		t.Fatalf("assessment scope = %q, want runtime/assessment-schema", got)
-	}
-	if got := responsesCacheSchemaScope(govReq); got != "runtime/governance-schema" {
-		t.Fatalf("governance scope = %q, want runtime/governance-schema", got)
-	}
-	if got := responsesCacheSchemaScope(semReq); got != "runtime/semantic-plan-schema" {
-		t.Fatalf("semantic plan scope = %q, want runtime/semantic-plan-schema", got)
+	// Unified cache scope keeps C0+C1+C2 prompt_cache_key identical across all
+	// stages while wire.Text.Format continues to carry the exact stage schema.
+	for name, r := range map[string]llmmodels.ProviderRequest{
+		"operations":    opsReq,
+		"assessment":    assessReq,
+		"governance":    govReq,
+		"semantic_plan": semReq,
+	} {
+		if got := responsesCacheSchemaScope(r); got != "runtime/workorch-schema" {
+			t.Fatalf("%s scope = %q, want runtime/workorch-schema", name, got)
+		}
 	}
 
-	keys := map[string]string{
-		"operations":    responsesPromptCacheKey(opsReq),
-		"assessment":    responsesPromptCacheKey(assessReq),
-		"governance":    responsesPromptCacheKey(govReq),
-		"semantic_plan": responsesPromptCacheKey(semReq),
+	opsKey := responsesPromptCacheKey(opsReq)
+	if opsKey == "" {
+		t.Fatal("empty prompt cache key")
 	}
-	seen := map[string]string{}
-	for stage, key := range keys {
-		if key == "" {
-			t.Fatalf("empty prompt cache key for %s", stage)
+	for name, r := range map[string]llmmodels.ProviderRequest{
+		"assessment":    assessReq,
+		"governance":    govReq,
+		"semantic_plan": semReq,
+	} {
+		if got := responsesPromptCacheKey(r); got != opsKey {
+			t.Fatalf("%s prompt cache key %s != operations key %s", name, got, opsKey)
 		}
-		if prev, dup := seen[key]; dup {
-			t.Fatalf("stages %s and %s shared prompt cache key %s", prev, stage, key)
-		}
-		seen[key] = stage
 	}
 }
 

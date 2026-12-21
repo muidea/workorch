@@ -466,26 +466,27 @@ func TestRuntimeSemanticPlanProviderUsesSingleCachePipelineAndSafeCorrection(t *
 				t.Fatalf("semantic cache plan = %+v", initial.ContextBudget)
 			}
 			if got := runtimePromptSectionIDs(initial.PromptContext); !reflect.DeepEqual(got, []string{
-				"C0.runtime-semantic-contract", "C1.goal-dod", "C2.capability-contract", "C3.semantic-shared-files", "C3.semantic-authority", "C4.semantic-tail", "C5.acceptance-slices",
+				runtimeContractSectionID, "C1.goal-dod", "C2.capability-contract", runtimeSharedFilesSectionID, "C3.semantic-authority", "C4.semantic-tail", "C5.acceptance-slices",
 			}) {
 				t.Fatalf("semantic section order = %v", got)
 			}
-			if capability := initial.PromptContext.Sections[2].Content; !strings.Contains(capability, "planning-soul-guidance") {
-				t.Fatalf("semantic C2 lost planning Soul guidance: %s", capability)
+			if capability := initial.PromptContext.Sections[2].Content; strings.Contains(capability, "planning-soul-guidance") || strings.Contains(capability, `"soul":`) {
+				t.Fatalf("semantic C2 must not carry stage-specific planning Soul: %s", capability)
 			}
-			for _, c3Idx := range []int{3, 4} {
-				if authority := initial.PromptContext.Sections[c3Idx].Content; strings.Contains(authority, "planning-soul-guidance") || strings.Contains(authority, `"soul":`) {
-					t.Fatalf("semantic C3[%d] unexpectedly kept planning Soul: %s", c3Idx, authority)
-				}
+			if shared := initial.PromptContext.Sections[3].Content; !strings.Contains(shared, "planning-soul-guidance") {
+				t.Fatalf("semantic C3.runtime-shared-files lost planning Soul guidance: %s", shared)
 			}
-			t.Run("rejects tampered C2 Soul or injected C3 soul", func(t *testing.T) {
-				badC2 := initial
-				pC2 := *initial.PromptContext
-				pC2.Sections = append([]llmmodels.PromptSection(nil), initial.PromptContext.Sections...)
-				pC2.Sections[2].Content = strings.Replace(pC2.Sections[2].Content, "planning-soul-guidance", "altered-soul-guidance", 1)
-				badC2.PromptContext = &pC2
-				if err := validateRuntimeSemanticContextIntegrity(base.SemanticContext, base.SemanticManifest, 0, nil, nil, badC2.ContextBudget, badC2.PromptContext); err == nil || !strings.Contains(err.Error(), "P0.semantic_capability_contract") {
-					t.Fatalf("tampered C2 Soul was not rejected: %v", err)
+			if authority := initial.PromptContext.Sections[4].Content; strings.Contains(authority, "planning-soul-guidance") || strings.Contains(authority, `"soul":`) {
+				t.Fatalf("semantic C3.semantic-authority unexpectedly kept planning Soul: %s", authority)
+			}
+			t.Run("rejects tampered C3 shared Soul or injected C3 authority soul", func(t *testing.T) {
+				badShared := initial
+				pShared := *initial.PromptContext
+				pShared.Sections = append([]llmmodels.PromptSection(nil), initial.PromptContext.Sections...)
+				pShared.Sections[3].Content = strings.Replace(pShared.Sections[3].Content, "planning-soul-guidance", "altered-soul-guidance", 1)
+				badShared.PromptContext = &pShared
+				if err := validateRuntimeSemanticContextIntegrity(base.SemanticContext, base.SemanticManifest, 0, nil, nil, badShared.ContextBudget, badShared.PromptContext); err == nil || !strings.Contains(err.Error(), "P0.semantic_shared_files_identity") {
+					t.Fatalf("tampered C3.runtime-shared-files Soul was not rejected: %v", err)
 				}
 
 				badC3 := initial
@@ -503,7 +504,7 @@ func TestRuntimeSemanticPlanProviderUsesSingleCachePipelineAndSafeCorrection(t *
 					t.Fatalf("injected C3 soul was not rejected: %v", err)
 				}
 			})
-			if authority := initial.PromptContext.Sections[4].Content; !strings.Contains(authority, "proposals=[]") || !strings.Contains(authority, "must be present and empty") {
+			if authority := initial.PromptContext.Sections[4].Content; !strings.Contains(authority, "coverage_order") || !strings.Contains(initial.PromptContext.Sections[0].Content, "proposals=[]") || !strings.Contains(initial.PromptContext.Sections[0].Content, "must be present and empty") {
 				t.Fatalf("coverage-order instruction contradicts its required empty proposals field: %s", authority)
 			}
 
@@ -758,7 +759,7 @@ func TestRuntimeSemanticProofBatchProviderProjectionOmitsUnrelatedCoverage(t *te
 	if !ok {
 		t.Fatalf("proof batch schema has no top-level properties: %s", providerRequest.Schema)
 	}
-	if _, exposesCoverageOrder := properties["coverageOrder"]; exposesCoverageOrder || !strings.Contains(authority, "Do not return coverageOrder") {
+	if _, exposesCoverageOrder := properties["coverageOrder"]; exposesCoverageOrder || !strings.Contains(providerRequest.PromptContext.Sections[0].Content, "Do not return coverageOrder") || !strings.Contains(authority, "proof_batch") {
 		t.Fatalf("proof batch repeated SM-3 coverage order: schema=%s authority=%s", providerRequest.Schema, authority)
 	}
 }
@@ -956,9 +957,13 @@ func TestRuntimeSemanticProviderProjectsDefinitionLineageAndExactAcquisitionSele
 	if strings.Contains(providerRequest.Schema, prospectiveConstraint.ValidationRecipeID) {
 		t.Fatalf("provider schema promoted a dependency recipe into selectable authority: %s", providerRequest.Schema)
 	}
+	if !strings.Contains(projection.OutputInstruction, "acquisition") {
+		t.Fatalf("provider acquisition instruction missing acquisition selector: %s", projection.OutputInstruction)
+	}
+	c0Text := providerRequest.PromptContext.Sections[0].Content
 	for _, required := range []string{"exact current acquisition proof", "complete mandatory set", "ownerModuleId=acquisitionOwnerModuleId", "bounded target.prospectiveTargetRefs", "every allOf target clause", "not Definition authority", "only an SM-2 CoverageEvidenceBinding", `requiredEvidenceKinds=["state_change"]`, "do not return gapKind=undeclared_prerequisite solely", "does not grant terminal validation evidence or coverage credit"} {
-		if !strings.Contains(projection.OutputInstruction, required) {
-			t.Fatalf("provider acquisition instruction lost %q: %s", required, projection.OutputInstruction)
+		if !strings.Contains(c0Text, required) {
+			t.Fatalf("C0 acquisition rule lost %q", required)
 		}
 	}
 	prospectiveTargetSchema := runtimeSemanticProviderProspectiveTargetSchemaForTest(t, providerRequest.Schema)
@@ -1248,16 +1253,20 @@ func assertRuntimeRepairProjection(t *testing.T, requireInputAddition bool) {
 		!repair.RequireFreshValidation || repair.MaxAttempts != 2 {
 		t.Fatalf("provider projection weakened typed repair authority: obligation=%+v repair=%+v", obligation, repair)
 	}
+	if !strings.Contains(projection.OutputInstruction, "validation_failure_repair") {
+		t.Fatalf("provider repair instruction missing validation_failure_repair selector: %s", projection.OutputInstruction)
+	}
+	repairC0 := providerRequest.PromptContext.Sections[0].Content
 	for _, required := range []string{
 		"validation-failure repair", "every proposed target must contribute", "unrelated artifact is invalid",
 		"only an SM-2 private event may seal it", "grants no terminal validation evidence or coverage credit",
 	} {
-		if !strings.Contains(projection.OutputInstruction, required) {
-			t.Fatalf("provider repair instruction lost %q: %s", required, projection.OutputInstruction)
+		if !strings.Contains(repairC0, required) {
+			t.Fatalf("C0 repair rule lost %q", required)
 		}
 	}
-	if strings.Contains(baseline.PromptContext.Sections[4].Content, "Specialized validation-failure repair rule") {
-		t.Fatalf("ordinary semantic generation received irrelevant repair instructions: %s", baseline.PromptContext.Sections[4].Content)
+	if strings.Contains(baseline.PromptContext.Sections[4].Content, "validation_failure_repair") {
+		t.Fatalf("ordinary semantic generation selected irrelevant repair rule: %s", baseline.PromptContext.Sections[4].Content)
 	}
 	for _, forbidden := range []string{"originalMessage", "rawDiagnostic", "receipt", "runtimeAction", "terminalState", "retryDecision"} {
 		if strings.Contains(authority, forbidden) {
@@ -1682,7 +1691,7 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 			ProviderMaxOutputTokens:  16384,
 			EffectiveMaxOutputTokens: 4096,
 			MaxInputTokens:           92928,
-			MaxBytes:                 96 * 1024,
+			MaxBytes:                 192 * 1024,
 			CapabilityRevision:       "capability-1",
 			ConfigurationRevision:    "config-1",
 		}, TargetSnapshots: []runtimecontract.TargetSnapshot{{
@@ -1826,8 +1835,8 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 		for _, strict := range []bool{false, true} {
 			compact.Config.Capabilities.JSONSchemaResponse = strict
 			compact.RawTextOutput = !strict
-			if scope := responsesCacheSchemaScope(compact); scope != "runtime/operations-schema" {
-				t.Fatalf("v2 exact contract scope = %s", scope)
+			if scope := responsesCacheSchemaScope(compact); scope != "runtime/workorch-schema" {
+				t.Fatalf("unified contract scope = %s", scope)
 			}
 			firstInstr, first := responsesWirePayloadForRequest(&compact)
 			secondInstr, second := responsesWirePayloadForRequest(&compact)
@@ -1868,8 +1877,8 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 			if err := json.Unmarshal([]byte(modern.PromptContext.Sections[4].Content), &current); err != nil {
 				t.Fatal(err)
 			}
-			if !bytes.Contains(current["outputContract"], []byte(`maxContains`)) {
-				t.Fatal("C3 lacks executable cardinality")
+			if !bytes.Contains([]byte(modern.Schema), []byte(`maxContains`)) {
+				t.Fatal("strict schema lacks executable cardinality")
 			}
 			content := "private provider document value"
 			body, err := runtimecontract.EncodeRuntimeCandidatePayloadWithManifest(manifest, runtimecontract.RuntimeCandidate{StateChange: &runtimecontract.StateChangeCandidate{Operations: []runtimecontract.StateChangingOperation{{Operation: runtimecontract.RuntimeOperation{Kind: runtimecontract.StepKindFileWrite, BindingRefs: []string{facts.Focus.CoverageEvidenceBindings[0].ID}, TargetRefs: []string{selection.ProspectiveTargetRef}, Parameters: []runtimecontract.OperationParameter{{Name: "content", String: &content}}}}}}})
@@ -1921,7 +1930,7 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 				if !strict && transport != nil {
 					t.Fatal("raw text unexpectedly dispatched native schema")
 				}
-				if responsesCacheSchemaScope(modern) != "runtime/operations-schema" {
+				if responsesCacheSchemaScope(modern) != "runtime/workorch-schema" {
 					t.Fatal("v3 cache identity missing")
 				}
 				assertRuntimeSectionCacheWire(t, modern)
@@ -1942,8 +1951,8 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 		request.ContextBudget.CachePlan.RenderedStablePrefixHash == "" || len(request.PromptContext.Sections) != 7 {
 		t.Fatalf("provider request cache plan = %+v prompt=%+v", request.ContextBudget, request.PromptContext)
 	}
-	if request.ContextBudget.ActualBytes <= 0 || request.ContextBudget.ActualBytes >= 96*1024 {
-		t.Fatalf("provider request actual bytes = %d, want current-stage projection below 96 KiB", request.ContextBudget.ActualBytes)
+	if request.ContextBudget.ActualBytes <= 0 || request.ContextBudget.ActualBytes >= 192*1024 {
+		t.Fatalf("provider request actual bytes = %d, want current-stage projection below 192 KiB", request.ContextBudget.ActualBytes)
 	}
 	t.Run("final rendered failure context is complete and volatile", func(t *testing.T) {
 		feedbackContext := candidateContext.Normalized()
@@ -2158,11 +2167,14 @@ func TestRuntimeProviderRequestPreservesStablePrefixAndTypedContext(t *testing.T
 	dynamicSection := request.PromptContext.Sections[4].Content
 	executionTail := request.PromptContext.Sections[5].Content
 	largeRefs := request.PromptContext.Sections[6].Content
-	if request.PromptContext.Sections[3].ID != "C3.runtime-shared-context" || request.PromptContext.Sections[4].ID != "C3.runtime-authority" || request.PromptContext.Sections[5].ID != "C4.execution-tail" || request.PromptContext.Sections[6].ID != "C5.large-refs" {
+	if request.PromptContext.Sections[3].ID != runtimeSharedFilesSectionID || request.PromptContext.Sections[4].ID != "C3.runtime-authority" || request.PromptContext.Sections[5].ID != "C4.execution-tail" || request.PromptContext.Sections[6].ID != "C5.large-refs" {
 		t.Fatalf("runtime prompt sections = %+v", request.PromptContext.Sections)
 	}
+	if !strings.Contains(request.Schema, `"$id":"workorch.runtime_candidate.state_change"`) {
+		t.Fatalf("strict ProviderRequest.Schema missing $id: %s", request.Schema)
+	}
 	for _, value := range []string{
-		`"outputContract"`, `"manifestHash"`, `"structuredOutputInstruction"`, `"$id":"workorch.runtime_candidate.state_change"`, `"forbiddenTopLevelFields"`,
+		`"outputContract"`, `"manifestHash"`, `"structuredOutputInstruction"`, `"forbiddenTopLevelFields"`,
 		`"operationContracts":[{"kind":"file/write"`, `"name":"content"`, `"targetCardinality":"one"`,
 		`"forbiddenParameters":["input","output","payload","path","targetRef","targetRefs"]`,
 		`"targetSelectionInstruction"`, "empty workspace creation scope", `sealed prospective target \"initial-deliverable.txt\"`, `"skillContextBudget"`,
@@ -4112,7 +4124,7 @@ func TestRuntimeCandidateRendererProjectsSealedTargetPolicy(t *testing.T) {
 		!contract.RequireTargetRefs {
 		t.Fatalf("sealed target policy projection = %#v", contract)
 	}
-	schema := string(output.Schema)
+	schema := runtimeCandidateSchemaForManifest(manifest)
 	if !strings.Contains(schema, `"enum":["a.go","b.go"]`) {
 		t.Fatalf("schema must constrain targetRefs to sealed allowed set: %s", schema)
 	}
@@ -4140,7 +4152,7 @@ func TestRuntimeCandidateRendererProjectsOnlyManagedValidationRecipeIDs(t *testi
 	if len(output.OperationContracts) != 1 || !slices.Equal(output.OperationContracts[0].ValidationRecipeIDs, []string{"go-test"}) {
 		t.Fatalf("validation recipe selection projection = %#v", output.OperationContracts)
 	}
-	schema := string(output.Schema)
+	schema := runtimeCandidateSchemaForManifest(manifest)
 	if !strings.Contains(schema, `"recipeId"`) || !strings.Contains(schema, `"enum":["go-test"]`) {
 		t.Fatalf("managed recipe schema lacks sealed recipe ID enum: %s", schema)
 	}
@@ -4215,9 +4227,10 @@ func TestRuntimeCandidateManifestDrivesSchemaInstructionAndRetryCorrection(t *te
 					t.Fatalf("manifest instruction admitted %q: %s", unwanted, instruction)
 				}
 			}
+			manifestSchema := runtimeCandidateSchemaForManifest(manifest)
 			for _, property := range []string{"id", "dependsOn", "coverageWorkItemIds"} {
-				if runtimeOperationSchemaHasProperty(t, string(output.Schema), property) {
-					t.Fatalf("schema exposed owner-derived operation property %q: %s", property, output.Schema)
+				if runtimeOperationSchemaHasProperty(t, manifestSchema, property) {
+					t.Fatalf("schema exposed owner-derived operation property %q: %s", property, manifestSchema)
 				}
 			}
 			observation, directive := runtimeCandidateCorrectionPairForProviderTest(runtimecontract.RuntimeCandidateFailure{Class: runtimecontract.RuntimeCandidateFailureClassContract, Code: "candidate_contract_invalid", Signature: "candidate-contract-invalid", Reason: `arbitrary stale error text with parameter "summary"`}, manifest.Hash, "$.operations", "field_present")
@@ -4350,7 +4363,7 @@ func TestRuntimeProviderRequestNarrowsFileScopeAcrossSchemaContextAndRetry(t *te
 			OperationAdmissibilities: runtimeCandidateScopeOwnerFactsForTest(),
 			ProviderCeiling: &runtimecontract.ProviderCeiling{
 				Selection: runtimecontract.ProviderInferenceSelection{Target: runtimecontract.ProviderModelTarget{ProviderID: "ai-proxy", ModelID: "gpt-4o"}}, ContextWindowTokens: 128000,
-				ProviderMaxOutputTokens: 16384, EffectiveMaxOutputTokens: 4096, MaxInputTokens: 92928, MaxBytes: 96 * 1024,
+				ProviderMaxOutputTokens: 16384, EffectiveMaxOutputTokens: 4096, MaxInputTokens: 92928, MaxBytes: 192 * 1024,
 				CapabilityRevision: "capability-scope", ConfigurationRevision: "config-scope",
 			},
 		},
@@ -4569,7 +4582,7 @@ func TestRuntimeCandidateSchemaRestrictsVariantsToSealedAuthority(t *testing.T) 
 		},
 	}, nil)
 	patchOutput := runtimeCandidateOutputContractForTest(t, patchManifest)
-	patchSchema := string(patchOutput.Schema)
+	patchSchema := runtimeCandidateSchemaForManifest(patchManifest)
 	if strings.Contains(patchSchema, `"const":"file_write"`) || strings.Contains(patchSchema, `"const":"text_replace"`) || strings.Contains(patchSchema, `"const":"unified_diff"`) || strings.Contains(patchSchema, `"const":"patchType"`) {
 		t.Fatalf("patch schema exposed locally compiled variant authority: %s", patchSchema)
 	}
@@ -4589,7 +4602,7 @@ func TestRuntimeCandidateSchemaRestrictsVariantsToSealedAuthority(t *testing.T) 
 		},
 	}, nil)
 	commitOutput := runtimeCandidateOutputContractForTest(t, commitManifest)
-	commitSchema := string(commitOutput.Schema)
+	commitSchema := runtimeCandidateSchemaForManifest(commitManifest)
 	if strings.Contains(commitSchema, `"const":"commit"`) || strings.Contains(commitSchema, `"const":"add"`) || strings.Contains(commitSchema, `"const":"init"`) ||
 		strings.Contains(commitSchema, `"const":"operation"`) || strings.Contains(commitSchema, `"const":"pathspecs"`) || !strings.Contains(commitSchema, `"const":"message"`) ||
 		len(commitOutput.WireRules) != 1 || commitOutput.WireRules[0].CompiledVariantID != "commit" {
@@ -4611,7 +4624,7 @@ func TestRuntimeCandidateSchemaRestrictsVariantsToSealedAuthority(t *testing.T) 
 		},
 	}, nil)
 	sequenceOutput := runtimeCandidateOutputContractForTest(t, sequenceManifest)
-	sequenceSchema := string(sequenceOutput.Schema)
+	sequenceSchema := runtimeCandidateSchemaForManifest(sequenceManifest)
 	for _, variant := range []string{"init", "add", "commit"} {
 		if strings.Contains(sequenceSchema, `"const":"`+variant+`"`) {
 			t.Fatalf("required sequence schema exposed locally-derived variant %q: %s", variant, sequenceSchema)
@@ -4675,7 +4688,7 @@ func TestRuntimeCandidateOutputProjectsExecutableValueRulesIntoC3AndSchema(t *te
 		t.Fatalf("fixed commit C3 projection lost message value rule: %+v", commitOutput.OperationContracts[0].ValueRules)
 	}
 	var schema any
-	if err := json.Unmarshal(commitOutput.Schema, &schema); err != nil {
+	if err := json.Unmarshal([]byte(runtimeCandidateSchemaForManifest(commitManifest)), &schema); err != nil {
 		t.Fatal(err)
 	}
 	messageSchema, found := runtimeCandidateSchemaParameterValue(schema, "message", "string")

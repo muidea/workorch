@@ -1,9 +1,7 @@
 package llm
 
 import (
-	"bytes"
 	"encoding/json"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -12,76 +10,35 @@ import (
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
-func TestPromptSchemaSharingPreservesLiteralDataAndExactNumbers(t *testing.T) {
-	// These keys are literal business values, not schema annotations or refs.
-	literal := `{"title":"exact title","description":"exact description","$ref":"literal","id":"literal id","number":9007199254740993}`
-	child := `{"type":"object","description":"schema prose","properties":{"id":{"const":` + literal + `},"title":{"enum":[` + literal + `]}},"required":["id","title"],"additionalProperties":false}`
-	raw := []byte(`{"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://workorch.invalid/prompt","type":"object","properties":{"first":` + child + `,"second":` + child + `}}`)
-	compact := compactSemanticPlanPromptSchema(raw)
-	if !bytes.Contains(compact, []byte(`"$defs"`)) || len(compact) >= len(raw) || bytes.Contains(compact, []byte("schema prose")) {
-		t.Fatal("schema sharing/annotation removal missing")
+func TestSemanticAndCandidateC3OmitInlineSchemaWhileWireCarriesStrictSchema(t *testing.T) {
+	semReq := runtimeSemanticProviderTestRequest(t)
+	semProv, err := runtimeProviderRequest(semReq)
+	if err != nil {
+		t.Fatal(err)
 	}
-	decode := func(raw []byte) any {
-		var value any
-		d := json.NewDecoder(bytes.NewReader(raw))
-		d.UseNumber()
-		if err := d.Decode(&value); err != nil {
-			t.Fatal(err)
-		}
-		return value
+	semAuthSection := findPromptSection(t, semProv.PromptContext, "C3.semantic-authority")
+	if strings.Contains(semAuthSection.Content, `"schema"`) {
+		t.Fatalf("C3.semantic-authority unexpectedly carried inline schema: %s", semAuthSection.Content)
 	}
-	var expanded any
-	value := decode(compact).(map[string]any)
-	defs := value["$defs"].(map[string]any)
-	expanded = visitPromptSchema(value, func(node map[string]any) any {
-		if ref, ok := node["$ref"].(string); ok {
-			body, found := defs[strings.TrimPrefix(ref, "#/$defs/")]
-			if !found || len(node) != 1 {
-				t.Fatal("invalid local ref")
-			}
-			return body
-		}
-		delete(node, "$defs")
-		return node
-	})
-	expected := decode(raw)
-	visitPromptSchema(expected, func(node map[string]any) any { delete(node, "description"); return node })
-	if !reflect.DeepEqual(expanded, expected) {
-		t.Fatal("literal fields or exact number changed")
+	if semProv.Schema == "" || !json.Valid([]byte(semProv.Schema)) {
+		t.Fatalf("ProviderRequest.Schema missing or invalid: %q", semProv.Schema)
 	}
-	for range 3 {
-		if !bytes.Equal(compact, compactSemanticPlanPromptSchema(raw)) {
-			t.Fatal("non-deterministic prompt schema")
-		}
+	c0 := findPromptSection(t, semProv.PromptContext, runtimeContractSectionID)
+	if !strings.Contains(c0.Content, `Document schemaVersion const is "workorch.runtime_semantic_plan_document"`) {
+		t.Fatalf("C0.runtime-contract missing Document schemaVersion const rule")
 	}
-}
 
-func TestSemanticSchemaIntegrityRejectsRenderedLossOrMutation(t *testing.T) {
-	for _, field := range []string{"missing", "weakened", "foreign"} {
-		t.Run(field, func(t *testing.T) {
-			r := runtimeSemanticProviderTestRequest(t)
-			p, err := runtimeProviderRequest(r)
-			if err != nil {
-				t.Fatal(err)
-			}
-			authority := mustParseSemanticC3(t, p.PromptContext)
-			switch field {
-			case "missing":
-				authority.Schema = nil
-			case "weakened":
-				authority.Schema = json.RawMessage(`{"type":"object"}`)
-			case "foreign":
-				authority.Schema = json.RawMessage(`{"const":"foreign workspace"}`)
-			}
-			setSemanticC3(t, p.PromptContext, authority)
-			err = validateRuntimeSemanticContextIntegrity(r.SemanticContext, r.SemanticManifest, r.CandidateAttempt, r.SemanticCorrectionObservation, r.SemanticCorrectionDirective, p.ContextBudget, p.PromptContext)
-			if err == nil || !strings.Contains(err.Error(), "P0.semantic_output_schema") {
-				t.Fatalf("schema corruption accepted: %v", err)
-			}
-		})
+	candReq := buildAssessmentRequestForCacheTest(t, "ws-schema", "run-schema", "focus-schema", "cwi-schema", "ev-schema", []string{rc.EvidenceKindStateChange}, "workorch://op/schema", makeTestChangeReviewContext("ws-schema", "run-schema"))
+	candProv, err := runtimeProviderRequest(candReq)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if samePromptSchemaJSON([]byte(`{"x":9007199254740993}`), []byte(`{"x":9007199254740992}`)) || samePromptSchemaJSON([]byte(`{} {}`), []byte(`{}`)) {
-		t.Fatal("numbers or trailing schema data ignored")
+	candAuthSection := findPromptSection(t, candProv.PromptContext, "C3.runtime-authority")
+	if strings.Contains(candAuthSection.Content, `"schema":`) {
+		t.Fatalf("C3.runtime-authority unexpectedly carried inline outputContract.schema: %s", candAuthSection.Content)
+	}
+	if candProv.Schema == "" || !json.Valid([]byte(candProv.Schema)) {
+		t.Fatalf("candidate ProviderRequest.Schema missing or invalid: %q", candProv.Schema)
 	}
 }
 
@@ -118,15 +75,4 @@ func validateRuntimeSemanticContextIntegrity(context rc.RuntimeSemanticPlanReque
 		return err
 	}
 	return validateRuntimeSemanticRenderedIntegrity(schema, context, manifest, attempt, previous, directive, budget, prompt)
-}
-
-func TestPromptSchemaCompactionNeverRepairsMalformedInput(t *testing.T) {
-	for _, raw := range []string{`{"type":"object"} {}`, `{"type":`, `[] trailing`} {
-		if !bytes.Equal(compactSemanticPlanPromptSchema([]byte(raw)), []byte(raw)) {
-			t.Fatal("invalid schema repaired")
-		}
-		if _, err := compactRuntimePromptSchema([]byte(raw)); err == nil {
-			t.Fatal("invalid schema silently accepted")
-		}
-	}
 }

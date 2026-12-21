@@ -72,7 +72,7 @@ func assertRuntimeCacheLayoutOperations(t *testing.T, input llmmodels.RuntimeCan
 		old.Config.Capabilities.JSONSchemaResponse = strict
 		modern.RawTextOutput = !strict
 		old.RawTextOutput = !strict
-		if responsesPromptCacheKey(modern) != responsesPromptCacheKey(old) || responsesCacheSchemaScope(modern) != "runtime/operations-schema" {
+		if responsesPromptCacheKey(modern) != responsesPromptCacheKey(old) || responsesCacheSchemaScope(modern) != "runtime/workorch-schema" {
 			t.Fatal("C3 layout fragmented stable routing family")
 		}
 		if !reflect.DeepEqual(responsesTextForRequest(modern.Config.Capabilities, modern), responsesTextForRequest(old.Config.Capabilities, old)) {
@@ -290,8 +290,8 @@ func TestCacheLayoutP15SemanticManifestAndVGCOrderingPreservesPrefix(t *testing.
 	idxSharedTarget := bytes.Index(laidOutShared, []byte(`"targetRef":`))
 	idxSharedContent := bytes.Index(laidOutShared, []byte(`"content":`))
 	idxSharedHash := bytes.Index(laidOutShared, []byte(`"contentHash":"shared-hash-1"`))
-	if !(idxSharedWS > 0 && idxSharedWS < idxSharedSeed && idxSharedSeed < idxSharedFiles && idxSharedFiles < idxSharedTarget && idxSharedTarget < idxSharedContent && idxSharedContent < idxSharedHash) {
-		t.Fatalf("unexpected semantic-shared-files order: ws=%d seed=%d files=%d target=%d content=%d hash=%d", idxSharedWS, idxSharedSeed, idxSharedFiles, idxSharedTarget, idxSharedContent, idxSharedHash)
+	if !(idxSharedWS > 0 && idxSharedWS < idxSharedFiles && idxSharedFiles < idxSharedTarget && idxSharedTarget < idxSharedContent && idxSharedContent < idxSharedHash && idxSharedHash < idxSharedSeed) {
+		t.Fatalf("unexpected runtime-shared-files order: ws=%d files=%d target=%d content=%d hash=%d seed=%d", idxSharedWS, idxSharedFiles, idxSharedTarget, idxSharedContent, idxSharedHash, idxSharedSeed)
 	}
 
 	base := []byte(`{"schema":{"properties":{"value":{"type":"string"},"prospectiveConstraintRefs":{"items":{"enum":["repository-state-snapshot:capability-state-old"]}}}},"intentRefs":[{"work":-1,"round":0}],"sharedFileRefs":[{"scope":"generation","slot":0,"shared":0}],"referenceRule":"rule-stable","manifest":{"implementationPurpose":{"ordinal":1},"proofObligations":[{"id":"obl-old"}],"hash":"manifest-old","failureInputReviewSubjectHash":"subject-old","coverageItems":[{"id":"cwi-old"}],"validationGenerationContexts":[{"requirementHashes":["req-old"],"catalogSnapshotId":"snap-old","validationRecipeId":"recipe-1","ownerModuleId":"blocks/shell","coverageInstruction":"inst","requiredCoverage":["cwi-old"],"context":{"ObservedRevision":"rev-old","Files":[{"contentHash":"filehash-old","content":"package p\nfunc F() {}\n","targetRef":"a.go"}]}}],"ownerCatalogs":[{"id":"cat-stable"}],"allowedTargetPolicies":["exact_target"],"allowedOperationKinds":["validation/managed_session"],"allowedOwnerModuleIds":["blocks/shell"],"operationContractRevision":"op-1","definitionSeedHash":"seed-1","definitionRevision":"def-1","schemaVersion":"v1"},"batchCoverageWorkItemIds":["cwi-old"],"batchSequence":0,"batchId":"batch-old","outputInstruction":"instr-old","planStep":"proof_batch"}`)
@@ -310,14 +310,13 @@ func TestCacheLayoutP15SemanticManifestAndVGCOrderingPreservesPrefix(t *testing.
 	if err != nil || !bytes.Equal(again, laidOut) {
 		t.Fatalf("semantic-authority layout is not idempotent: err=%v", err)
 	}
-	// Verify manifest/referenceRule precede planStep/outputInstruction/schema,
-	// ownerCatalogs/validationGenerationContexts precede coverageItems/hash/proofObligations,
+	// Verify referenceRule/manifest precede planStep/outputInstruction (inline schema removed),
+	// ownerCatalogs/validationGenerationContexts/recipeDeclarations precede coverageItems/hash/proofObligations,
 	// and validationGenerationContexts[].context precedes requiredCoverage/catalogSnapshotId/requirementHashes.
 	idxManifest := bytes.Index(laidOut, []byte(`"manifest":`))
 	idxRule := bytes.Index(laidOut, []byte(`"referenceRule":`))
 	idxPlanStep := bytes.Index(laidOut, []byte(`"planStep":`))
 	idxOutputInstr := bytes.Index(laidOut, []byte(`"outputInstruction":`))
-	idxSchema := bytes.Index(laidOut, []byte(`"schema":`))
 	idxOwnerCatalogs := bytes.Index(laidOut, []byte(`"ownerCatalogs":`))
 	idxVGC := bytes.Index(laidOut, []byte(`"validationGenerationContexts":`))
 	idxCoverageItems := bytes.Index(laidOut, []byte(`"coverageItems":`))
@@ -326,8 +325,8 @@ func TestCacheLayoutP15SemanticManifestAndVGCOrderingPreservesPrefix(t *testing.
 	idxProofObl := bytes.Index(laidOut, []byte(`"proofObligations":`))
 	idxFileContent := bytes.Index(laidOut, []byte(`"content":"package p\nfunc F() {}\n"`))
 	idxReqCov := bytes.Index(laidOut, []byte(`"requiredCoverage":`))
-	if !(idxRule > 0 && idxRule < idxManifest && idxManifest < idxPlanStep && idxPlanStep < idxOutputInstr && idxOutputInstr < idxSchema) {
-		t.Fatalf("unexpected semantic-authority top key order: rule=%d manifest=%d step=%d instr=%d schema=%d", idxRule, idxManifest, idxPlanStep, idxOutputInstr, idxSchema)
+	if !(idxRule > 0 && idxRule < idxManifest && idxManifest < idxPlanStep && idxPlanStep < idxOutputInstr) {
+		t.Fatalf("unexpected semantic-authority top key order: rule=%d manifest=%d step=%d instr=%d", idxRule, idxManifest, idxPlanStep, idxOutputInstr)
 	}
 	if !(idxOwnerCatalogs > idxManifest && idxOwnerCatalogs < idxVGC && idxVGC < idxCoverageItems && idxCoverageItems < idxFailureSubj && idxFailureSubj < idxManifestHash && idxManifestHash < idxProofObl) {
 		t.Fatalf("unexpected semantic manifest key order: cats=%d vgc=%d cov=%d subj=%d hash=%d obl=%d", idxOwnerCatalogs, idxVGC, idxCoverageItems, idxFailureSubj, idxManifestHash, idxProofObl)

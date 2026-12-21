@@ -48,8 +48,11 @@ func TestRuntimeSemanticWorkContentStaysInVolatileTailAndCannotBeDropped(t *test
 			if !strings.Contains(prompt.sharedFiles+prompt.authority, `exact current content\n`) || strings.Contains(prompt.tail, `exact current content\n`) {
 				t.Fatal("exact file body not solely in C3")
 			}
-			if !strings.Contains(runtimeSemanticOutputInstruction(prepared.context, prepared.manifest), "implementationIntent") {
-				t.Fatal("prompt did not describe typed intent")
+			if !strings.Contains(runtimeSemanticOutputInstruction(prepared.context, prepared.manifest), "purpose_choice") && !strings.Contains(runtimeSemanticOutputInstruction(prepared.context, prepared.manifest), "shared_work_refs") {
+				t.Fatal("prompt did not select work/purpose rule")
+			}
+			if !strings.Contains(runtimeContractCatalog(), "implementationIntent") {
+				t.Fatal("C0 contract did not describe typed intent")
 			}
 			provider := newRuntimeSemanticProviderRequest(request, prepared, prompt)
 			// Use the normal owner budget assembly and then independently remove one

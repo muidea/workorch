@@ -31,7 +31,8 @@ func TestInputReviewSemanticScopeIsCompleteInC3(t *testing.T) {
 	}
 	projection := mustParseSemanticC3(t, current.PromptContext)
 	review := &projection.Manifest.ProofObligations[0].ValidationProofRequirement.InputReviews[0]
-	if review.EvaluationScope != rc.RuntimeValidationInputSemantics || !strings.Contains(projection.OutputInstruction, "uncertaintyKind=semantic_information_missing") || !strings.Contains(projection.OutputInstruction, "aggregate elapsed time") {
+	c0 := current.PromptContext.Sections[0].Content
+	if review.EvaluationScope != rc.RuntimeValidationInputSemantics || !strings.Contains(projection.OutputInstruction, "input_review_semantics") || !strings.Contains(c0, "uncertaintyKind=semantic_information_missing") || !strings.Contains(c0, "aggregate elapsed time") {
 		t.Fatal("declared stage or complete instructions missing")
 	}
 	review.EvaluationScope = ""

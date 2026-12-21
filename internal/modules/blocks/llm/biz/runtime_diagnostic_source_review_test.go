@@ -29,7 +29,7 @@ func TestRuntimeDiagnosticSourcesAreIndependentProtectedC3AndSchemaOnly(t *testi
 	}
 	projection := mustParseSemanticC3(t, before.PromptContext)
 	input := projection.Manifest.ProofObligations[0].ValidationProofRequirement.InputReviews[0]
-	if input.DiagnosticSourceContractRef != runtimecontract.RuntimeValidationDiagnosticSourceReviewV1 || !reflect.DeepEqual(input.DiagnosticSources, binding.InputReview.DiagnosticSources) || !strings.Contains(projection.OutputInstruction, "one independent report for EVERY exact sourceRef") {
+	if input.DiagnosticSourceContractRef != runtimecontract.RuntimeValidationDiagnosticSourceReviewV1 || !reflect.DeepEqual(input.DiagnosticSources, binding.InputReview.DiagnosticSources) || !strings.Contains(projection.OutputInstruction, "input_review_diagnostic_sources") || !strings.Contains(before.PromptContext.Sections[0].Content, "one independent report for EVERY exact sourceRef") {
 		t.Fatal("source inventory/instruction omitted")
 	}
 	for _, field := range []string{"diagnosticSources", "sourceIndex", `"const":0`, `"const":1`} {

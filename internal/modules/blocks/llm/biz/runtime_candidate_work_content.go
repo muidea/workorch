@@ -28,7 +28,7 @@ func runtimeCandidateExecutionTailForIntegrity(c contract.RuntimeCandidateContex
 		if err := json.Unmarshal([]byte(section.Content), &actual); err != nil {
 			return actual, fmt.Errorf("P4.causal_execution_tail: invalid execution section")
 		}
-		if err := expandRuntimeCandidateFiles(&actual, prompt); err != nil {
+		if err := expandRuntimeCandidateFiles(&actual, prompt, c.ModifiedTargetOrder); err != nil {
 			return actual, fmt.Errorf("P4.request_local_files: %w", err)
 		}
 		if err := expandRuntimeCandidateTailValidationRefs(&actual); err != nil {

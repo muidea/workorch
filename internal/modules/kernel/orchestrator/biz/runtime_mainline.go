@@ -81,6 +81,7 @@ func (m *Biz) requestAndSealRuntimeCandidate(
 		return m.runtimeRecordFailure(ctx, aggregate, runtimecontract.FailureFact{Class: runtimecontract.FailureClassRuntimeContractMisalignment, Code: "candidate_change_review_source_invalid", Signature: "candidate-change-review-source-invalid", Message: changeErr.Error()})
 	}
 	candidateContext.ChangeReview = changeReview
+	candidateContext.ModifiedTargetOrder = runtimecontract.RuntimeModifiedTargetOrder(aggregate.OperationReceipts)
 	if candidateAttempt == 1 {
 		if err := runtime.ValidatePersistedCandidateCorrection(aggregate, manifest); err != nil {
 			return m.runtimeRecordFailure(ctx, aggregate, runtimecontract.FailureFact{

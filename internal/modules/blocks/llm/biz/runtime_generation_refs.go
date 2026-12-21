@@ -1,10 +1,8 @@
 package llm
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"unicode/utf8"
 
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
@@ -165,23 +163,41 @@ func resolveSemanticSharedFileSlot(p *runtimeSemanticAuthorityProjection, ref ru
 	}
 }
 
-func compactSemanticSharedFiles(p *runtimeSemanticAuthorityProjection) ([]runtimeSemanticSharedFile, []runtimeSemanticSharedFileRef) {
+func compactSemanticSharedFiles(p *runtimeSemanticAuthorityProjection, modifiedOrder []string) ([]runtimeSemanticSharedFile, []runtimeSemanticSharedFileRef) {
 	slots := collectSemanticSharedFileSlots(p)
 	if len(slots) == 0 {
 		return nil, nil
 	}
-	seen := make(map[runtimeSemanticSharedFile]int, len(slots))
-	shared := make([]runtimeSemanticSharedFile, 0, len(slots))
-	corpusSlots := make([]semanticSharedFileSlot, 0, len(slots))
-	var reviewSlots []semanticSharedFileSlot
+	var generationSlots, workSlots, reviewSlots []semanticSharedFileSlot
 	for _, slot := range slots {
 		if slot.targetRef == "" || *slot.content == "" {
 			continue
 		}
-		if slot.scope == semanticSharedFileScopeInputReview || slot.scope == semanticSharedFileScopeInputRevision {
+		switch slot.scope {
+		case semanticSharedFileScopeGeneration:
+			generationSlots = append(generationSlots, slot)
+		case semanticSharedFileScopeWorkSnapshot, semanticSharedFileScopeWorkReviewSnapshot:
+			workSlots = append(workSlots, slot)
+		case semanticSharedFileScopeInputReview, semanticSharedFileScopeInputRevision:
 			reviewSlots = append(reviewSlots, slot)
-			continue
 		}
+	}
+	// When generation corpus is present (proof_batch), build C3.runtime-shared-files
+	// strictly from that stable corpus so per-CWI work_snapshot additions never
+	// churn the shared prefix. Fall back to workSlots only when no generation
+	// corpus is projected (e.g. coverage_order purpose choice).
+	buildSlots := generationSlots
+	extraSlots := append(append([]semanticSharedFileSlot(nil), workSlots...), reviewSlots...)
+	if len(buildSlots) == 0 {
+		buildSlots = workSlots
+		extraSlots = reviewSlots
+	}
+	if len(buildSlots) == 0 {
+		return nil, nil
+	}
+	seen := make(map[runtimeSemanticSharedFile]int, len(buildSlots))
+	shared := make([]runtimeSemanticSharedFile, 0, len(buildSlots))
+	for _, slot := range buildSlots {
 		key := runtimeSemanticSharedFile{
 			TargetRef:   slot.targetRef,
 			Content:     *slot.content,
@@ -191,26 +207,14 @@ func compactSemanticSharedFiles(p *runtimeSemanticAuthorityProjection) ([]runtim
 			seen[key] = 1
 			shared = append(shared, key)
 		}
-		corpusSlots = append(corpusSlots, slot)
 	}
-	if len(corpusSlots) == 0 {
-		return nil, nil
-	}
-	slices.SortFunc(shared, func(a, b runtimeSemanticSharedFile) int {
-		if c := cmp.Compare(a.TargetRef, b.TargetRef); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.ContentHash, b.ContentHash); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.Content, b.Content)
-	})
+	sortRuntimeSharedFiles(shared, modifiedOrder)
 	indexByFile := make(map[runtimeSemanticSharedFile]int, len(shared))
 	for i, item := range shared {
 		indexByFile[item] = i
 	}
-	refs := make([]runtimeSemanticSharedFileRef, 0, len(corpusSlots)+len(reviewSlots))
-	for _, slot := range corpusSlots {
+	refs := make([]runtimeSemanticSharedFileRef, 0, len(buildSlots)+len(extraSlots))
+	for _, slot := range buildSlots {
 		key := runtimeSemanticSharedFile{
 			TargetRef:   slot.targetRef,
 			Content:     *slot.content,
@@ -225,7 +229,7 @@ func compactSemanticSharedFiles(p *runtimeSemanticAuthorityProjection) ([]runtim
 			Shared: indexByFile[key],
 		})
 	}
-	for _, slot := range reviewSlots {
+	for _, slot := range extraSlots {
 		key := runtimeSemanticSharedFile{
 			TargetRef:   slot.targetRef,
 			Content:     *slot.content,
@@ -308,25 +312,15 @@ func compactSemanticSharedFiles(p *runtimeSemanticAuthorityProjection) ([]runtim
 	return shared, refs
 }
 
-func expandSemanticSharedFiles(p *runtimeSemanticAuthorityProjection, sharedFiles []runtimeSemanticSharedFile, refs []runtimeSemanticSharedFileRef) error {
+func expandSemanticSharedFiles(p *runtimeSemanticAuthorityProjection, sharedFiles []runtimeSemanticSharedFile, refs []runtimeSemanticSharedFileRef, modifiedOrder []string) error {
 	if len(sharedFiles) == 0 && len(refs) == 0 {
 		return nil
 	}
 	if len(sharedFiles) == 0 || len(refs) == 0 {
 		return fmt.Errorf("shared files and references must both be present")
 	}
-	for i, s := range sharedFiles {
-		if s.TargetRef == "" || s.Content == "" {
-			return fmt.Errorf("shared file %d requires targetRef and non-empty content", i)
-		}
-		if i > 0 {
-			prev := sharedFiles[i-1]
-			ordered := prev.TargetRef < s.TargetRef ||
-				(prev.TargetRef == s.TargetRef && (prev.ContentHash < s.ContentHash || (prev.ContentHash == s.ContentHash && prev.Content < s.Content)))
-			if !ordered {
-				return fmt.Errorf("shared files must be strictly sorted and unique")
-			}
-		}
+	if err := validateRuntimeSharedFilesOrder(sharedFiles, modifiedOrder); err != nil {
+		return err
 	}
 	type slotKey struct {
 		scope string
@@ -388,7 +382,7 @@ func semanticSharedFileBodySourcesFromJSON(c3Raw []byte) []runtimeChangeReviewBo
 	ret := make([]runtimeChangeReviewBodySource, 0, len(wire.SharedFiles))
 	for i, s := range wire.SharedFiles {
 		ret = append(ret, runtimeChangeReviewBodySource{
-			ref:  fmt.Sprintf("C3.semantic-shared-files.sharedFiles[%d].content", i),
+			ref:  fmt.Sprintf("C3.runtime-shared-files.sharedFiles[%d].content", i),
 			file: rc.RuntimeValidationInputReviewFile{TargetRef: s.TargetRef, ContentHash: s.ContentHash, Content: s.Content},
 		})
 	}

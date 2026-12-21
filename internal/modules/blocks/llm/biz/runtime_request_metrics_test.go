@@ -59,15 +59,21 @@ func TestRuntimeRequestMetricsCoverSoulAndChangeReviewApplicability(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	c2Metrics := runtimeProviderContextSectionMetrics(semPrompt.PromptContext.Sections[2], semPrompt.PromptContext)
+	c3Metrics := runtimeProviderContextSectionMetrics(findPromptSection(t, semPrompt.PromptContext, runtimeSharedFilesSectionID), semPrompt.PromptContext)
 	hasSoul := false
-	for _, comp := range c2Metrics.Components {
+	for _, comp := range c3Metrics.Components {
 		if comp.Path == "soul" && comp.Applicability == "included" && comp.Bytes > 0 {
 			hasSoul = true
 		}
 	}
 	if !hasSoul {
-		t.Fatalf("C2.capability-contract metrics missing included soul component: %+v", c2Metrics.Components)
+		t.Fatalf("C3.runtime-shared-files metrics missing included soul component: %+v", c3Metrics.Components)
+	}
+	c2Metrics := runtimeProviderContextSectionMetrics(semPrompt.PromptContext.Sections[2], semPrompt.PromptContext)
+	for _, comp := range c2Metrics.Components {
+		if comp.Path == "soul" && comp.Applicability == "included" {
+			t.Fatalf("C2.capability-contract must not carry stage-specific soul: %+v", c2Metrics.Components)
+		}
 	}
 	c4SemMetrics := runtimeProviderContextSectionMetrics(findPromptSection(t, semPrompt.PromptContext, "C4.semantic-tail"), semPrompt.PromptContext)
 	foundSemExcluded := false

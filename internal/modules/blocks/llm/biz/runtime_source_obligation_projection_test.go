@@ -106,7 +106,7 @@ func TestRuntimeSourceObligationProviderPreservesExactC1AndC3(t *testing.T) {
 	if !reflect.DeepEqual(requirement.SourceObligationChecks, runtimeSemanticSourceObligationChecksForProvider(want.SourceObligationChecks)) || len(requirement.RequiredCheckRefs) != 2 {
 		t.Fatal("C3 lost independent A/B criteria, declarations or all_of checks")
 	}
-	if !strings.Contains(authority.OutputInstruction, "For a requiredCheckRef in sourceObligationChecks") || !strings.Contains(authority.OutputInstruction, "never substitute the shared CWI text") {
+	if !strings.Contains(authority.OutputInstruction, "input_review_body") || !strings.Contains(provider.PromptContext.Sections[0].Content, "For a requiredCheckRef in sourceObligationChecks") || !strings.Contains(provider.PromptContext.Sections[0].Content, "never substitute the shared CWI text") {
 		t.Fatal("source input review instruction lost per-check original criterion")
 	}
 	after, _ := json.Marshal(request)

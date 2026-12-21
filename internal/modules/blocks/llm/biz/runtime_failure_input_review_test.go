@@ -79,18 +79,22 @@ func TestFailureInputReviewProviderRetainsExactInputsAndReceiptBody(t *testing.T
 		}
 	}
 	instruction := runtimeSemanticBaseOutputInstruction(request.SemanticContext, request.SemanticManifest)
-	if !strings.Contains(instruction, "incompatible with the owner's declared execution environment") ||
-		!strings.Contains(instruction, "behavior_unobserved") ||
-		!strings.Contains(instruction, "unavailability=behavior_unobserved with incompleteChecks and empty failedChecks") ||
-		!strings.Contains(instruction, "class=validation_contract_violation with failureLocations") ||
-		!strings.Contains(instruction, "child-process invocation or instrumentation setup prevented the owner from verifying deliverable behavior") ||
-		!strings.Contains(instruction, "lineageAssertions/proofResponsibilities") ||
-		!strings.Contains(instruction, "asserts uncreated post_terminal_delivery future artifacts") {
-		t.Fatalf("failure input review instruction lost setup-incompatibility, post_terminal_delivery, or unobserved/contract-violation conflict guidance: %s", instruction)
+	if !strings.Contains(instruction, "failure_input_review") {
+		t.Fatalf("failure input review instruction missing rule selector: %s", instruction)
+	}
+	c0 := rendered.PromptContext.Sections[0].Content
+	if !strings.Contains(c0, "incompatible with the owner's declared execution environment") ||
+		!strings.Contains(c0, "behavior_unobserved") ||
+		!strings.Contains(c0, "unavailability=behavior_unobserved with incompleteChecks and empty failedChecks") ||
+		!strings.Contains(c0, "class=validation_contract_violation with failureLocations") ||
+		!strings.Contains(c0, "child-process invocation or instrumentation setup prevented the owner from verifying deliverable behavior") ||
+		!strings.Contains(c0, "lineageAssertions/proofResponsibilities") ||
+		!strings.Contains(c0, "asserts uncreated post_terminal_delivery future artifacts") {
+		t.Fatalf("C0 failure input review rule lost setup-incompatibility, post_terminal_delivery, or unobserved/contract-violation conflict guidance")
 	}
 	for _, domainToken := range []string{"trimpath", "GOFLAGS", "GOWORK", "GOCOVERDIR", "-cover", "mode: set", "runtime.Caller", "os.Getwd", "dod-005", "gofmt", "go build", "make build", "t.TempDir", "t.Skip"} {
-		if strings.Contains(instruction, domainToken) {
-			t.Fatalf("LLM instruction violated core domain neutrality with %q", domainToken)
+		if strings.Contains(c0, domainToken) {
+			t.Fatalf("C0 contract violated core domain neutrality with %q", domainToken)
 		}
 	}
 	// Frozen detached request replay must retain every native byte and identity.
@@ -248,20 +252,24 @@ func TestFailureInputReviewProtectedInputAssertionCapacityProjection(t *testing.
 		t.Fatalf("unexpected projected ValidationDiagnostic: %+v", diag)
 	}
 	instruction := runtimeSemanticBaseOutputInstruction(request.SemanticContext, request.SemanticManifest)
-	if !strings.Contains(instruction, "unavailability=capacity_exceeded with recommendedEvidenceTargetType=validation_input") {
-		t.Fatalf("missing capacity_exceeded guidance in instruction: %s", instruction)
+	if !strings.Contains(instruction, "failure_input_review") {
+		t.Fatalf("missing failure_input_review selector: %s", instruction)
 	}
-	if !strings.Contains(instruction, "bounded read-only checks") || !strings.Contains(instruction, "unbounded multi-file diffs") {
-		t.Fatalf("missing bounded diagnostic guidance in instruction: %s", instruction)
+	c0 := rendered.PromptContext.Sections[0].Content
+	if !strings.Contains(c0, "unavailability=capacity_exceeded with recommendedEvidenceTargetType=validation_input") {
+		t.Fatalf("missing capacity_exceeded guidance in C0")
+	}
+	if !strings.Contains(c0, "bounded read-only checks") || !strings.Contains(c0, "unbounded multi-file diffs") {
+		t.Fatalf("missing bounded diagnostic guidance in C0")
 	}
 	for _, forbidden := range []string{"read-only diff diagnostics", "instead of mutating commands or filename-only checks"} {
-		if strings.Contains(instruction, forbidden) {
-			t.Fatalf("FailureInputReview instruction retained contradictory clause %q: %s", forbidden, instruction)
+		if strings.Contains(c0, forbidden) {
+			t.Fatalf("C0 contract retained contradictory clause %q", forbidden)
 		}
 	}
 	for _, domainToken := range []string{"trimpath", "GOFLAGS", "GOWORK", "GOCOVERDIR", "gofmt", "go build", "make build", "t.TempDir", "t.Skip"} {
-		if strings.Contains(instruction, domainToken) {
-			t.Fatalf("LLM instruction violated neutrality with %q", domainToken)
+		if strings.Contains(c0, domainToken) {
+			t.Fatalf("C0 contract violated neutrality with %q", domainToken)
 		}
 	}
 	if err := validateRuntimeSemanticContextIntegrity(*c, *m, 0, nil, nil, rendered.ContextBudget, rendered.PromptContext); err != nil {

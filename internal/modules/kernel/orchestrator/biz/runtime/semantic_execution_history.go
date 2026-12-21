@@ -67,23 +67,112 @@ func SemanticExecutionHistory(a RuntimeAggregate, c runtimecontract.RuntimeSeman
 	for _, id := range runtimecontract.RuntimeSemanticVisibleCoverageWorkItemIDs(c, m) {
 		visibleSet[id] = true
 	}
-	start := max(0, len(a.OperationReceipts)-runtimecontract.RuntimeSemanticExecutionHistoryLimit)
-	var observations []runtimecontract.RuntimeSemanticReceiptObservation
+	relevantTargets := make(map[string]bool)
+	addTarget := func(ref string) {
+		if ref != "" {
+			relevantTargets[ref] = true
+		}
+	}
+	for _, obligation := range m.ProofObligations {
+		if !visibleSet[obligation.CoverageWorkItemID] {
+			continue
+		}
+		if work := obligation.ImplementationWork; work != nil {
+			for _, ref := range work.Scope.Selection.TargetRefs {
+				addTarget(ref)
+			}
+			for _, ref := range work.Scope.Selection.CandidateTargetRefs {
+				addTarget(ref)
+			}
+			for _, ref := range work.ExcludedTargetRefs {
+				addTarget(ref)
+			}
+			for _, ref := range work.SelectedDependencyTargetRefs {
+				addTarget(ref)
+			}
+			if work.Scope.Request.InputRevision != nil {
+				for _, ref := range work.Scope.Request.InputRevision.InputTargetRefs {
+					addTarget(ref)
+				}
+			}
+			if work.Scope.Content != nil {
+				for _, snap := range work.Scope.Content.Snapshots {
+					addTarget(snap.TargetRef)
+				}
+				for _, snap := range work.Scope.Content.ReviewSnapshots {
+					addTarget(snap.TargetRef)
+				}
+			}
+		}
+		if req := obligation.ValidationProofRequirement; req != nil {
+			for _, catalog := range m.OwnerCatalogs {
+				for _, surface := range catalog.ValidationSurfaces {
+					for _, binding := range surface.ProofRequirementBindings {
+						if binding.RequirementHash != req.Hash || binding.InputReview == nil {
+							continue
+						}
+						for _, f := range binding.InputReview.Files {
+							addTarget(f.TargetRef)
+						}
+					}
+				}
+			}
+		}
+		if repair := obligation.ValidationFailureRepair; repair != nil {
+			for _, ref := range repair.RepairDeclarationTargetSelectorCandidateRefs {
+				addTarget(ref)
+			}
+		}
+	}
+	if c.WorkContext != nil && c.WorkContext.Content != nil {
+		for _, snap := range c.WorkContext.Content.Snapshots {
+			addTarget(snap.TargetRef)
+		}
+		for _, snap := range c.WorkContext.Content.ReviewSnapshots {
+			addTarget(snap.TargetRef)
+		}
+	}
+	var allObservations []runtimecontract.RuntimeSemanticReceiptObservation
 	type pendingValidation struct {
 		obsIndex int
 		raw      *runtimecontract.RuntimeValidationObservation
 		feedback *runtimecontract.RuntimeFeedback
 		owner    string
 	}
-	var validations []pendingValidation
-	latestValidationSeq := make(map[common.CoverageWorkItemID]int)
+	var allValidations []pendingValidation
 	for i, receipt := range a.OperationReceipts {
 		s, found := sources[receiptIdentity{receipt.ExecutionKey, receipt.Fence}]
 		hash := runtimecontract.StableRuntimeOperationReceiptHash(receipt)
 		if !found || s.operation.ID != receipt.OperationID || s.execution.OwnerReceiptRef != "runtime-receipt/"+receipt.ExecutionKey || s.execution.OwnerReceiptHash != hash {
 			return invalid, fmt.Errorf("semantic execution history receipt preimage mismatch")
 		}
-		if i < start {
+		var ids []common.CoverageWorkItemID
+		relevant := false
+		for _, binding := range s.dispatch.CoverageBindings {
+			if slices.Contains(s.operation.BindingRefs, binding.ID) && !slices.Contains(ids, binding.CoverageWorkItemID) {
+				ids = append(ids, binding.CoverageWorkItemID)
+				if visibleSet[binding.CoverageWorkItemID] {
+					relevant = true
+				}
+			}
+		}
+		if !relevant && len(relevantTargets) > 0 {
+			for _, ref := range receipt.TargetRefs {
+				if relevantTargets[ref] {
+					relevant = true
+					break
+				}
+			}
+		}
+		if !relevant && len(relevantTargets) > 0 {
+			for _, ref := range s.operation.TargetRefs {
+				if relevantTargets[ref] {
+					relevant = true
+					break
+				}
+			}
+		}
+		if !relevant {
 			continue
 		}
 		descriptor, found := runtimecontract.RuntimeOperationDescriptorForKind(s.operation.Kind)
@@ -95,24 +184,15 @@ func SemanticExecutionHistory(a RuntimeAggregate, c runtimecontract.RuntimeSeman
 			return invalid, err
 		}
 		seq := i + 1
-		var ids []common.CoverageWorkItemID
-		for _, binding := range s.dispatch.CoverageBindings {
-			if slices.Contains(s.operation.BindingRefs, binding.ID) && !slices.Contains(ids, binding.CoverageWorkItemID) {
-				ids = append(ids, binding.CoverageWorkItemID)
-				if receipt.Evidence.Validation != nil && visibleSet[binding.CoverageWorkItemID] {
-					latestValidationSeq[binding.CoverageWorkItemID] = seq
-				}
-			}
-		}
 		if receipt.Evidence.Validation != nil {
-			validations = append(validations, pendingValidation{
-				obsIndex: len(observations),
+			allValidations = append(allValidations, pendingValidation{
+				obsIndex: len(allObservations),
 				raw:      receipt.Evidence.Validation,
 				feedback: receipt.Feedback,
 				owner:    descriptor.OwnerModuleID,
 			})
 		}
-		observations = append(observations, runtimecontract.RuntimeSemanticReceiptObservation{
+		allObservations = append(allObservations, runtimecontract.RuntimeSemanticReceiptObservation{
 			ReceiptSequence: seq, DispatchID: s.dispatch.ID, OperationID: s.operation.ID, OperationKind: s.operation.Kind, OwnerModuleID: descriptor.OwnerModuleID,
 			ReceiptRef: s.execution.OwnerReceiptRef, ReceiptHash: hash, Fence: receipt.Fence, BoundCoverageWorkItemIDs: ids,
 			ObservedState: receipt.Outcome, ObservedEffectScope: receipt.ObservedEffectScope, Changed: receipt.Changed,
@@ -120,8 +200,25 @@ func SemanticExecutionHistory(a RuntimeAggregate, c runtimecontract.RuntimeSeman
 			TargetRefs: append([]string(nil), receipt.TargetRefs...), BeforeHash: receipt.BeforeHash, AfterHash: receipt.AfterHash,
 		})
 	}
-	for _, pv := range validations {
-		obs := &observations[pv.obsIndex]
+	start := max(0, len(allObservations)-runtimecontract.RuntimeSemanticExecutionHistoryLimit)
+	observations := allObservations[start:]
+	latestValidationSeq := make(map[common.CoverageWorkItemID]int)
+	for _, pv := range allValidations {
+		if pv.obsIndex < start {
+			continue
+		}
+		obs := &observations[pv.obsIndex-start]
+		for _, id := range obs.BoundCoverageWorkItemIDs {
+			if visibleSet[id] {
+				latestValidationSeq[id] = obs.ReceiptSequence
+			}
+		}
+	}
+	for _, pv := range allValidations {
+		if pv.obsIndex < start {
+			continue
+		}
+		obs := &observations[pv.obsIndex-start]
 		keepFull := false
 		for _, id := range obs.BoundCoverageWorkItemIDs {
 			if visibleSet[id] && latestValidationSeq[id] == obs.ReceiptSequence {
