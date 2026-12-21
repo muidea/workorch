@@ -57,7 +57,7 @@ func prepareProjectTopologyExecutionRequest(t *testing.T, adapterRef string, fil
 		t.Fatal(err)
 	}
 	var reviewCode string
-	binding.InputReview, reviewCode = shellInputReview(root, refs, binding)
+	binding.InputReview, reviewCode = shellInputReviewForRequirement(root, refs, binding, reqModel)
 	if binding.InputReview == nil {
 		t.Fatalf("input review unavailable: %s", reviewCode)
 	}
@@ -228,7 +228,7 @@ func TestProjectExecutionTopologyZeroNativeTestsNonGoAndFailClosedDeliverables(t
 		if err != nil {
 			t.Fatal(err)
 		}
-		binding.InputReview, _ = shellInputReview(root, refs, binding)
+		binding.InputReview, _ = shellInputReviewForRequirement(root, refs, binding, boundReq)
 		if binding.InputReview == nil {
 			t.Fatal("artifact input review missing")
 		}
@@ -428,39 +428,16 @@ func TestShellEventHubQueryValidationExecutionEnvironment(t *testing.T) {
 		}
 	}
 
-	// Verify sysctl observation propagates through the EventHub query on Linux.
+	// Verify execution environment observation matches golang.ObserveValidationExecutionEnvironment on Linux.
 	if runtime.GOOS == "linux" {
-		restoreRead := golang.F_setShellReadProcFile(shellReadProcFile)
-		restoreStat := golang.F_setShellStatProcPath(shellStatProcPath)
-		t.Cleanup(func() {
-			restoreRead()
-			restoreStat()
-		})
-		for _, tc := range []struct {
-			name string
-			path string
-			val  string
-			want string
-		}{
-			{"apparmor_restricted", "/proc/sys/kernel/apparmor_restrict_unprivileged_userns", "1\n", rc.RuntimeValidationUserNamespaceRestricted},
-			{"clone_restricted", "/proc/sys/kernel/unprivileged_userns_clone", "0\n", rc.RuntimeValidationUserNamespaceRestricted},
-			{"sysctl_allowed", "/proc/sys/kernel/apparmor_restrict_unprivileged_userns", "0\n", rc.RuntimeValidationUserNamespaceAllowed},
-		} {
-			golang.F_setShellReadProcFile(func(p string) ([]byte, error) {
-				if p == tc.path {
-					return []byte(tc.val), nil
-				}
-				return nil, os.ErrNotExist
-			})
-			golang.F_setShellStatProcPath(func(string) (os.FileInfo, error) { return nil, os.ErrNotExist })
-			res, err := sendQuery(authoringApplicationSource, shellevents.QueryValidationExecutionEnvironmentCommand{WorkspaceID: "ws-sysctl", AdapterRefs: adapters})
-			if err != nil || res.ExecutionEnvironment.UnprivilegedUserNamespace != tc.want {
-				t.Fatalf("sysctl parity %s failed: res=%+v err=%v", tc.name, res, err)
-			}
-			for _, b := range res.AdapterBoundaries {
-				if b.ExecutionEnvironment.UnprivilegedUserNamespace != tc.want {
-					t.Fatalf("adapter %s sysctl parity failed: %+v", b.AdapterRef, b.ExecutionEnvironment)
-				}
+		want := golang.ObserveValidationExecutionEnvironment(true)
+		res, err := sendQuery(authoringApplicationSource, shellevents.QueryValidationExecutionEnvironmentCommand{WorkspaceID: "ws-sysctl", AdapterRefs: adapters})
+		if err != nil || want == nil || res.ExecutionEnvironment.UnprivilegedUserNamespace != want.UnprivilegedUserNamespace {
+			t.Fatalf("sysctl parity failed: res=%+v want=%+v err=%v", res, want, err)
+		}
+		for _, b := range res.AdapterBoundaries {
+			if b.ExecutionEnvironment.UnprivilegedUserNamespace != want.UnprivilegedUserNamespace {
+				t.Fatalf("adapter %s sysctl parity failed: %+v want=%+v", b.AdapterRef, b.ExecutionEnvironment, want)
 			}
 		}
 	}

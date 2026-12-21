@@ -1,4 +1,4 @@
-package shell
+package golang
 
 import (
 	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"

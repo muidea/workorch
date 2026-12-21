@@ -108,7 +108,8 @@ func TestShellSourceObligationActualOwnerExecutionRequiresBoth(t *testing.T) {
 			if err := instrumentManagedValidationNativeChecks(&request); err != nil {
 				t.Fatal(err)
 			}
-			declared := shellNativeValidationChecksDeclared(workspace, request.ValidationScopeTargetRefs, attestations)
+			surfaces := shellValidationSurfaces([]runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationProofRequirement{requirements[0]}, shellTestWorkspaceManifestBinding("source-obligation", request.ValidationScopeTargetRefs), "policy", workspace)
+			declared := len(surfaces) == 1 && len(surfaces[0].ProofRequirementBindings) == 1
 			if declared != test.declared {
 				t.Fatalf("independent input declaration=%t want=%t", declared, test.declared)
 			}

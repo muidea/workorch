@@ -1,4 +1,4 @@
-package shell
+package golang
 
 import (
 	"encoding/json"
@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	modulecommon "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/common"
 	rc "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
@@ -38,12 +39,12 @@ func shellPostimageFixture(t *testing.T, corpusBytes ...int) (string, rc.Runtime
 	}
 	manifest := shellTestWorkspaceManifestBinding("postimage", refs)
 	surfaces := shellValidationSurfaces([]rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationProofRequirement{requirement}, manifest, "tree", root)
-	catalog := rc.RuntimeOperationAdmissibility{PrerequisiteID: "catalog", OwnerModuleID: ModuleID, ObservedRevision: "tree", OperationKinds: []string{rc.RuntimeBlockKindManagedValidationSession}, ValidationSurfaces: surfaces}
+	catalog := rc.RuntimeOperationAdmissibility{PrerequisiteID: "catalog", OwnerModuleID: toolchain.ModuleID, ObservedRevision: "tree", OperationKinds: []string{rc.RuntimeBlockKindManagedValidationSession}, ValidationSurfaces: surfaces}
 	catalog.SnapshotID = rc.StableRuntimeOperationAdmissibilitySnapshotID(catalog)
 	if err := catalog.Validate(); err != nil {
 		t.Fatal("catalog", err)
 	}
-	observation := rc.RuntimePrerequisiteObservation{PrerequisiteID: "catalog", Kind: rc.PrerequisiteKindOperationAdmissibility, OwnerModuleID: ModuleID, ContentHash: catalog.SnapshotID, Dependencies: []rc.RuntimeFreshnessDependency{{Domain: rc.RuntimeResourceWorkspaceTree, OwnerModuleID: rc.RuntimeModuleFile, SubjectRef: "workspace_deliverable", Revision: "tree"}}}
+	observation := rc.RuntimePrerequisiteObservation{PrerequisiteID: "catalog", Kind: rc.PrerequisiteKindOperationAdmissibility, OwnerModuleID: toolchain.ModuleID, ContentHash: catalog.SnapshotID, Dependencies: []rc.RuntimeFreshnessDependency{{Domain: rc.RuntimeResourceWorkspaceTree, OwnerModuleID: rc.RuntimeModuleFile, SubjectRef: "workspace_deliverable", Revision: "tree"}}}
 	observation.ObservationID = rc.StableRuntimePrerequisiteObservationID(observation)
 	if err := observation.Validate(); err != nil {
 		t.Fatal("observation", err)
@@ -190,9 +191,9 @@ func TestNeighborPostimageRepairsOnlyExactObservedMethod(t *testing.T) {
 	writeNativeStructureSource(t, root, neighbor, original)
 	binding := shellTestWorkspaceManifestBinding("neighbor", []string{"go.mod", current, neighbor})
 	surfaces := shellValidationSurfaces([]rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationProofRequirement{requirement}, binding, "tree", root)
-	catalog := rc.RuntimeOperationAdmissibility{PrerequisiteID: "catalog", OwnerModuleID: ModuleID, ObservedRevision: "tree", OperationKinds: []string{rc.RuntimeBlockKindManagedValidationSession}, ValidationSurfaces: surfaces}
+	catalog := rc.RuntimeOperationAdmissibility{PrerequisiteID: "catalog", OwnerModuleID: toolchain.ModuleID, ObservedRevision: "tree", OperationKinds: []string{rc.RuntimeBlockKindManagedValidationSession}, ValidationSurfaces: surfaces}
 	catalog.SnapshotID = rc.StableRuntimeOperationAdmissibilitySnapshotID(catalog)
-	observation := rc.RuntimePrerequisiteObservation{PrerequisiteID: "catalog", Kind: rc.PrerequisiteKindOperationAdmissibility, OwnerModuleID: ModuleID, ContentHash: catalog.SnapshotID, Dependencies: []rc.RuntimeFreshnessDependency{{Domain: rc.RuntimeResourceWorkspaceTree, OwnerModuleID: rc.RuntimeModuleFile, SubjectRef: "workspace_deliverable", Revision: "tree"}}}
+	observation := rc.RuntimePrerequisiteObservation{PrerequisiteID: "catalog", Kind: rc.PrerequisiteKindOperationAdmissibility, OwnerModuleID: toolchain.ModuleID, ContentHash: catalog.SnapshotID, Dependencies: []rc.RuntimeFreshnessDependency{{Domain: rc.RuntimeResourceWorkspaceTree, OwnerModuleID: rc.RuntimeModuleFile, SubjectRef: "workspace_deliverable", Revision: "tree"}}}
 	observation.ObservationID = rc.StableRuntimePrerequisiteObservationID(observation)
 	facts := rc.RuntimeFacts{WorkspaceID: "ws-neighbor", RunID: "run-neighbor", DefinitionSeed: rc.RuntimeDefinitionSeed{Hash: "seed"}, Focus: rc.CoverageFocus{CoverageWorkItemIDs: []common.CoverageWorkItemID{requirement.CoverageWorkItemID}}, Resources: rc.RuntimeResourceFacts{OperationAdmissibilities: []rc.RuntimeOperationAdmissibility{catalog}, PrerequisiteObservations: []rc.RuntimePrerequisiteObservation{observation}}}
 	revision, err := rc.CompileRuntimeOwnerInputRevision(facts)
@@ -385,7 +386,7 @@ func TestPreparationPostimageInspectionWithoutWriting(t *testing.T) {
 		RequirementHash:         requirement.Hash,
 		DefinitionRevision:      requirement.DefinitionRevision,
 		CoverageWorkItemID:      requirement.CoverageWorkItemID,
-		ValidationOwnerModuleID: ModuleID,
+		ValidationOwnerModuleID: toolchain.ModuleID,
 		TargetOwnerModuleID:     rc.RuntimeModuleFile,
 		TargetRef:               target,
 		CheckAttestations:       checks,

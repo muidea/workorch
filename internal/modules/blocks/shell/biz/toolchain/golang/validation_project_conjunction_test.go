@@ -1,4 +1,4 @@
-package shell
+package golang
 
 import (
 	"bytes"
@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
-	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain/golang"
 	"reflect"
 	"strings"
 	"sync"
@@ -15,7 +14,7 @@ import (
 	"time"
 )
 
-func shellProjectTranscript(events ...golang.GoTestJSONEvent) []byte {
+func shellProjectTranscript(events ...GoTestJSONEvent) []byte {
 	var body bytes.Buffer
 	for _, event := range events {
 		encoded, _ := json.Marshal(event)
@@ -27,10 +26,10 @@ func shellProjectTranscript(events ...golang.GoTestJSONEvent) []byte {
 
 func shellProjectPassingTranscript() []byte {
 	return shellProjectTranscript(
-		golang.GoTestJSONEvent{Action: "start", Package: "fixture"},
-		golang.GoTestJSONEvent{Action: "run", Package: "fixture", Test: "TestActual"},
-		golang.GoTestJSONEvent{Action: "pass", Package: "fixture", Test: "TestActual"},
-		golang.GoTestJSONEvent{Action: "pass", Package: "fixture"},
+		GoTestJSONEvent{Action: "start", Package: "fixture"},
+		GoTestJSONEvent{Action: "run", Package: "fixture", Test: "TestActual"},
+		GoTestJSONEvent{Action: "pass", Package: "fixture", Test: "TestActual"},
+		GoTestJSONEvent{Action: "pass", Package: "fixture"},
 	)
 }
 
@@ -45,16 +44,16 @@ func TestProjectConjunctionJSONRequiresEveryPackageAndTestTerminal(t *testing.T)
 	}{
 		{name: "actual", body: pass, complete: true},
 		{name: "empty", complete: true, want: "validation_project_test_transcript_incomplete"},
-		{name: "no-tests", body: shellProjectTranscript(golang.GoTestJSONEvent{Action: "start", Package: "fixture"}, golang.GoTestJSONEvent{Action: "skip", Package: "fixture"}), complete: true, want: "validation_project_test_empty"},
-		{name: "skip-only", body: shellProjectTranscript(golang.GoTestJSONEvent{Action: "start", Package: "fixture"}, golang.GoTestJSONEvent{Action: "run", Package: "fixture", Test: "TestSkipped"}, golang.GoTestJSONEvent{Action: "skip", Package: "fixture", Test: "TestSkipped"}, golang.GoTestJSONEvent{Action: "pass", Package: "fixture"}), complete: true, want: "validation_project_test_skipped"},
-		{name: "unfinished-package", body: append(append([]byte(nil), pass...), shellProjectTranscript(golang.GoTestJSONEvent{Action: "start", Package: "neighbor"})...), complete: true, want: "validation_project_test_transcript_incomplete"},
-		{name: "unfinished-test", body: shellProjectTranscript(golang.GoTestJSONEvent{Action: "start", Package: "fixture"}, golang.GoTestJSONEvent{Action: "run", Package: "fixture", Test: "TestActual"}, golang.GoTestJSONEvent{Action: "pass", Package: "fixture"}), complete: true, want: "validation_project_test_transcript_incomplete"},
-		{name: "unstarted-pass", body: shellProjectTranscript(golang.GoTestJSONEvent{Action: "pass", Package: "fixture", Test: "TestForged"}), complete: true, want: "validation_project_test_transcript_incomplete"},
-		{name: "duplicate-package-terminal", body: append(append([]byte(nil), pass...), shellProjectTranscript(golang.GoTestJSONEvent{Action: "pass", Package: "fixture"})...), complete: true, want: "validation_project_test_transcript_incomplete"},
+		{name: "no-tests", body: shellProjectTranscript(GoTestJSONEvent{Action: "start", Package: "fixture"}, GoTestJSONEvent{Action: "skip", Package: "fixture"}), complete: true, want: "validation_project_test_empty"},
+		{name: "skip-only", body: shellProjectTranscript(GoTestJSONEvent{Action: "start", Package: "fixture"}, GoTestJSONEvent{Action: "run", Package: "fixture", Test: "TestSkipped"}, GoTestJSONEvent{Action: "skip", Package: "fixture", Test: "TestSkipped"}, GoTestJSONEvent{Action: "pass", Package: "fixture"}), complete: true, want: "validation_project_test_skipped"},
+		{name: "unfinished-package", body: append(append([]byte(nil), pass...), shellProjectTranscript(GoTestJSONEvent{Action: "start", Package: "neighbor"})...), complete: true, want: "validation_project_test_transcript_incomplete"},
+		{name: "unfinished-test", body: shellProjectTranscript(GoTestJSONEvent{Action: "start", Package: "fixture"}, GoTestJSONEvent{Action: "run", Package: "fixture", Test: "TestActual"}, GoTestJSONEvent{Action: "pass", Package: "fixture"}), complete: true, want: "validation_project_test_transcript_incomplete"},
+		{name: "unstarted-pass", body: shellProjectTranscript(GoTestJSONEvent{Action: "pass", Package: "fixture", Test: "TestForged"}), complete: true, want: "validation_project_test_transcript_incomplete"},
+		{name: "duplicate-package-terminal", body: append(append([]byte(nil), pass...), shellProjectTranscript(GoTestJSONEvent{Action: "pass", Package: "fixture"})...), complete: true, want: "validation_project_test_transcript_incomplete"},
 		{name: "raw-child-marker", body: []byte("WORKORCH_CHECK_PASSED=TestActual\nPASS\n"), complete: true, want: "validation_project_test_transcript_incomplete"},
 		{name: "truncated-pass", body: pass, want: "validation_project_test_transcript_incomplete"},
-		{name: "failure-before-incomplete", body: shellProjectTranscript(golang.GoTestJSONEvent{Action: "fail", Package: "fixture", Test: "TestActual"}), want: "validation_project_test_failed", failed: true},
-		{name: "build-failure-before-incomplete", body: shellProjectTranscript(golang.GoTestJSONEvent{Action: "build-fail", ImportPath: "neighbor"}), want: "validation_project_test_failed", failed: true},
+		{name: "failure-before-incomplete", body: shellProjectTranscript(GoTestJSONEvent{Action: "fail", Package: "fixture", Test: "TestActual"}), want: "validation_project_test_failed", failed: true},
+		{name: "build-failure-before-incomplete", body: shellProjectTranscript(GoTestJSONEvent{Action: "build-fail", ImportPath: "neighbor"}), want: "validation_project_test_failed", failed: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			_, _, _, terminal, failed, code := shellProjectJSONCompletion(scenario.body, scenario.complete)
@@ -69,27 +68,27 @@ func TestProjectConjunctionRawBytesPreservedAndCapacityExplicit(t *testing.T) {
 	raw := []byte("  token=not-a-real-secret\r\n\x00\xff\n")
 	buffer := newShellProjectRawBuffer()
 	_, _ = buffer.Write(raw)
-	fact := golang.F_shellProjectRawBufferFact(buffer)
+	fact := buffer.fact()
 	digest := sha256.Sum256(raw)
 	if !bytes.Equal(fact.Raw, raw) || !fact.Complete || fact.Bytes != int64(len(raw)) || fact.SHA256 != hex.EncodeToString(digest[:]) || !shellProjectRawFactValid(fact) {
 		t.Fatal("原 bytes 或身份被清洗/摘要替代")
 	}
-	large := bytes.Repeat([]byte("z"), shellProjectRawOutputMaxBytes+17)
+	large := bytes.Repeat([]byte("z"), toolchain.ProjectRawOutputMaxBytes+17)
 	buffer = newShellProjectRawBuffer()
 	_, _ = buffer.Write(large)
-	fact = golang.F_shellProjectRawBufferFact(buffer)
+	fact = buffer.fact()
 	digest = sha256.Sum256(large)
-	if fact.Complete || fact.Bytes != int64(len(large)) || fact.SavedBytes != shellProjectRawOutputMaxBytes || fact.OmittedReason == "" || fact.SHA256 != hex.EncodeToString(digest[:]) || shellProjectRawFactValid(fact) {
+	if fact.Complete || fact.Bytes != int64(len(large)) || fact.SavedBytes != toolchain.ProjectRawOutputMaxBytes || fact.OmittedReason == "" || fact.SHA256 != hex.EncodeToString(digest[:]) || shellProjectRawFactValid(fact) {
 		t.Fatal("超界输出被误标完整")
 	}
 }
 
 func TestProjectConjunctionFactBindsExactArgvScopeAndSourceSet(t *testing.T) {
 	specs := shellProjectFixedStages([]string{"test", "-json", "-count=1", "-run", "^TestExact$", "./workorch_validation/isolated/exact"}, "workorch_validation/isolated/exact")
-	raw := golang.F_shellProjectRawBufferFact(newShellProjectRawBuffer())
-	var stages []golang.ProjectStageFact
+	raw := newShellProjectRawBuffer().fact()
+	var stages []ProjectStageFact
 	for _, spec := range specs {
-		stages = append(stages, golang.ProjectStageFact{ID: spec.ID, Scope: spec.Scope, Argv: append([]string{"go"}, spec.Args...), Started: true, ExitCode: 0, Stdout: raw, Stderr: raw, TerminalComplete: true, Tests: 1, PassedTests: 1, SourceBefore: "source-a", SourceAfter: "source-a"})
+		stages = append(stages, ProjectStageFact{ID: spec.ID, Scope: spec.Scope, Argv: append([]string{"go"}, spec.Args...), Started: true, ExitCode: 0, Stdout: raw, Stderr: raw, TerminalComplete: true, Tests: 1, PassedTests: 1, SourceBefore: "source-a", SourceAfter: "source-a"})
 	}
 	baseline := sealShellProjectConjunction(stages, specs, []string{"delivery.go"})
 	if !baseline.Complete || baseline.CommitmentHash == "" {
@@ -97,7 +96,7 @@ func TestProjectConjunctionFactBindsExactArgvScopeAndSourceSet(t *testing.T) {
 	}
 	for _, mutation := range []string{"native-only", "wrong-argv", "wrong-scope", "failed", "timed-out", "cleanup", "raw-identity", "source-change", "cross-stage-source-change", "no-tests", "partial-tests", "unfinished", "missing-behavior"} {
 		t.Run(mutation, func(t *testing.T) {
-			changed := append([]golang.ProjectStageFact(nil), stages...)
+			changed := append([]ProjectStageFact(nil), stages...)
 			behavior := []string{"delivery.go"}
 			switch mutation {
 			case "native-only":
@@ -133,7 +132,7 @@ func TestProjectConjunctionFactBindsExactArgvScopeAndSourceSet(t *testing.T) {
 			}
 		})
 	}
-	zeroNative := append([]golang.ProjectStageFact(nil), stages...)
+	zeroNative := append([]ProjectStageFact(nil), stages...)
 	zeroNative[1].Tests, zeroNative[1].PassedTests = 0, 0
 	zeroNative[2].Tests, zeroNative[2].PassedTests = 0, 0
 	if got := sealShellProjectConjunction(zeroNative, specs, []string{"delivery.go"}); !got.Complete || got.FailureCode != "" {
@@ -169,9 +168,9 @@ func TestProjectConjunctionRealGoRejectsProjectFailuresSkipsAndEmpty(t *testing.
 				body = "package fixture\nimport (\"testing\";\"sync\")\nfunc TestRace(t *testing.T){var n int; var wg sync.WaitGroup; wg.Add(2); for range 2 {go func(){defer wg.Done(); for range 10000 {n++}}()}; wg.Wait(); _=n}\n"
 			}
 			writeNativeStructureSource(t, root, "delivery_test.go", body)
-			ctx, cancel := context.WithTimeout(context.Background(), DefaultCommandTimeout)
+			ctx, cancel := context.WithTimeout(context.Background(), testDefaultCommandTimeout)
 			defer cancel()
-			env := shellBehaviorEnvironment(NewRuntimeAdapter().filteredEnv())
+			env := shellBehaviorEnvironment(testFilteredEnv())
 			fact, err := runShellProjectStage(ctx, root, env, spec)
 			if scenario == "pass" {
 				if err != nil || fact.FailureCode != "" || fact.Tests == 0 || !fact.TerminalComplete || !fact.Stdout.Complete {
@@ -190,7 +189,7 @@ func TestProjectConjunctionRealGoRejectsProjectFailuresSkipsAndEmpty(t *testing.
 }
 
 func TestProjectConjunctionDeadlineCannotBeExtendedOrRenewed(t *testing.T) {
-	for _, duration := range []time.Duration{0, 2 * MaxCommandTimeout, -time.Second} {
+	for _, duration := range []time.Duration{0, 2 * testMaxCommandTimeout, -time.Second} {
 		ctx := context.Background()
 		cancel := func() {}
 		if duration != 0 {
@@ -223,18 +222,18 @@ func TestProjectConjunctionSourceSetIncludesNeighborsAndFixtures(t *testing.T) {
 
 func TestProjectConjunctionRawQuotaSharedAcrossStreamsAndStages(t *testing.T) {
 	budget := toolchain.NewRawBudget(90000)
-	buffers := make([]*golang.ProjectRawBuffer, 6)
+	buffers := make([]*ProjectRawBuffer, 6)
 	var wg sync.WaitGroup
 	for index := range buffers {
 		buffers[index] = newShellProjectRawBuffer()
-		golang.F_shellProjectRawBufferSetBudget(buffers[index], budget)
+		buffers[index].budget = budget
 		wg.Go(func() { _, _ = buffers[index].Write(bytes.Repeat([]byte{'x'}, 30000)) })
 	}
 	wg.Wait()
 	saved := int64(0)
 	digest := sha256.Sum256(bytes.Repeat([]byte{'x'}, 30000))
 	for _, buffer := range buffers {
-		fact := golang.F_shellProjectRawBufferFact(buffer)
+		fact := buffer.fact()
 		saved += fact.SavedBytes
 		if fact.Bytes != 30000 || fact.SHA256 != hex.EncodeToString(digest[:]) {
 			t.Fatal("quota erased received bytes/hash")
@@ -247,15 +246,15 @@ func TestProjectConjunctionRawQuotaSharedAcrossStreamsAndStages(t *testing.T) {
 		t.Fatal("execution quota not enforced")
 	}
 	nextStage := newShellProjectRawBuffer()
-	golang.F_shellProjectRawBufferSetBudget(nextStage, budget)
+	nextStage.budget = budget
 	_, _ = nextStage.Write([]byte("late stage"))
-	if fact := golang.F_shellProjectRawBufferFact(nextStage); fact.Complete || fact.SavedBytes != 0 || fact.Bytes != 10 {
+	if fact := nextStage.fact(); fact.Complete || fact.SavedBytes != 0 || fact.Bytes != 10 {
 		t.Fatal("stage reset execution quota")
 	}
 	isolated := newShellProjectRawBuffer()
-	golang.F_shellProjectRawBufferSetBudget(isolated, toolchain.NewRawBudget(90000))
+	isolated.budget = toolchain.NewRawBudget(90000)
 	_, _ = isolated.Write([]byte("other execution"))
-	if !golang.F_shellProjectRawBufferFact(isolated).Complete {
+	if !isolated.fact().Complete {
 		t.Fatal("execution quotas leaked")
 	}
 }

@@ -18,7 +18,7 @@ Last Verified: 2026-12-20
 
 - `biz/`（21 个生产文件）：语言中立平台层，负责 EventHub owner 生命周期、命令策略、单进程执行路径、隔离沙盒底座（由工具链 `ClosureSpec` 声明 `RequiredRootFiles` / `OptionalRootFiles` 及 host cache env override）、有界原始输出存储、实际复制输入依赖与对账批处理。
 - `biz/toolchain/`：语言中立共享合同叶包（`CommandRequest`、`CommandResult`、`ClosureSpec`、`Host` 回调、`RawStore` 接口与显式静态 `ResolveAdapterKind` / `ResolveProtocolKind` 分派；未知协议 `fail-closed` 拒绝）。
-- `biz/toolchain/golang/`（34 个生产文件）：隔离的 Go 专属验证适配器，承载 Go AST/结构/入口检查、`shell/go-test-json/v1` 解析、包/模块闭包、四阶段合取与失败诊断；只依赖 `biz/toolchain`，不反向依赖 `biz/`。
+- `biz/toolchain/golang/`（34 个生产文件）：隔离的 Go 专属验证适配器，承载 Go AST/结构/入口检查、`shell/go-test-json/v1` 解析、包/模块闭包、四阶段合取与失败诊断；只依赖 `biz/toolchain`，不反向依赖 `biz/`。原 `bridge_exports.go` 测试桥接层已彻底拆除，纯 Go 单元测试与各 `*_unit_test.go` 已同包就近迁入 `biz/toolchain/golang/`，`biz/` 仅保留平台、EventHub、沙盒、RawStore 与策略相关集成测试（且 `scripts/verify-boundary-contract.sh` 固化防回退门禁，禁止再引入 `bridge_exports.go` 或 `F_/C_/V_` 测试穿透符号）。
 
 原始进程输出和执行细节保留在 Shell-private adapter；跨 owner 只返回有界 evidence、validation observation、effect fact 与
 `RuntimeOperationReceipt`。
@@ -376,7 +376,7 @@ client 仅可提交 native 名，不能提交 binary、package、argv、环境�
 父进程替换、peer 异常、可执行文件校验失败或原始输出截断/超容量等安全与宿主边界严格维持 fail-closed。
 子原文按原 stage 加 `/native/<sourceRef>` 进入同一 raw store/query 边界，
 沿原 receipt hash、executionKey/fence、Workspace/Run 和 bytes/SHA256 读取；保存失败撤销归因资格，已保存历史仍可读取。
-`validation_native_channel_test.go` 覆盖三个实际并行子进程、相同正文、分块 stderr、乱序、单源复现、替换父进程、
+`toolchain/golang/validation_native_channel_test.go` 覆盖三个实际并行子进程、相同正文、分块 stderr、乱序、单源复现、替换父进程、
 重复/伪造来源、容量、取消及 Workspace 隔离；组合 owner 主线覆盖输入维护、不同失败、fresh all-of、assessment 和三 ACK。
 这些本地机制回归不证明线上项目已收敛，原判据、期限和全部验收责任不变。
 
@@ -518,7 +518,7 @@ ambiguous or non-ready inputs do not become ordinary implementation targets.
 Collection is bounded, read-only and part of the catalog identity. It neither
 authorizes an edit nor manages File/Runtime state. Orchestrator compiles these facts
 into sealed mutation exclusions; File consumes the generic target contract without
-recognizing the namespace. `biz/validation_input_protection_test.go` verifies these
+recognizing the namespace. `toolchain/golang/validation_input_protection_test.go` verifies these
 facts separately from readiness and checks that repeated queries preserve bytes.
 
 | Input change | Required proof | Current authority boundary |

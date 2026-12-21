@@ -3,7 +3,6 @@ package shell
 import (
 	"context"
 	"fmt"
-	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -77,15 +76,6 @@ func TestProjectAdapterBindsExactStagesReviewAndOriginalRequirements(t *testing.
 	}
 }
 
-func TestProjectAdapterSummaryDoesNotReplaceOriginalRawOutput(t *testing.T) {
-	output := toolchain.CommandResult{FailureCode: "validation_project_stage_failed", Stage: "project-test", ExitCode: 1, Stdout: "原 stdout\x00\xff", Stderr: "原 stderr\r\n", ValidationObservation: &runtimecontract.RuntimeValidationObservation{ObservationProtocolRef: shellProjectConjunctionProtocolRef}}
-	before := output
-	message := enrichShellFailureMessage("provider text must remain private", output)
-	if message != "复合验证阶段事实：code=validation_project_stage_failed; stage=project-test; exitCode=1" || before.Stdout != output.Stdout || before.Stderr != output.Stderr || before.ValidationObservation != output.ValidationObservation {
-		t.Fatal("project summary copied/rewrote raw diagnostic or changed original result")
-	}
-}
-
 func TestProjectAdapterPreparationAndReviewCapacityRemainExact(t *testing.T) {
 	recipe, requirement, _ := conjunctiveSourceRequirement(t)
 	recipe.AdapterRef = modulecommon.ValidationRecipeAdapterProjectConjunction
@@ -125,7 +115,7 @@ func TestProjectAdapterPreparationAndReviewCapacityRemainExact(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if subject, code := shellInputReview(directory, refs, binding); subject != nil || code != "validation_input_review_capacity_exceeded" {
+			if subject, code := shellInputReviewForRequirement(directory, refs, binding, requirement); subject != nil || code != "validation_input_review_capacity_exceeded" {
 				t.Fatal("project review truncated or expanded original capacity")
 			}
 		})
@@ -342,51 +332,6 @@ func TestProjectAdapterExecutionProducesPersistableExactObservation(t *testing.T
 }
 
 func TestProjectArtifactContentContractPropagatesLineageAndStaysWithinBounds(t *testing.T) {
-	for _, adapter := range []string{
-		modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic,
-		modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact,
-	} {
-		combined := strings.TrimSpace(
-			shellProjectContentRequirements(adapter) +
-				shellValidationDeclaredDeadlineRequirement(300000) +
-				shellAssertionFeedbackRequirements,
-		)
-		if len(combined) > 4096 {
-			t.Fatalf("%s content contract bytes = %d, exceed max 4096", adapter, len(combined))
-		}
-		if err := (runtimecontract.RuntimeValidationContentContract{Ref: shellProjectContentContractRef(adapter), Requirements: combined}).Validate(); err != nil {
-			t.Fatalf("%s combined content contract invalid: %v", adapter, err)
-		}
-	}
-	artifactCombined := strings.TrimSpace(
-		shellProjectContentRequirements(modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact) +
-			shellValidationDeclaredDeadlineRequirement(300000) +
-			shellAssertionFeedbackRequirements,
-	)
-	if !strings.Contains(artifactCombined, "post_terminal_delivery") {
-		t.Fatal("artifact content contract missing post_terminal_delivery precondition rule")
-	}
-	if len(shellProjectReviewScopeRequirements) > runtimecontract.RuntimeValidationInputReviewMaxScopeBytes {
-		t.Fatalf("scope requirements bytes = %d, exceed max %d", len(shellProjectReviewScopeRequirements), runtimecontract.RuntimeValidationInputReviewMaxScopeBytes)
-	}
-	if !strings.Contains(shellProjectReviewScopeRequirements, "RequireBehavior=false") {
-		t.Fatal("scope requirements missing RequireBehavior=false post_terminal_delivery rule")
-	}
-	for name, scopeReq := range map[string]string{
-		"multi_failure":          shellProjectMultiFailureRequirements,
-		"multi_failure_artifact": shellProjectMultiFailureArtifactReviewRequirements,
-	} {
-		if len(scopeReq) > runtimecontract.RuntimeValidationInputReviewMaxScopeBytes {
-			t.Fatalf("%s scope requirements bytes = %d, exceed max %d", name, len(scopeReq), runtimecontract.RuntimeValidationInputReviewMaxScopeBytes)
-		}
-	}
-	if !strings.Contains(shellProjectMultiFailureRequirements, "if C1 needs subprocesses/root files locate go.mod via os.Getwd()") {
-		t.Fatal("multi-failure review scope missing C1-scoped os.Getwd() guard")
-	}
-	if !strings.Contains(shellProjectMultiFailureArtifactReviewRequirements, "With post_terminal_delivery consumers (RequireBehavior=false)") {
-		t.Fatal("multi-failure artifact review scope missing post_terminal_delivery precondition rule")
-	}
-
 	recipe, requirement, _ := conjunctiveSourceRequirement(t)
 	recipe.AdapterRef = modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact
 	rule := runtimecontract.RuntimeLineageAssertionRule{

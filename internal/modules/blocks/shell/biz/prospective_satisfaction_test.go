@@ -263,9 +263,10 @@ func shellProspectiveSatisfactionCommandWithRecipesFixture(t *testing.T, adapter
 			EffectScope:        runtimecontract.RuntimeEffectEphemeralSession,
 			IdempotencyClass:   runtimecontract.RuntimeOperationIdempotencyAtMostOnce,
 		}
-		if constraint, ok := shellProspectiveTargetSatisfactionConstraint(recipe, shellCatalog.TargetRefs, shellCatalog.ObservedRevision); ok {
+		derived := shellValidationSurfaces([]runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, nil, nil, shellTestWorkspaceManifestBinding(shellCatalog.ObservedRevision, shellCatalog.TargetRefs), shellCatalog.ObservedRevision)
+		if len(derived) == 1 && derived[0].ProspectiveTargetSatisfactionConstraint != nil {
 			surface.ProspectiveSatisfactionContractRef = modulecommon.ProspectiveSatisfactionContractRef
-			surface.ProspectiveTargetSatisfactionConstraint = &constraint
+			surface.ProspectiveTargetSatisfactionConstraint = derived[0].ProspectiveTargetSatisfactionConstraint
 		} else {
 			surface.Readiness = runtimecontract.RuntimeValidationSurfaceUnavailable
 			surface.ReadinessReason = shellValidationStaticUnavailableReason

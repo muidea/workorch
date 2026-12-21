@@ -1,10 +1,9 @@
-package shell
+package golang
 
 import (
 	"encoding/json"
 	"fmt"
 	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
-	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain/golang"
 	"strings"
 	"testing"
 
@@ -12,7 +11,7 @@ import (
 )
 
 func TestShellValidationFailureDetailsJoinExactFailedCheckAfterNoisyOutput(t *testing.T) {
-	events := []golang.GoTestJSONEvent{
+	events := []GoTestJSONEvent{
 		{Action: "output", Package: "example/checks", Test: "TestB", Output: strings.Repeat("noise", 1000)},
 		{Action: "output", Package: "example/checks", Test: "TestB", Output: "b_test.go:10: unrelated assertion"},
 		{Action: "pass", Test: "TestB"},

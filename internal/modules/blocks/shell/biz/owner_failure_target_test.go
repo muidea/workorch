@@ -147,80 +147,6 @@ func TestShellValidationFailureObservationOnlyExportsImplementationEffectCategor
 	}
 }
 
-func TestShellManagedGoDiagnosticReportsActualManifestScopedFailureTarget(t *testing.T) {
-	request := toolchain.CommandRequest{
-		ManagedValidation:         runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
-		ValidationScopeTargetRefs: []string{"cmd/lsp-bridge/main.go", "internal/lspbridge/validation_surface_test.go"},
-		TargetRefs:                []string{"internal/lspbridge/validation_surface_test.go"},
-	}
-	output := toolchain.CommandResult{
-		WorkingDirectory: "/tmp/workorch-shell-validation/workspace",
-		Stderr:           "cmd/lsp-bridge/main.go:178:23: undefined: context\ncmd/lsp-bridge/main.go:952:5: undefined: appendVal\n",
-	}
-	targets := shellValidationDiagnosticTargetRefs(output, request, "go")
-	if !reflect.DeepEqual(targets, []string{"cmd/lsp-bridge/main.go"}) {
-		t.Fatalf("managed Go failure targets = %v", targets)
-	}
-	executionContext := runtimecontract.RuntimeOperationExecutionContext{
-		WorkspaceID: "ws-shell", RunID: "run-shell", DispatchID: "dispatch-shell",
-		Transaction: runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "authority-shell"}, OperationID: "validate-entry",
-	}
-	authorization := shellevents.RuntimeExecutionAuthorization{TargetRole: "implementation", ValidationScopeTargetRefs: request.ValidationScopeTargetRefs}
-	diagnostic := runtimecontract.ValidationFailureDiagnostic{
-		SchemaVersion: runtimecontract.ValidationFailureDiagnosticSchemaVersion,
-		Class:         runtimecontract.ValidationDiagnosticBuildFailed, OwnerCode: "shell_exit_nonzero",
-		RecommendedEvidenceTargetType: runtimecontract.ValidationEvidenceTargetFailureSurface,
-		Stage:                         "shell_command_failed", Operation: runtimecontract.RuntimeBlockKindManagedValidationSession, TargetRefs: targets,
-	}
-	observation := shellValidationFailureObservation(executionContext, authorization, diagnostic)
-	if observation == nil || !reflect.DeepEqual(observation.CandidateTargetRefs, []string{"cmd/lsp-bridge/main.go"}) ||
-		!reflect.DeepEqual(observation.ValidationScopeTargetRefs, request.ValidationScopeTargetRefs) {
-		t.Fatalf("managed Go validation observation = %+v", observation)
-	}
-	if reflect.DeepEqual(observation.CandidateTargetRefs, request.TargetRefs) {
-		t.Fatalf("validation entry became failure target: %+v", observation)
-	}
-	drifted := diagnostic.Clone()
-	drifted.OwnerCode = "different_owner_code"
-	ownerCodeObservation := shellValidationFailureObservation(executionContext, authorization, drifted)
-	if ownerCodeObservation == nil || ownerCodeObservation.DiagnosticHash == observation.DiagnosticHash {
-		t.Fatal("validation observation hash ignored exact repair-route owner code")
-	}
-	drifted = diagnostic.Clone()
-	drifted.RecommendedEvidenceTargetType = runtimecontract.ValidationEvidenceTargetBehaviorEvidence
-	targetTypeObservation := shellValidationFailureObservation(executionContext, authorization, drifted)
-	if targetTypeObservation == nil || targetTypeObservation.DiagnosticHash == observation.DiagnosticHash {
-		t.Fatal("validation observation hash ignored exact repair-route evidence target type")
-	}
-}
-
-func TestShellManagedGoJSONDiagnosticReportsActualManifestScopedFailureTarget(t *testing.T) {
-	request := toolchain.CommandRequest{
-		ManagedValidation:         runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
-		Args:                      []string{"test", "-json", "-count=1", "-run", "^(TestWorkOrchCWI_EXACT)$", "./..."},
-		ValidationScopeTargetRefs: []string{"cmd/lsp-bridge/main.go", "internal/lspbridge/native_test.go"},
-	}
-	output := toolchain.CommandResult{
-		WorkingDirectory: "/tmp/workorch-shell-validation/workspace",
-		Command:          "go",
-		Args:             append([]string(nil), request.Args...),
-		ExitCode:         1,
-		FailureCode:      "shell_exit_nonzero",
-		Stdout: strings.Join([]string{
-			`{"Time":"2026-09-04T12:00:00Z","Action":"start","Package":"example.test"}`,
-			`{"ImportPath":"example.test","Action":"build-output","Output":"cmd/lsp-bridge/main.go:178:23: undefined: context\\n"}`,
-			`{"Time":"2026-09-04T12:00:00Z","Action":"output","Package":"example.test","Output":"outside.go:2:1: undefined: forged\\n"}`,
-			`{"Time":"2026-09-04T12:00:00Z","Action":"fail","Package":"example.test","Elapsed":0}`,
-		}, "\n"),
-	}
-	if targets := shellValidationDiagnosticTargetRefs(output, request, "go"); !reflect.DeepEqual(targets, []string{"cmd/lsp-bridge/main.go"}) {
-		t.Fatalf("managed Go JSON failure targets = %v", targets)
-	}
-	if code := shellValidationOwnerDiagnosticCode(output, runtimecontract.RuntimeValidationEvidence{}, "go", runtimecontract.ValidationDiagnosticBuildFailed, runtimecontract.ValidationDiagnosticBuildFailed); code != modulecommon.ValidationDiagnosticCodeSourceCompileFailed {
-		t.Fatalf("managed Go JSON owner diagnostic code = %q, want %q", code, modulecommon.ValidationDiagnosticCodeSourceCompileFailed)
-	}
-}
-
 func TestShellManagedGoJSONMixedFailurePrioritizesBuildSurface(t *testing.T) {
 	request := toolchain.CommandRequest{
 		ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
@@ -273,49 +199,6 @@ func TestShellManagedGoJSONResolvesPackageRelativeTestTarget(t *testing.T) {
 		diagnostic.OwnerCode != modulecommon.ValidationDiagnosticCodeTestFailed ||
 		!reflect.DeepEqual(diagnostic.TargetRefs, []string{"workorch_validation/cwi_workspace_validation_test.go"}) {
 		t.Fatalf("package-relative Go test diagnostic = %+v", diagnostic)
-	}
-}
-
-func TestShellManagedGoPackageConflictReportsBothManifestScopedTargets(t *testing.T) {
-	workingDirectory := "/tmp/workorch-shell-validation/workspace"
-	request := toolchain.CommandRequest{
-		ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
-		ValidationScopeTargetRefs: []string{
-			"main.go",
-			"semantic_test.go",
-			"unrelated.go",
-		},
-	}
-	output := toolchain.CommandResult{
-		WorkingDirectory: workingDirectory,
-		Stderr:           "found packages main (main.go) and semantic (semantic_test.go) in " + workingDirectory + "\n",
-	}
-	if targets := shellValidationDiagnosticTargetRefs(output, request, "go"); !reflect.DeepEqual(targets, []string{"main.go", "semantic_test.go"}) {
-		t.Fatalf("managed Go package-conflict targets = %v", targets)
-	}
-
-	output.Stderr = "found packages main (main.go) and semantic (outside_test.go) in " + workingDirectory + "\n"
-	if targets := shellValidationDiagnosticTargetRefs(output, request, "go"); !reflect.DeepEqual(targets, []string{"main.go"}) {
-		t.Fatalf("package-conflict target escaped manifest scope: %v", targets)
-	}
-
-	output.WorkingDirectory = ""
-	if targets := shellValidationDiagnosticTargetRefs(output, request, "go"); len(targets) != 0 {
-		t.Fatalf("absolute package-conflict targets were accepted without a working-directory boundary: %v", targets)
-	}
-}
-
-func TestShellManagedGoModuleDiagnosticReportsOnlyManifestScopedModuleTarget(t *testing.T) {
-	request := toolchain.CommandRequest{
-		ManagedValidation:         runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
-		ValidationScopeTargetRefs: []string{"go.mod", "main.go"},
-	}
-	output := toolchain.CommandResult{
-		WorkingDirectory: "/tmp/workorch-shell-validation/workspace",
-		Stderr:           "go: errors parsing go.mod:\ngo.mod:3: unknown directive: package\noutside/go.mod:1: unknown directive: invalid",
-	}
-	if targets := shellValidationDiagnosticTargetRefs(output, request, "go"); !reflect.DeepEqual(targets, []string{"go.mod"}) {
-		t.Fatalf("managed Go module targets = %v", targets)
 	}
 }
 
@@ -647,5 +530,55 @@ func TestShellFailureCandidateUnionRejectsParserOverflowEvenWithValidMarker(t *t
 	}
 	if refs, valid, _ := shellFailureTargetCandidateUnion(result, "implementation", scope); valid || len(refs) != 0 {
 		t.Fatalf("valid marker revived over-bounded parser candidates: refs=%v valid=%t", refs, valid)
+	}
+}
+
+func TestShellManagedGoDiagnosticReportsActualManifestScopedFailureTarget(t *testing.T) {
+	request := toolchain.CommandRequest{
+		ManagedValidation:         runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
+		ValidationScopeTargetRefs: []string{"cmd/lsp-bridge/main.go", "internal/lspbridge/validation_surface_test.go"},
+		TargetRefs:                []string{"internal/lspbridge/validation_surface_test.go"},
+	}
+	output := toolchain.CommandResult{
+		WorkingDirectory: "/tmp/workorch-shell-validation/workspace",
+		ExitCode:         1,
+		FailureCode:      "shell_exit_nonzero",
+		Stderr:           "cmd/lsp-bridge/main.go:178:23: undefined: context\ncmd/lsp-bridge/main.go:952:5: undefined: appendVal\n",
+	}
+	attachShellValidationFailureDiagnostic(&output, request, "go", 1, false, false, fmt.Errorf("exit status 1"))
+	if output.ValidationFailureDiagnostic == nil || !reflect.DeepEqual(output.ValidationFailureDiagnostic.TargetRefs, []string{"cmd/lsp-bridge/main.go"}) {
+		t.Fatalf("managed Go failure diagnostic = %+v", output.ValidationFailureDiagnostic)
+	}
+	targets := output.ValidationFailureDiagnostic.TargetRefs
+	executionContext := runtimecontract.RuntimeOperationExecutionContext{
+		WorkspaceID: "ws-shell", RunID: "run-shell", DispatchID: "dispatch-shell",
+		Transaction: runtimecontract.AuthorityTransaction{AuthoritySnapshotID: "authority-shell"}, OperationID: "validate-entry",
+	}
+	authorization := shellevents.RuntimeExecutionAuthorization{TargetRole: "implementation", ValidationScopeTargetRefs: request.ValidationScopeTargetRefs}
+	diagnostic := runtimecontract.ValidationFailureDiagnostic{
+		SchemaVersion: runtimecontract.ValidationFailureDiagnosticSchemaVersion,
+		Class:         runtimecontract.ValidationDiagnosticBuildFailed, OwnerCode: "shell_exit_nonzero",
+		RecommendedEvidenceTargetType: runtimecontract.ValidationEvidenceTargetFailureSurface,
+		Stage:                         "shell_command_failed", Operation: runtimecontract.RuntimeBlockKindManagedValidationSession, TargetRefs: targets,
+	}
+	observation := shellValidationFailureObservation(executionContext, authorization, diagnostic)
+	if observation == nil || !reflect.DeepEqual(observation.CandidateTargetRefs, []string{"cmd/lsp-bridge/main.go"}) ||
+		!reflect.DeepEqual(observation.ValidationScopeTargetRefs, request.ValidationScopeTargetRefs) {
+		t.Fatalf("managed Go validation observation = %+v", observation)
+	}
+	if reflect.DeepEqual(observation.CandidateTargetRefs, request.TargetRefs) {
+		t.Fatalf("validation entry became failure target: %+v", observation)
+	}
+	drifted := diagnostic.Clone()
+	drifted.OwnerCode = "different_owner_code"
+	ownerCodeObservation := shellValidationFailureObservation(executionContext, authorization, drifted)
+	if ownerCodeObservation == nil || ownerCodeObservation.DiagnosticHash == observation.DiagnosticHash {
+		t.Fatal("validation observation hash ignored exact repair-route owner code")
+	}
+	drifted = diagnostic.Clone()
+	drifted.RecommendedEvidenceTargetType = runtimecontract.ValidationEvidenceTargetBehaviorEvidence
+	targetTypeObservation := shellValidationFailureObservation(executionContext, authorization, drifted)
+	if targetTypeObservation == nil || targetTypeObservation.DiagnosticHash == observation.DiagnosticHash {
+		t.Fatal("validation observation hash ignored exact repair-route evidence target type")
 	}
 }

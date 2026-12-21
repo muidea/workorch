@@ -61,7 +61,8 @@ func TestReferenceValidationGraderRejectsWeakAndUnrelatedEvidence(t *testing.T) 
 			// The owner advertises direct proof only for declared native
 			// checks. This is its existing structural prerequisite, not a
 			// semantic grader. Executing a raw command alone skips that gate.
-			declared := shellNativeValidationChecksDeclared(workspace, request.ValidationScopeTargetRefs, attestations)
+			surfaces := shellValidationSurfaces([]runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationProofRequirement{requirement}, shellTestWorkspaceManifestBinding("reference-grader", request.ValidationScopeTargetRefs), "policy", workspace)
+			declared := len(surfaces) == 1 && len(surfaces[0].ProofRequirementBindings) == 1
 			result, executeErr := NewRuntimeAdapter().ExecuteOperation(context.Background(), request)
 			observation := result.Evidence.Validation
 			passed := declared && executeErr == nil && observation != nil && runtimecontract.RuntimeValidationObservationSatisfiesCoverageProof(proof, *observation)

@@ -54,7 +54,7 @@ func testValidationRawOutputQueryScopeAndBytes(t *testing.T, native bool) {
 			t.Fatal(err)
 		}
 		var code string
-		binding.InputReview, code = shellInputReview(request.WorkspaceDeliverableDirectory, request.ValidationScopeTargetRefs, binding)
+		binding.InputReview, code = shellInputReviewForRequirement(request.WorkspaceDeliverableDirectory, request.ValidationScopeTargetRefs, binding, requirement)
 		if code != "" {
 			t.Fatal(code)
 		}

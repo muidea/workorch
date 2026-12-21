@@ -1,4 +1,4 @@
-package shell
+package golang
 
 import (
 	"fmt"
@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	modulecommon "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -134,7 +135,7 @@ func TestSupplementContentContractAndFreshReadinessAgreeWithoutReplacementPrepar
 			}
 			writeNativeStructureSource(t, root, addition.TargetRef, fmt.Sprintf("package checks\nimport \"testing\"\nfunc %s(t *testing.T) { %s }\n%s", addition.NativeCheckRef, body, tc.extra))
 			binding := shellTestWorkspaceManifestBinding("tree-supplement", []string{"go.mod", "original_test.go", addition.TargetRef})
-			catalog := runtimecontract.RuntimeOperationAdmissibility{PrerequisiteID: "catalog", OwnerModuleID: ModuleID, OperationKinds: []string{runtimecontract.RuntimeBlockKindManagedValidationSession}, ObservedRevision: "catalog-v3"}
+			catalog := runtimecontract.RuntimeOperationAdmissibility{PrerequisiteID: "catalog", OwnerModuleID: toolchain.ModuleID, OperationKinds: []string{runtimecontract.RuntimeBlockKindManagedValidationSession}, ObservedRevision: "catalog-v3"}
 			catalog.ValidationSurfaces = shellValidationSurfaces([]runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationProofRequirement{requirement, other}, binding, catalog.ObservedRevision, root)
 			surface := catalog.ValidationSurfaces[0]
 			if err := surface.Validate(); err != nil {
@@ -156,13 +157,9 @@ func TestSupplementContentContractAndFreshReadinessAgreeWithoutReplacementPrepar
 			if unavailable.Requirement.Hash != requirement.Hash || unavailable.OriginalDiagnostic.OriginalCode != tc.code || !reflect.DeepEqual(unavailable.OriginalDiagnostic.TargetRefs, []string{addition.TargetRef}) {
 				t.Fatalf("fresh owner cause drifted: %+v", unavailable)
 			}
-			ownerRequirement := runtimecontract.RuntimeOwnerFactRequirement{OwnerModuleID: ModuleID, OperationKind: runtimecontract.RuntimeBlockKindManagedValidationSession, FactKind: runtimecontract.RuntimeOwnerFactSelectableValidationSurface, ValidationProofRequirementHash: requirement.Hash}
+			ownerRequirement := runtimecontract.RuntimeOwnerFactRequirement{OwnerModuleID: toolchain.ModuleID, OperationKind: runtimecontract.RuntimeBlockKindManagedValidationSession, FactKind: runtimecontract.RuntimeOwnerFactSelectableValidationSurface, ValidationProofRequirementHash: requirement.Hash}
 			if _, err := runtimecontract.ResolveRuntimeProspectiveTargetSatisfactionConstraint(catalog, ownerRequirement, modulecommon.ProspectiveSatisfactionContractRef); err == nil {
 				t.Fatal("unavailability became prospective satisfaction authority")
-			}
-			request := runtimecontract.RuntimeOwnerFactProspectiveSatisfactionRequest{OwnerCatalog: catalog, Requirement: ownerRequirement}
-			if len(shellProspectiveSelectableValidationRecipeRefs(request)) != 0 {
-				t.Fatal("unavailable native input claimed would_satisfy")
 			}
 		})
 	}

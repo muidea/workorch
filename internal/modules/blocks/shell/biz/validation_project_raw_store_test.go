@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
-	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain/golang"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -27,9 +26,9 @@ func TestProjectRawStorePreservesExactBytesAcrossReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	buffer := newShellProjectRawBuffer()
+	buffer := newTestRawBuffer()
 	_, _ = buffer.Write([]byte("原始输出\r\n\x00\xff\xfe TOKEN=原样"))
-	raw := golang.F_shellProjectRawBufferFact(buffer)
+	raw := buffer.fact()
 	ref, err := store.Store(ctx, scope, raw)
 	if err != nil {
 		t.Fatal(err)
@@ -111,9 +110,9 @@ func TestProjectRawStoreLargeOutputChunkRecoveryAndIsolation(t *testing.T) {
 	// A late failure beyond the historical display limit must survive unchanged.
 	body := bytes.Repeat([]byte("native event\x00\xff\r\n"), 180000)
 	body = append(body, []byte("FAIL late-assertion expected=4 actual=3\n")...)
-	buffer := newShellProjectRawBuffer()
+	buffer := newTestRawBuffer()
 	_, _ = buffer.Write(body)
-	want := golang.F_shellProjectRawBufferFact(buffer)
+	want := buffer.fact()
 	ref, err := store.Store(ctx, scope, want)
 	if err != nil {
 		t.Fatal(err)
@@ -190,9 +189,9 @@ func TestProjectRawStoreChunkPublicationFailureAndUnsafeChunk(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer store.Close()
-			buffer := newShellProjectRawBuffer()
+			buffer := newTestRawBuffer()
 			_, _ = buffer.Write(bytes.Repeat([]byte("native event\n"), 20000))
-			raw := golang.F_shellProjectRawBufferFact(buffer)
+			raw := buffer.fact()
 			if scenario == "metadata-publication" {
 				store.linkFile = func(root *os.Root, old, new string) error {
 					if strings.HasSuffix(new, ".json") {
@@ -252,9 +251,9 @@ func TestProjectRawStoreRetainsExplicitIncompleteOutputAndRejectsInvalidFacts(t 
 	}
 	defer store.Close()
 	scope := toolchain.RawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "execution", StageID: "stage", Stream: "stderr"}
-	buffer := newShellProjectRawBuffer()
+	buffer := newTestRawBuffer()
 	_, _ = buffer.Write(bytes.Repeat([]byte{'x'}, shellProjectRawOutputMaxBytes+1))
-	raw := golang.F_shellProjectRawBufferFact(buffer)
+	raw := buffer.fact()
 	ref, err := store.Store(ctx, scope, raw)
 	if err != nil {
 		t.Fatal(err)
@@ -307,9 +306,9 @@ func TestProjectRawStorePublicationFailureDoesNotAcknowledgeDurability(t *testin
 			}
 			defer store.Close()
 			scope := toolchain.RawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "exec", StageID: "stage", Stream: "stdout"}
-			buffer := newShellProjectRawBuffer()
+			buffer := newTestRawBuffer()
 			_, _ = buffer.Write([]byte("准确原文"))
-			raw := golang.F_shellProjectRawBufferFact(buffer)
+			raw := buffer.fact()
 			failure := errors.New("注入持久化错误")
 			if scenario == "before_link" {
 				store.linkFile = func(*os.Root, string, string) error { return failure }
@@ -364,9 +363,9 @@ func TestProjectRawStoreCancellationDuringSyncDoesNotAcknowledgeSuccess(t *testi
 			}
 			defer store.Close()
 			scope := toolchain.RawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "exec", StageID: "stage", Stream: "stdout"}
-			buffer := newShellProjectRawBuffer()
+			buffer := newTestRawBuffer()
 			_, _ = buffer.Write([]byte("原文同步期间取消"))
-			raw := golang.F_shellProjectRawBufferFact(buffer)
+			raw := buffer.fact()
 			if duplicate {
 				if _, err := store.Store(context.Background(), scope, raw); err != nil {
 					t.Fatal(err)
@@ -420,9 +419,9 @@ func TestProjectRawStoreCancellationDuringSyncDoesNotAcknowledgeSuccess(t *testi
 func TestProjectRawStoreRejectsSymlinkAndUnrestrictedRecord(t *testing.T) {
 	ctx := context.Background()
 	scope := toolchain.RawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "exec", StageID: "stage", Stream: "stdout"}
-	buffer := newShellProjectRawBuffer()
+	buffer := newTestRawBuffer()
 	_, _ = buffer.Write(nil)
-	raw := golang.F_shellProjectRawBufferFact(buffer)
+	raw := buffer.fact()
 	for _, scenario := range []string{"owner_directory", "raw_file", "mode", "oversize"} {
 		t.Run(scenario, func(t *testing.T) {
 			directory, outside := t.TempDir(), t.TempDir()

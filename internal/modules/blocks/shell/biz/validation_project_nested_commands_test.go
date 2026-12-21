@@ -49,7 +49,7 @@ func %s(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding.InputReview, _ = shellInputReview(root, refs, binding)
+	binding.InputReview, _ = shellInputReviewForRequirement(root, refs, binding, requirement)
 	if binding.InputReview == nil {
 		t.Fatal("missing independently observable input")
 	}

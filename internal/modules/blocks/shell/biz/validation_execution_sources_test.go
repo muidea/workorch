@@ -24,6 +24,7 @@ func TestSequentialCWIReviewScopePreservesAllProjectExecutions(t *testing.T) {
 	recipe.AdapterRef = modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic
 	recipe.InputReviewProtocolRef = rc.RuntimeValidationInputReviewProtocol
 	var previous rc.RuntimeValidationProofRequirementBinding
+	var previousRequirement rc.RuntimeValidationProofRequirement
 	var original *rc.RuntimeValidationInputReviewSubject
 	var firstTarget, secondTarget string
 	var firstRequest toolchain.CommandRequest
@@ -43,17 +44,17 @@ func TestSequentialCWIReviewScopePreservesAllProjectExecutions(t *testing.T) {
 		writeNativeStructureSource(t, root, target, body)
 		refs = append(refs, target)
 		slices.Sort(refs)
-		binding.InputReview, _ = shellInputReview(root, refs, binding)
+		binding.InputReview, _ = shellInputReviewForRequirement(root, refs, binding, requirement)
 		if binding.InputReview == nil || len(binding.InputReview.Files) != 2 || len(binding.InputReview.DiagnosticSources) != 1 {
 			t.Fatal("review did not retain exactly the complete applicable package and module input")
 		}
 		if original != nil {
-			reobserved, code := shellInputReview(root, refs, previous)
+			reobserved, code := shellInputReviewForRequirement(root, refs, previous, previousRequirement)
 			if code != "" || !reflect.DeepEqual(original, reobserved) {
 				t.Fatal("adding an unrelated CWI changed the prior semantic subject", code)
 			}
 		}
-		original, previous = binding.InputReview, binding
+		original, previous, previousRequirement = binding.InputReview, binding, requirement
 		request := toolchain.CommandRequest{WorkspaceID: "ws-sequential", RunID: "run-sequential", StepID: common.StepID("dispatch/" + fmt.Sprint(ordinal)),
 			WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: t.TempDir(), ValidationRecipeID: recipe.ID, ValidationRecipes: []rc.RuntimeValidationRecipe{recipe},
 			Command: recipe.Command, Args: slices.Clone(recipe.Args), TimeoutMillis: 60000, TargetRefs: []string{target}, ValidationScopeTargetRefs: slices.Clone(refs),

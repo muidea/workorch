@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -407,52 +406,10 @@ func TestShellProjectPackageClosureFailureDiagnosticPreservesInputReview(t *test
 		t.Fatalf("unrelated doc/config edit changed package_closure OwnerRevisionSet: err=%v before=%s after=%s", err, ownerSet.SetHash, afterDocEdit.SetHash)
 	}
 
-	effective := make([]string, 0, len(copied))
-	for ref := range copied {
-		effective = append(effective, ref)
-	}
-	slices.Sort(effective)
-	sandboxCopy := t.TempDir()
-	for _, ref := range effective {
-		srcBytes, rErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(ref)))
-		if rErr != nil {
-			t.Fatal(rErr)
-		}
-		writeNativeStructureSource(t, sandboxCopy, ref, string(srcBytes))
-	}
-	reqCheck := request
-	reqCheck.ValidationProjectClosure = &toolchain.ClosureSpec{IsolatedPackage: path.Dir(target)}
-	reqCheck.ValidationCopiedInputs = append([]toolchain.CopiedInput(nil), completed.Result.ValidationCopiedInputs...)
-	if !shellProjectDiagnosticInputCurrent(sandboxCopy, reqCheck) {
-		t.Fatal("expected shellProjectDiagnosticInputCurrent to match intact closure sandbox even after root README/config edit")
-	}
-
-	// Negative fail-closed checks for shellProjectDiagnosticInputCurrent:
-	// 1) Missing mandatory go.mod or isolated check file must fail closed.
-	withoutGoMod := slices.DeleteFunc(slices.Clone(reqCheck.ValidationCopiedInputs), func(in toolchain.CopiedInput) bool { return in.TargetRef == "go.mod" })
-	reqNoGoMod := reqCheck
-	reqNoGoMod.ValidationCopiedInputs = withoutGoMod
-	if shellProjectDiagnosticInputCurrent(sandboxCopy, reqNoGoMod) {
-		t.Fatal("expected shellProjectDiagnosticInputCurrent to fail closed when go.mod is omitted")
-	}
-	withoutTarget := slices.DeleteFunc(slices.Clone(reqCheck.ValidationCopiedInputs), func(in toolchain.CopiedInput) bool { return in.TargetRef == target })
-	reqNoTarget := reqCheck
-	reqNoTarget.ValidationCopiedInputs = withoutTarget
-	if shellProjectDiagnosticInputCurrent(sandboxCopy, reqNoTarget) {
-		t.Fatal("expected shellProjectDiagnosticInputCurrent to fail closed when isolated check file is omitted")
-	}
-	// 2) Mutating a copied input inside the closure sandbox must fail hash verification.
-	tamperDir := t.TempDir()
-	for _, ref := range effective {
-		srcBytes, rErr := os.ReadFile(filepath.Join(sandboxCopy, filepath.FromSlash(ref)))
-		if rErr != nil {
-			t.Fatal(rErr)
-		}
-		writeNativeStructureSource(t, tamperDir, ref, string(srcBytes))
-	}
-	writeNativeStructureSource(t, tamperDir, target, testBody.String()+"\n// tampered\n")
-	if shellProjectDiagnosticInputCurrent(tamperDir, reqCheck) {
-		t.Fatal("expected shellProjectDiagnosticInputCurrent to fail when closure sandbox input_test.go is tampered")
+	// Verify closure manifest copied inputs retain go.mod and targetRef; unit-level
+	// shellProjectDiagnosticInputCurrent checks live in toolchain/golang.
+	if !copied["go.mod"] || !copied[target] {
+		t.Fatalf("closure copied inputs missing go.mod or target: %+v", copied)
 	}
 }
 
@@ -595,17 +552,6 @@ func TestProjectPackageClosureAndFullProjectParityForInputReviewAndOwnerRevision
 }
 
 func TestProjectPackageClosureAllowsEllipsisButRejectsParentTraversal(t *testing.T) {
-	for _, allowed := range []string{"...", "...truncated", "prefix...", "echo '...' done", "foo.../bar"} {
-		if shellLiteralMayTraverseParent(allowed) {
-			t.Fatalf("shellLiteralMayTraverseParent(%q) = true, want false", allowed)
-		}
-	}
-	for _, blocked := range []string{"..", "../secret", "pkg/../secret", "..\\secret", "--dir=../out", "-I../outside", "-L..\\lib", "%s../secret", "@../file"} {
-		if !shellLiteralMayTraverseParent(blocked) {
-			t.Fatalf("shellLiteralMayTraverseParent(%q) = false, want true", blocked)
-		}
-	}
-
 	request, execution, _, target := projectClosureFixture(t, map[string]string{
 		"README.md":         "# Unrelated root doc\n",
 		"Makefile":          "all:\n\tgo test ./...\n",

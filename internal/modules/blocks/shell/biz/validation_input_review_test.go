@@ -28,16 +28,12 @@ func TestVersionedInputReviewCompleteBoundedSourceAndFreshness(t *testing.T) {
 	writeNativeStructureSource(t, root, "go.mod", "module fixture\ngo 1.26\n")
 	writeNativeStructureSource(t, root, "go.sum", "") // a complete empty auxiliary file is not missing context
 	refs := []string{target, "workorch_validation/entrypoint/helper.go", "go.mod", "go.sum"}
-	subject, code := shellInputReview(root, refs, binding)
+	subject, code := shellInputReviewForRequirement(root, refs, binding, requirement)
 	if code != "" || len(subject.Files) != 4 {
 		t.Fatalf("complete source: code=%s subject=%+v", code, subject)
 	}
 	if subject.EvaluationScope != runtimecontract.RuntimeValidationInputSemantics || subject.ValidateAgainstBinding(binding) != nil {
 		t.Fatal("new owner review did not bind its input-semantics scope")
-	}
-	structural, code := shellReadValidationInputSubject(root, refs, binding, false)
-	if code != "" || structural.EvaluationScope != "" || structural.Hash != "" || !reflect.DeepEqual(structural.Files, subject.Files) {
-		t.Fatal("structural source observation claimed a semantic review or changed source bytes")
 	}
 	binding.InputReview = subject
 	// Modify after reading: the observation must retain the reviewed bytes,
@@ -54,18 +50,18 @@ func TestVersionedInputReviewCompleteBoundedSourceAndFreshness(t *testing.T) {
 	if !found {
 		t.Fatal("freshness observation blessed bytes not reviewed")
 	}
-	changed, _ := shellInputReview(root, refs, binding)
+	changed, _ := shellInputReviewForRequirement(root, refs, binding, requirement)
 	if changed.Hash == subject.Hash {
 		t.Fatal("content drift reused prior review identity")
 	}
 	writeNativeStructureSource(t, root, "workorch_validation/entrypoint/helper.go", strings.Repeat("a", runtimecontract.RuntimeValidationInputReviewMaxBytes))
-	if _, code := shellInputReview(root, refs, binding); code != "validation_input_review_capacity_exceeded" {
+	if _, code := shellInputReviewForRequirement(root, refs, binding, requirement); code != "validation_input_review_capacity_exceeded" {
 		t.Fatalf("truncation admitted: %s", code)
 	}
 	if err := os.Symlink(filepath.Join(root, target), filepath.Join(root, "workorch_validation/entrypoint/link.go")); err != nil {
 		t.Fatal(err)
 	}
-	if _, code := shellInputReview(root, []string{target, "workorch_validation/entrypoint/link.go"}, binding); code != "validation_input_review_source_unavailable" {
+	if _, code := shellInputReviewForRequirement(root, []string{target, "workorch_validation/entrypoint/link.go"}, binding, requirement); code != "native_check_source_unavailable" {
 		t.Fatalf("symlink admitted: %s", code)
 	}
 }

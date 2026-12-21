@@ -1,11 +1,10 @@
-package shell
+package golang
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
-	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain/golang"
 	"go/parser"
 	"go/token"
 	"os"
@@ -147,13 +146,13 @@ func TestNativeSourceChannelConcurrentProcesses(t *testing.T) {
 	}
 	// Raw identities, storage and commitment survive owner read/reload, rather
 	// than obtaining provenance from the provider or reconstructed old output.
-	store, err := openShellProjectRawStore(t.TempDir())
+	store, err := newTestMemoryRawStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
 	result := toolchain.ProjectExecutionResult{}
-	if err := persistShellProjectStageRaw(ctx, store, toolchain.RawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "execution"}, golang.ProjectConjunctionFact{Stages: []golang.ProjectStageFact{stage}}, &result); err != nil {
+	if err := persistShellProjectStageRaw(ctx, store, toolchain.RawScope{WorkspaceID: "ws", RunID: "run", ExecutionKey: "execution"}, ProjectConjunctionFact{Stages: []ProjectStageFact{stage}}, &result); err != nil {
 		t.Fatal(err)
 	}
 	if len(result.Raw) != 1 || len(result.Raw[0].Native) != 3 {
@@ -168,7 +167,7 @@ func TestNativeSourceChannelConcurrentProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var reload []golang.NativeExecutionFact
+	var reload []NativeExecutionFact
 	if json.Unmarshal(encoded, &reload) != nil || len(reload) != 3 {
 		t.Fatal("native reload failed")
 	}
@@ -337,9 +336,9 @@ func TestNativeTrimpathCallerPathUsesStructuralMaintenanceAndKeepsUserTests(t *t
 	}
 	manifest := shellTestWorkspaceManifestBinding("trimpath-caller", refs)
 	surfaces := shellValidationSurfaces([]rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationRecipe{recipe}, []rc.RuntimeValidationProofRequirement{r}, manifest, "tree", root)
-	catalog := rc.RuntimeOperationAdmissibility{PrerequisiteID: "catalog", OwnerModuleID: ModuleID, ObservedRevision: "tree", OperationKinds: []string{rc.RuntimeBlockKindManagedValidationSession}, ValidationSurfaces: surfaces}
+	catalog := rc.RuntimeOperationAdmissibility{PrerequisiteID: "catalog", OwnerModuleID: toolchain.ModuleID, ObservedRevision: "tree", OperationKinds: []string{rc.RuntimeBlockKindManagedValidationSession}, ValidationSurfaces: surfaces}
 	catalog.SnapshotID = rc.StableRuntimeOperationAdmissibilitySnapshotID(catalog)
-	observation := rc.RuntimePrerequisiteObservation{PrerequisiteID: "catalog", Kind: rc.PrerequisiteKindOperationAdmissibility, OwnerModuleID: ModuleID, ContentHash: catalog.SnapshotID, Dependencies: []rc.RuntimeFreshnessDependency{{Domain: rc.RuntimeResourceWorkspaceTree, OwnerModuleID: rc.RuntimeModuleFile, SubjectRef: "workspace_deliverable", Revision: "tree"}}}
+	observation := rc.RuntimePrerequisiteObservation{PrerequisiteID: "catalog", Kind: rc.PrerequisiteKindOperationAdmissibility, OwnerModuleID: toolchain.ModuleID, ContentHash: catalog.SnapshotID, Dependencies: []rc.RuntimeFreshnessDependency{{Domain: rc.RuntimeResourceWorkspaceTree, OwnerModuleID: rc.RuntimeModuleFile, SubjectRef: "workspace_deliverable", Revision: "tree"}}}
 	observation.ObservationID = rc.StableRuntimePrerequisiteObservationID(observation)
 	facts := rc.RuntimeFacts{WorkspaceID: "ws-trimpath", RunID: "run-trimpath", DefinitionSeed: rc.RuntimeDefinitionSeed{Hash: "seed"}, Focus: rc.CoverageFocus{CoverageWorkItemIDs: []common.CoverageWorkItemID{r.CoverageWorkItemID}}, Resources: rc.RuntimeResourceFacts{OperationAdmissibilities: []rc.RuntimeOperationAdmissibility{catalog}, PrerequisiteObservations: []rc.RuntimePrerequisiteObservation{observation}}}
 	revision, err := rc.CompileRuntimeOwnerInputRevision(facts)

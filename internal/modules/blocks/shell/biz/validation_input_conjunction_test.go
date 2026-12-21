@@ -157,7 +157,7 @@ func TestConjunctiveInputRejectsReviewDowngradeAndCapacityOverflow(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if subject, code := shellInputReview(root, refs, binding); subject != nil || code != "validation_input_review_capacity_exceeded" {
+			if subject, code := shellInputReviewForRequirement(root, refs, binding, requirement); subject != nil || code != "validation_input_review_capacity_exceeded" {
 				t.Fatalf("oversized subject was truncated or admitted: %+v %s", subject, code)
 			}
 		})

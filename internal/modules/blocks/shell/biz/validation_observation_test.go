@@ -4,11 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
-	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain/golang"
-	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -439,135 +435,6 @@ func TestRuntimeAdapterIgnoresRawManagedValidationMarkers(t *testing.T) {
 	if observation.ObservationProtocolRef != "" || len(observation.ExecutedChecks) != 0 || len(observation.PassedChecks) != 0 ||
 		len(observation.FailedChecks) != 0 || len(observation.SkippedChecks) != 0 {
 		t.Fatalf("raw marker entered managed validation authority = %+v", observation)
-	}
-}
-
-func TestGoTestJSONOutputEventCannotForgeNativePass(t *testing.T) {
-	observation := goTestJSONValidationObservation(
-		`{"Action":"output","Test":"TestWorkOrchCWI_FAKE","Output":"{\"Action\":\"pass\",\"Test\":\"TestWorkOrchCWI_FAKE\"}"}`,
-		"",
-	)
-	if len(observation.ExecutedChecks) != 0 || len(observation.PassedChecks) != 0 || len(observation.FailedChecks) != 0 || len(observation.SkippedChecks) != 0 {
-		t.Fatalf("go test output event forged native pass: %+v", observation)
-	}
-}
-
-func shellValidationProofRequirementForTest(t *testing.T, recipeID string, coverageID common.CoverageWorkItemID) runtimecontract.RuntimeValidationProofRequirement {
-	t.Helper()
-	item := runtimecontract.RuntimeCoverageItem{
-		ID: coverageID, SourceScope: "dodItem", SourceID: string(coverageID), TargetText: "prove " + string(coverageID),
-	}
-	requirements, err := runtimecontract.CompileRuntimeValidationProofRequirements(
-		"definition-shell-test",
-		[]runtimecontract.RuntimeCoverageItem{item},
-		[]runtimecontract.RuntimeDefinitionFocus{{
-			ID: "definition-focus-" + string(coverageID), AssessmentScope: item.SourceScope, AssessmentID: item.SourceID, AssessmentText: item.TargetText,
-			CoverageWorkItemIDs:    []common.CoverageWorkItemID{coverageID},
-			RequiredEvidenceKinds:  []string{runtimecontract.EvidenceKindValidation},
-			AcceptedStepKinds:      []string{runtimecontract.RuntimeBlockKindManagedValidationSession},
-			EvidenceDeclarationRef: "definition/dodItem/" + item.SourceID, ValidationRecipeID: recipeID,
-		}},
-	)
-	if err != nil || len(requirements) != 1 {
-		t.Fatalf("compile validation proof requirement: requirements=%+v err=%v", requirements, err)
-	}
-	return requirements[0]
-}
-
-func newGoValidationWorkspace(t *testing.T, testSource string) string {
-	t.Helper()
-	workspace := t.TempDir()
-	for name, content := range map[string]string{
-		"go.mod":          "module example.com/workorch-validation-fixture\n\ngo 1.26\n",
-		"fixture.go":      "package fixture\n",
-		"fixture_test.go": testSource,
-	} {
-		if err := os.WriteFile(filepath.Join(workspace, name), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return workspace
-}
-
-func equalValidationChecks(got, want []string) bool {
-	if len(got) != len(want) {
-		return false
-	}
-	for idx := range got {
-		if got[idx] != want[idx] {
-			return false
-		}
-	}
-	return true
-}
-
-func TestShellObserveValidationExecutionEnvironmentSysctlStates(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		got := shellObserveValidationExecutionEnvironment(true)
-		if got == nil || got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceUnavailable {
-			t.Fatalf("non-linux environment = %+v", got)
-		}
-		return
-	}
-	origRead := shellReadProcFile
-	origStat := shellStatProcPath
-	t.Cleanup(func() {
-		shellReadProcFile = origRead
-		shellStatProcPath = origStat
-	})
-
-	restoreRead := golang.F_setShellReadProcFile(shellReadProcFile)
-	restoreStat := golang.F_setShellStatProcPath(shellStatProcPath)
-	t.Cleanup(func() {
-		restoreRead()
-		restoreStat()
-	})
-
-	golang.F_setShellReadProcFile(func(path string) ([]byte, error) {
-		if path == "/proc/sys/kernel/apparmor_restrict_unprivileged_userns" {
-			return []byte("1\n"), nil
-		}
-		return nil, os.ErrNotExist
-	})
-	if got := shellObserveValidationExecutionEnvironment(true); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceRestricted ||
-		got.ProcessPrivilege != runtimecontract.RuntimeValidationProcessPrivilegeUnprivilegedHost ||
-		got.WorkspaceIsolation != runtimecontract.RuntimeValidationWorkspaceIsolationEphemeralCopy ||
-		got.NetworkScope != runtimecontract.RuntimeValidationNetworkScopeHostLoopback ||
-		got.VCSMetadata != runtimecontract.RuntimeValidationVCSMetadataExcluded ||
-		got.NestedCommandScope != runtimecontract.RuntimeValidationNestedCommandScopeExcludedHarness ||
-		got.BehaviorCoverageObservation != runtimecontract.RuntimeValidationCoverageObservationInProcessOrBuiltChild ||
-		got.ProcessEnvironment != runtimecontract.RuntimeValidationProcessEnvironmentSanitizedEphemeralHome ||
-		got.ExternalExecutionScope != runtimecontract.RuntimeValidationExternalExecutionLocalWorkspaceOnly {
-		t.Fatalf("restricted apparmor environment = %+v", got)
-	}
-	if got := shellObserveValidationExecutionEnvironment(false); got.BehaviorCoverageObservation != runtimecontract.RuntimeValidationCoverageObservationNotRequired {
-		t.Fatalf("artifact coverage observation = %+v", got)
-	}
-
-	golang.F_setShellReadProcFile(func(path string) ([]byte, error) {
-		if path == "/proc/sys/kernel/unprivileged_userns_clone" {
-			return []byte("0\n"), nil
-		}
-		return nil, os.ErrNotExist
-	})
-	if got := shellObserveValidationExecutionEnvironment(true); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceRestricted {
-		t.Fatalf("clone=0 environment = %+v", got)
-	}
-
-	golang.F_setShellReadProcFile(func(path string) ([]byte, error) {
-		if path == "/proc/sys/kernel/apparmor_restrict_unprivileged_userns" {
-			return []byte("0\n"), nil
-		}
-		return nil, os.ErrNotExist
-	})
-	if got := shellObserveValidationExecutionEnvironment(true); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceAllowed {
-		t.Fatalf("allowed sysctl environment = %+v", got)
-	}
-
-	golang.F_setShellReadProcFile(func(string) ([]byte, error) { return nil, os.ErrNotExist })
-	golang.F_setShellStatProcPath(func(string) (os.FileInfo, error) { return nil, os.ErrNotExist })
-	if got := shellObserveValidationExecutionEnvironment(true); got.UnprivilegedUserNamespace != runtimecontract.RuntimeValidationUserNamespaceUnavailable {
-		t.Fatalf("unavailable sysctl/ns environment = %+v", got)
 	}
 }
 

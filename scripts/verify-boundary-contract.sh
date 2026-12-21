@@ -5316,7 +5316,7 @@ done
 # Shell owns Go validation applicability. Freeze the four workspace readiness
 # classes (empty/source-only/module-only/ready), package-root handling and the
 # incomparable multi-root all-of case in its owner-local matrix.
-shell_prospective_matrix="$(sed -n '/^func TestShellProspectiveTargetConstraintPublishesSufficientGoTestAllOfTargetSet(/,/^}/p' internal/modules/blocks/shell/biz/prospective_target_constraint_test.go)"
+shell_prospective_matrix="$(sed -n '/^func TestShellProspectiveTargetConstraintPublishesSufficientGoTestAllOfTargetSet(/,/^}/p' internal/modules/blocks/shell/biz/toolchain/golang/prospective_target_constraint_test.go)"
 for marker in \
 	'empty workspace' \
 	'source only' \
@@ -5332,10 +5332,21 @@ for marker in \
 		exit 1
 	fi
 done
-if ! grep -q -F -- 'TestShellProspectiveTargetConstraintCoversMultipleGoWorkspaceGapsInOneBoundedSet' internal/modules/blocks/shell/biz/prospective_target_constraint_test.go ||
+if ! grep -q -F -- 'TestShellProspectiveTargetConstraintCoversMultipleGoWorkspaceGapsInOneBoundedSet' internal/modules/blocks/shell/biz/toolchain/golang/prospective_target_constraint_test.go ||
 	! grep -q -F -- 'TestShellOwnerProspectiveSatisfactionDuplicateIsPureValue' internal/modules/blocks/shell/biz/prospective_satisfaction_test.go ||
 	! grep -q -F -- 'TestShellOwnerProspectiveSatisfactionRejectsRecipeIdentityDriftWithoutEffects' internal/modules/blocks/shell/biz/prospective_satisfaction_test.go; then
 	echo "boundary contract violation: Shell bounded all-of, replay, or zero-effect prospective regressions are missing" >&2
+	exit 1
+fi
+
+# Phase N4 guard: forbid reintroducing test-only bridge_exports.go or F_/C_/V_
+# bridge symbols under internal/modules/blocks/shell/biz/toolchain/.
+if [[ -n "$(find internal/modules/blocks/shell/biz/toolchain -name 'bridge_exports.go' -print -quit)" ]]; then
+	echo "boundary contract violation: forbidden bridge_exports.go reintroduced under internal/modules/blocks/shell/biz/toolchain/" >&2
+	exit 1
+fi
+if grep -rnE '^(func|var|const) (F|C|V)_' internal/modules/blocks/shell/biz/toolchain/ >/dev/null; then
+	echo "boundary contract violation: forbidden F_/C_/V_ test bridge symbol found under internal/modules/blocks/shell/biz/toolchain/" >&2
 	exit 1
 fi
 

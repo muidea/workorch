@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	modulecommon "github.com/muidea/workorch/internal/modules/blocks/shell/pkg/common"
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
@@ -83,8 +84,10 @@ func TestStdioEnvelopeReferenceGraderCalibration(t *testing.T) {
 			checks := shellValidationSupplementAttestations([]runtimecontract.RuntimeValidationCheckAttestationBinding{{
 				RequiredCheckRef: "entrypoint/envelope", NativeCheckRef: native, ObservationProtocolRef: shellGoEntrypointObservationProtocolRef,
 			}}, refs)
-			if inspection := inspectShellNativeValidationChecks(workspace, refs, checks); inspection.Code != "" {
-				t.Fatalf("reference grader is not ready: %+v", inspection)
+			req := shellValidationProofRequirementForTest(t, "entrypoint/envelope", "entrypoint-envelope")
+			recipe := runtimecontract.RuntimeValidationRecipe{ID: "entrypoint/envelope", Command: "go", Args: []string{"test", "./..."}, AdapterRef: modulecommon.ValidationRecipeAdapterIsolatedEntrypoint}
+			if surfaces := shellValidationSurfaces([]runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationProofRequirement{req}, shellTestWorkspaceManifestBinding("stdio-grader", refs), "policy", workspace); len(surfaces) != 1 || len(surfaces[0].ProofRequirementUnavailabilities) != 0 {
+				t.Fatalf("reference grader is not ready: %+v", surfaces)
 			}
 			request := toolchain.CommandRequest{WorkspaceDeliverableDirectory: workspace, ValidationRecipeID: "entrypoint/envelope", Command: "go", Args: []string{"test", "./..."}, TimeoutMillis: 60000,
 				TargetRefs: []string{"fixture_test.go"}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks,

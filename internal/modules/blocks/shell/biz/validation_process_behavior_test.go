@@ -75,9 +75,6 @@ func %s(t *testing.T) {
 			refs := []string{"go.mod", "fixture_test.go", "cmd/delivery/main.go", target}
 			base := runtimecontract.RuntimeValidationCheckAttestationBinding{RequiredCheckRef: "check", NativeCheckRef: native, ObservationProtocolRef: shellGoEntrypointObservationProtocolRef}
 			checks := shellValidationSupplementAttestations([]runtimecontract.RuntimeValidationCheckAttestationBinding{base}, refs)
-			if inspection := inspectShellNativeValidationChecks(workspace, refs, checks); inspection.Code != "" {
-				t.Fatalf("unchanged helper-based input not ready: %+v", inspection)
-			}
 			request := toolchain.CommandRequest{WorkspaceDeliverableDirectory: workspace, ValidationRecipeID: "entrypoint", Command: "go", Args: []string{"test", "./..."}, TimeoutMillis: 60000,
 				TargetRefs: []string{"fixture_test.go"}, ValidationScopeTargetRefs: refs, ValidationCheckAttestations: checks,
 				ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession}}
@@ -179,22 +176,6 @@ func TestEntrypointContractReobservesHistoricalInputOnlyForNewAdapter(t *testing
 		} else if len(surfaces[0].ProofRequirementUnavailabilities) != 0 || len(surfaces[0].ProofRequirementBindings) != 1 || surfaces[0].ProofRequirementBindings[0].CheckAttestations[0].ObservationProtocolRef != shellGoEntrypointObservationProtocolRef {
 			t.Fatal("fresh explicit adapter did not bind the unchanged conjunctive inputs")
 		}
-	}
-}
-
-func TestEntrypointInputContractRejectsRunnerAndInitializerEffects(t *testing.T) {
-	const native = "TestWorkOrchCWI_SHAPE"
-	for _, extra := range []string{"func init() {}", "func TestMain(m *testing.M) {}", "var value = func() int { return 1 }()", "func TestReplacement(t *testing.T) {}", "type R struct{}; func (R) helper() {}"} {
-		t.Run(extra, func(t *testing.T) {
-			root := t.TempDir()
-			writeNativeStructureSource(t, root, "original_test.go", "package fixture\nimport \"testing\"\nfunc "+native+"(t *testing.T) { t.Fatal(\"original\") }")
-			target := shellSupplementTargetRef(native)
-			writeNativeStructureSource(t, root, target, "package checks\nimport \"testing\"\nfunc "+shellSupplementCheckRef(native)+"(t *testing.T) { t.Fatal(\"supplement\") }\n"+extra)
-			checks := shellValidationSupplementAttestations([]runtimecontract.RuntimeValidationCheckAttestationBinding{{RequiredCheckRef: "check", NativeCheckRef: native, ObservationProtocolRef: shellGoEntrypointObservationProtocolRef}}, []string{target})
-			if got := inspectShellNativeValidationChecks(root, []string{"original_test.go", target}, checks); got.Code == "" {
-				t.Fatal("unsafe input supplied readiness")
-			}
-		})
 	}
 }
 
@@ -326,36 +307,6 @@ func TestProjectConjunctionBehaviorUnverifiableGOFLAGSOverrideVsFailClosedBounda
 		}
 	})
 
-	t.Run("instrumentation_defect_ast_scanner_ignores_getenv_and_locates_overwrites", func(t *testing.T) {
-		scanDir := t.TempDir()
-		writeNativeStructureSource(t, scanDir, target, fmt.Sprintf(`package checks
-import (
-	"os"
-	"testing"
-)
-func %s(t *testing.T) {
-	if os.Getenv("GOCOVERDIR") != "" {
-		_ = os.Getenv("GOFLAGS")
-	}
-	_ = os.Setenv("GOFLAGS", "-trimpath")
-	_ = map[string]string{"GOFLAGS": "-trimpath"}
-	_ = append(os.Environ(), "GOFLAGS=-trimpath")
-	_ = []string{"build", "-cover", "./cmd/app"}
-	_ = os.Setenv("GOCOVERDIR", t.TempDir())
-}
-`, checks[0].NativeCheckRef))
-		locs := shellProcessBehaviorInstrumentationDefectLocations(scanDir, checks, fmt.Errorf("mode: set"))
-		if len(locs) != 5 {
-			t.Fatalf("expected 5 exact defect locations (and zero false positive for Getenv), got %+v", locs)
-		}
-		wantLines := []int{10, 11, 12, 13, 14}
-		for i, loc := range locs {
-			if loc.TargetRef != target || loc.Line != wantLines[i] {
-				t.Fatalf("loc[%d] = %+v, want TargetRef=%q Line=%d", i, loc, target, wantLines[i])
-			}
-		}
-	})
-
 	t.Run("sandbox_source_mutation_stays_fail_closed", func(t *testing.T) {
 		_, res, err := runConjunction(t, `
 	_ = delivery.Compute(4)
@@ -407,14 +358,14 @@ func %s(t *testing.T) {
 
 		expiredCtx, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 		defer cancelExpired()
-		if _, err := shellProcessBehaviorTargets(expiredCtx, "go", wsDir, covDir, os.Environ(), []string{"go.mod"}); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errShellProcessBehaviorInstrumentationDefect) {
-			t.Fatalf("expected wrapped DeadlineExceeded without instrumentation sentinel, got %v", err)
+		if _, err := shellProcessBehaviorTargets(expiredCtx, "go", wsDir, covDir, os.Environ(), []string{"go.mod"}); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected wrapped DeadlineExceeded, got %v", err)
 		}
 
 		canceledCtx, cancelFn := context.WithCancel(context.Background())
 		cancelFn()
-		if _, err := shellProcessBehaviorTargets(canceledCtx, "go", wsDir, covDir, os.Environ(), []string{"go.mod"}); !errors.Is(err, context.Canceled) || errors.Is(err, errShellProcessBehaviorInstrumentationDefect) {
-			t.Fatalf("expected wrapped Canceled without instrumentation sentinel, got %v", err)
+		if _, err := shellProcessBehaviorTargets(canceledCtx, "go", wsDir, covDir, os.Environ(), []string{"go.mod"}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected wrapped Canceled, got %v", err)
 		}
 
 		req := toolchain.CommandRequest{
@@ -464,20 +415,6 @@ func %s(t *testing.T) {
 			if out.ValidationFailureDiagnostic == nil || out.ValidationFailureDiagnostic.Unavailability != "" {
 				t.Fatalf("non-instrumentation error %v must stay fail-closed without Unavailability, got %+v", errCause, out.ValidationFailureDiagnostic)
 			}
-		}
-
-		reviewable := toolchain.CommandResult{
-			ExitCode:                      0,
-			FailureCode:                   "validation_workspace_behavior_unverifiable",
-			FailureReason:                 "validation_workspace_behavior_unverifiable",
-			EvidenceQuality:               string(common.EvidenceQualityInconclusive),
-			EvidenceReason:                "workspace deliverable behavior observation could not be verified (mode: set)",
-			ValidationSourcesUnchanged:    true,
-			WorkspaceProcessBehaviorError: fmt.Errorf("%w: workspace behavior coverage header is \"mode: set\"", errShellProcessBehaviorInstrumentationDefect),
-		}
-		attachShellValidationFailureDiagnostic(&reviewable, req, "go", 0, false, false, fmt.Errorf("%s", reviewable.EvidenceReason))
-		if reviewable.ValidationFailureDiagnostic == nil || reviewable.ValidationFailureDiagnostic.Unavailability != runtimecontract.ValidationDiagnosticBehaviorUnobserved {
-			t.Fatalf("expected instrumentation sentinel error to expose behavior_unobserved, got %+v", reviewable.ValidationFailureDiagnostic)
 		}
 	})
 }

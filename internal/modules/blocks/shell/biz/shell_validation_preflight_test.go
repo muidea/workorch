@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain"
+	"github.com/muidea/workorch/internal/modules/blocks/shell/biz/toolchain/golang"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,43 +12,6 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 	runtimemodel "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
-
-func TestValidateGoTestValidationPreflightMissingTests(t *testing.T) {
-	dir := t.TempDir()
-	writeGoModuleForValidationTest(t, dir)
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	err := validateGoTestValidationPreflight(dir, []string{"test", "./...", "-run", "TestHealthz"})
-	if err == nil || !strings.Contains(err.Error(), "no *_test.go files found") {
-		t.Fatalf("expected missing test preflight error, got %v", err)
-	}
-}
-
-func TestValidateGoTestValidationPreflightWithTests(t *testing.T) {
-	dir := t.TempDir()
-	writeGoModuleForValidationTest(t, dir)
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "main_test.go"), []byte("package main\nimport \"testing\"\nfunc TestHealthz(t *testing.T) {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := validateGoTestValidationPreflight(dir, []string{"test", "./...", "-run", "TestHealthz"}); err != nil {
-		t.Fatalf("expected preflight pass, got %v", err)
-	}
-}
-
-func TestValidateGoTestValidationPreflightRejectsTestsWithoutGoModule(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "main_test.go"), []byte("package main\nimport \"testing\"\nfunc TestHealthz(t *testing.T) {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	err := validateGoTestValidationPreflight(dir, []string{"test", "-v", "./..."})
-	if err == nil || !strings.Contains(err.Error(), "root go.mod not found") {
-		t.Fatalf("expected missing go.mod preflight error, got %v", err)
-	}
-}
 
 func TestRuntimeAdapterSemanticValidationPreflightRejectsMissingTests(t *testing.T) {
 	workspace := t.TempDir()
@@ -69,27 +33,6 @@ func TestRuntimeAdapterSemanticValidationPreflightRejectsMissingSealedTarget(t *
 	err := NewRuntimeAdapter().PreflightRuntimeSemanticValidationRecipe(workspace, recipe, []string{"missing_test.go"})
 	if err == nil || !strings.Contains(err.Error(), `validation target "missing_test.go" does not exist`) {
 		t.Fatalf("expected semantic owner preflight to reject missing sealed target, got %v", err)
-	}
-}
-
-func TestValidateGoTestPackageTargetsAcceptsExistingNestedRecursivePattern(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "lsp-mcp-server"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := validateGoTestPackageTargets(dir, []string{"test", "./lsp-mcp-server/..."}); err != nil {
-		t.Fatalf("existing nested recursive package pattern rejected: %v", err)
-	}
-	if err := validateGoTestPackageTargets(dir, []string{"test", "./lsp-mcp-server/.../adapter"}); err != nil {
-		t.Fatalf("existing nested wildcard package pattern rejected: %v", err)
-	}
-}
-
-func TestValidateGoTestPackageTargetsRejectsMissingNestedRecursivePattern(t *testing.T) {
-	dir := t.TempDir()
-	err := validateGoTestPackageTargets(dir, []string{"test", "./missing/..."})
-	if err == nil || !strings.Contains(err.Error(), `package target "./missing/..." does not exist`) {
-		t.Fatalf("expected missing nested recursive package pattern, got %v", err)
 	}
 }
 
@@ -155,14 +98,7 @@ func TestLiveWorkspaceGoTestPreflight(t *testing.T) {
 	if _, err := os.Stat(root); err != nil {
 		t.Skip(err)
 	}
-	hasTests, err := workspaceContainsGoTestFiles(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if hasTests {
-		t.Skip("live workspace already has *_test.go; preflight missing-target path not applicable")
-	}
-	err = validateGoTestValidationPreflight(root, []string{"test", "-v", "-run", "TestHealthz", "./cmd/proxy"})
+	err := golang.ValidateShellValidationPreflight(root, "go", []string{"test", "-v", "-run", "TestHealthz", "./cmd/proxy"}, toolchain.CommandRequest{})
 	if err == nil {
 		t.Fatal("expected missing tests on live workspace")
 	}

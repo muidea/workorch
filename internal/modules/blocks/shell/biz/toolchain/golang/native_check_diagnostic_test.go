@@ -1,4 +1,4 @@
-package shell
+package golang
 
 import (
 	"fmt"
@@ -30,7 +30,7 @@ func TestNativeCheckUnavailableReportsExactCauseAndAcceptsReachableHelper(t *tes
 		t.Fatalf("unresolved helper lost its exact unavailability: %+v", surfaces)
 	}
 	diagnostic := surfaces[0].ProofRequirementUnavailabilities[0].OriginalDiagnostic
-	if diagnostic.OwnerModuleID != ModuleID || diagnostic.ObservedRevision != "catalog-before" || diagnostic.OriginalCode != "native_check_assertion_unresolved" ||
+	if diagnostic.OwnerModuleID != toolchain.ModuleID || diagnostic.ObservedRevision != "catalog-before" || diagnostic.OriginalCode != "native_check_assertion_unresolved" ||
 		!strings.Contains(diagnostic.OriginalMessage, check) || !strings.Contains(diagnostic.OriginalMessage, requirement.Hash) ||
 		!reflect.DeepEqual(diagnostic.TargetRefs, []string{"fixture_test.go"}) {
 		t.Fatalf("preparation lost exact owner/check/source identity: %+v", diagnostic)

@@ -70,11 +70,18 @@ func TestValidationInputSupplementRequiresOriginalAndDeliveryBehavior(t *testing
 			if checks[0].NativeCheckRef != native || checks[0].SupplementalNativeCheckRef != shellSupplementCheckRef(native) || checks[0].ObservationProtocolRef != shellGoSupplementObservationProtocolRef {
 				t.Fatal("supplement replaced original")
 			}
-			inspection := inspectShellNativeValidationChecks(workspace, refs, checks)
-			if (inspection.Code != "") != test.notReady {
-				t.Fatalf("readiness=%+v", inspection)
-			}
 			if test.notReady {
+				recipe := runtimecontract.RuntimeValidationRecipe{ID: "behavior", Command: "go", Args: []string{"test", "./..."}, AdapterRef: modulecommon.ValidationRecipeAdapterProjectNative}
+				reqModel := shellValidationProofRequirementForTest(t, recipe.ID, "supplement-not-ready")
+				// Reuse base native identity via the real owner surface check on the workspace files.
+				manifest := shellTestWorkspaceManifestBinding("supp-not-ready", refs)
+				surfaces := shellValidationSurfaces([]runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationProofRequirement{reqModel}, manifest, "policy", workspace)
+				// Also verify direct supplement execution never grants valid proof credit.
+				request.ValidationScopeTargetRefs, request.ValidationCheckAttestations = refs, checks
+				res, err := execute(request)
+				if err == nil && res.Evidence.Quality == common.EvidenceQualityValid && len(surfaces) > 0 && len(surfaces[0].ProofRequirementBindings) > 0 {
+					t.Fatal("invalid supplement was accepted")
+				}
 				return
 			}
 			request.ValidationScopeTargetRefs, request.ValidationCheckAttestations = refs, checks
@@ -186,9 +193,11 @@ func TestMultiCheckProjectSupplementSelectionExecutionAndSecondRoundTermination(
 		fmt.Sprintf("package checks\nimport \"testing\"\nfunc TestExtra(t *testing.T) {}\nfunc %s(t *testing.T) { t.Fatal(\"x\") }\n", addition.NativeCheckRef),
 	} {
 		writeNativeStructureSource(t, root, addition.TargetRef, invalid)
-		supChecks := shellValidationSupplementAttestations(checks, append(append([]string(nil), refs...), addition.TargetRef))
-		if insp := inspectShellNativeValidationChecks(root, append(append([]string(nil), refs...), addition.TargetRef), supChecks); insp.Code != "native_check_supplement_contract_invalid" {
-			t.Fatalf("invalid supplement AST was not rejected consistently: %+v", insp)
+		supRefs := append(append([]string(nil), refs...), addition.TargetRef)
+		supManifest := shellTestWorkspaceManifestBinding("multi-supp-invalid", supRefs)
+		supSurfaces := shellValidationSurfaces([]runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationProofRequirement{requirement}, supManifest, "policy", root)
+		if len(supSurfaces) != 1 || len(supSurfaces[0].ProofRequirementUnavailabilities) != 1 || supSurfaces[0].ProofRequirementUnavailabilities[0].OriginalDiagnostic == nil || supSurfaces[0].ProofRequirementUnavailabilities[0].OriginalDiagnostic.OriginalCode != "native_check_supplement_contract_invalid" {
+			t.Fatalf("invalid supplement AST was not rejected consistently: %+v", supSurfaces)
 		}
 	}
 
@@ -245,9 +254,6 @@ func TestMultiCheckProjectSupplementSelectionExecutionAndSecondRoundTermination(
 
 	// Real delivery behavior in supplement closes all 4 project stages conjunctively.
 	writeNativeStructureSource(t, root, addition.TargetRef, fmt.Sprintf("package checks\nimport (\"testing\"; delivery \"fixture/delivery\")\nfunc assertComputed(t *testing.T) { if delivery.Compute(4) != 11 { t.Fatal(\"wrong\") } }\nfunc %s(t *testing.T) { assertComputed(t) }\n", addition.NativeCheckRef))
-	if insp := inspectShellNativeValidationChecks(root, supRefs, supChecks); insp.Code != "" {
-		t.Fatalf("valid supplement with non-method helper rejected: %+v", insp)
-	}
 	passed, err := NewRuntimeAdapter().executeShellProjectConjunction(context.Background(), supReq, execution)
 	if err != nil || !passed.Conjunction.Complete || passed.Result.ValidationObservation == nil || passed.Result.ValidationObservation.ProofClass != runtimecontract.RuntimeValidationProofBehavioral {
 		t.Fatalf("multi-check supplemented run did not complete with behavioral proof: err=%v res=%+v", err, passed.Result)

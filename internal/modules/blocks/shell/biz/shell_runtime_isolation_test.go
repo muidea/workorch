@@ -224,21 +224,9 @@ func TestManagedValidationEnvironmentIsolatesSessionAndKeepsTechnicalGoCaches(t 
 	}
 }
 
-func TestManagedValidationHostCachePathFallbackAndOptOut(t *testing.T) {
-	if got := managedValidationHostCachePath("off", "/host/home", filepath.Join(".cache", "go-build")); got != "" {
-		t.Fatalf("managedValidationHostCachePath(off) = %q, want empty", got)
-	}
-	if got := managedValidationHostCachePath("", "/host/home", filepath.Join(".cache", "go-build")); got != filepath.Join("/host/home", ".cache", "go-build") {
-		t.Fatalf("managedValidationHostCachePath(hostHome) = %q", got)
-	}
-	if got := managedValidationHostCachePath("/custom/go-build", "/host/home", filepath.Join(".cache", "go-build")); got != "/custom/go-build" {
-		t.Fatalf("managedValidationHostCachePath(explicit) = %q", got)
-	}
+func TestManagedValidationEnvironmentCacheFallbackAndOptOut(t *testing.T) {
 	if current, err := user.Current(); err == nil && strings.TrimSpace(current.HomeDir) != "" {
 		want := filepath.Join(strings.TrimSpace(current.HomeDir), ".cache", "go-build")
-		if got := managedValidationHostCachePath("", "", filepath.Join(".cache", "go-build")); got != want {
-			t.Fatalf("managedValidationHostCachePath(empty) = %q, want %q", got, want)
-		}
 		scratch := t.TempDir()
 		values := managedValidationEnvironment([]string{"PATH=/usr/bin"}, scratch)
 		wantLine := "GOCACHE=" + want
