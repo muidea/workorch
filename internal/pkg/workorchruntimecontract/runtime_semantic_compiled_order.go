@@ -76,11 +76,16 @@ func CompileRuntimeRetainedCoverageOrder(m RuntimeSemanticPlanManifest, history 
 	return CompileRuntimeRetainedCoverageOrderWithCarryover(m, history, nil)
 }
 
+func isRuntimeRetainedOrderSourcePurpose(purpose RuntimeImplementationWorkPurpose) bool {
+	return purpose == "" || purpose == RuntimeImplementationWorkPurposeTerminal
+}
+
 // CompileRuntimeRetainedCoverageOrderWithCarryover tries single-generation
 // superset retention first, then composes across multiple prior accepted
-// ordinary CoverageOrderDocuments. Items absent from prior order history are
-// accepted ONLY when backed by a verified PredecessorCarryover record in
-// coverage; brand-new unseen CWIs still return false for fresh LLM ordering.
+// ordinary or terminal_proof CoverageOrderDocuments. Items absent from prior
+// order history are accepted ONLY when backed by a verified
+// PredecessorCarryover record in coverage; brand-new unseen CWIs still return
+// false for fresh LLM ordering.
 func CompileRuntimeRetainedCoverageOrderWithCarryover(m RuntimeSemanticPlanManifest, history []RuntimeSemanticPlanningGeneration, coverage []RuntimeCoverageItemFact) (RuntimeSemanticPlanDocument, *RuntimeSemanticCompiledOrder, bool) {
 	if len(m.CoverageItems) <= 1 || RuntimeSemanticPurposeChoice(m, RuntimeSemanticPlanStepCoverageOrder) || m.FailureInputReview != nil {
 		return RuntimeSemanticPlanDocument{}, nil, false
@@ -88,7 +93,7 @@ func CompileRuntimeRetainedCoverageOrderWithCarryover(m RuntimeSemanticPlanManif
 	// First try exact single-generation superset retention (unchanged contract & hash).
 	for idx := len(history) - 1; idx >= 0; idx-- {
 		priorDoc := history[idx].Snapshot.CoverageOrderDocument
-		if priorDoc == nil || priorDoc.ImplementationPurpose != "" || len(priorDoc.CoverageOrder) == 0 {
+		if priorDoc == nil || !isRuntimeRetainedOrderSourcePurpose(priorDoc.ImplementationPurpose) || len(priorDoc.CoverageOrder) == 0 {
 			continue
 		}
 		doc, ok := compileRuntimeRetainedCoverageOrderFromSource(m, priorDoc.CoverageOrder)
@@ -126,14 +131,14 @@ func compileRuntimeRetainedComposedCoverageOrder(m RuntimeSemanticPlanManifest, 
 		}
 		wanted[id] = item
 	}
-	// Compose order newest-first from accepted ordinary CoverageOrderDocuments.
+	// Compose order newest-first from accepted ordinary and terminal_proof CoverageOrderDocuments.
 	composed := make([]common.CoverageWorkItemID, 0, len(wanted))
 	seen := make(map[common.CoverageWorkItemID]struct{}, len(wanted))
 	sourceHashes := make([]string, 0)
 	seenHashes := make(map[string]struct{})
 	for idx := len(history) - 1; idx >= 0; idx-- {
 		priorDoc := history[idx].Snapshot.CoverageOrderDocument
-		if priorDoc == nil || priorDoc.ImplementationPurpose != "" || len(priorDoc.CoverageOrder) == 0 {
+		if priorDoc == nil || !isRuntimeRetainedOrderSourcePurpose(priorDoc.ImplementationPurpose) || len(priorDoc.CoverageOrder) == 0 {
 			continue
 		}
 		contributed := false
@@ -404,7 +409,7 @@ func ValidateCompiledOrderProvenanceWithManifest(o *RuntimeSemanticCompiledOrder
 	case runtimeRetainedOrderRule:
 		for idx := len(history) - 1; idx >= 0; idx-- {
 			priorDoc := history[idx].Snapshot.CoverageOrderDocument
-			if priorDoc == nil || priorDoc.ImplementationPurpose != "" {
+			if priorDoc == nil || !isRuntimeRetainedOrderSourcePurpose(priorDoc.ImplementationPurpose) {
 				continue
 			}
 			if StableRuntimeSemanticPlanCoverageOrderHash(*priorDoc) == normalized.SourceOrderHash &&
@@ -420,7 +425,7 @@ func ValidateCompiledOrderProvenanceWithManifest(o *RuntimeSemanticCompiledOrder
 		available := make(map[string]struct{}, len(history))
 		for _, gen := range history {
 			priorDoc := gen.Snapshot.CoverageOrderDocument
-			if priorDoc == nil || priorDoc.ImplementationPurpose != "" {
+			if priorDoc == nil || !isRuntimeRetainedOrderSourcePurpose(priorDoc.ImplementationPurpose) {
 				continue
 			}
 			available[StableRuntimeSemanticPlanCoverageOrderHash(*priorDoc)] = struct{}{}

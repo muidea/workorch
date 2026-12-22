@@ -201,11 +201,13 @@ func completeEvidenceDispatch(
 				return matchErr
 			}
 			repairSurfaceConfirmationPending = matched
-			if matched && validationFailureRepairBudgetExhaustedForEvidence(*aggregate, fact, trigger.failure.ValidationDiagnostic, trigger.convergence) {
-				// Existing-owner confirmation uses the same sealed Profile budget
-				// as prospective repair. The rejected receipt closes it in this CAS.
-				if err := markRuntimeValidationFailureRepairExhausted(&aggregate.Facts, trigger.failure, trigger.convergence); err != nil {
-					return err
+			if matched {
+				if stop := evaluateValidationFailureRepairStop(*aggregate, fact, trigger.failure.ValidationDiagnostic, trigger.convergence); stop.kind != validationFailureRepairStopNone {
+					// Existing-owner confirmation uses the same sealed Profile budget
+					// as prospective repair. The rejected receipt closes it in this CAS.
+					if err := markRuntimeValidationFailureRepairStopped(&aggregate.Facts, trigger.failure, trigger.convergence, stop); err != nil {
+						return err
+					}
 				}
 			}
 		}

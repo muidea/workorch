@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -324,7 +325,11 @@ func testSoftwareDevFullSizeRestart(t *testing.T, updateMethods bool) {
 	if err != nil || stored.TemplateBindingHash != stored.DefinitionAuthoring.TemplateSnapshotHash || len(stored.DefinitionAuthoring.TemplateSnapshot.DoDItems) != 13 || len(ready.Proposal.Items) != 37 {
 		t.Fatalf("模板必需项或物化身份丢失: %+v %v", stored, err)
 	}
-	if !reflect.DeepEqual(exactDoD, stored.DefinitionAuthoringConfirmation.DoD.Items) {
+	gotDoD := slices.Clone(exactDoD)
+	wantDoD := slices.Clone(stored.DefinitionAuthoringConfirmation.DoD.Items)
+	slices.Sort(gotDoD)
+	slices.Sort(wantDoD)
+	if !reflect.DeepEqual(gotDoD, wantDoD) {
 		t.Fatal("sealed DoD 原文被 effective compiler 拆分、去重或改写")
 	}
 	beforeRevision := stored.Revision

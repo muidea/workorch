@@ -51,7 +51,11 @@ func implementationWorkScopeSources(a RuntimeAggregate, cwi common.CoverageWorkI
 		if err != nil {
 			return runtimecontract.RuntimeImplementationWorkScopeSources{}, err
 		}
-		if requiresInitial {
+		skipDeferred, err := runtimeCWIDeferredRevalidationSkipsPreValidationWork(a, cwi)
+		if err != nil {
+			return runtimecontract.RuntimeImplementationWorkScopeSources{}, err
+		}
+		if requiresInitial || skipDeferred {
 			return runtimecontract.RuntimeImplementationWorkScopeSources{}, fmt.Errorf("%w: implementation work requires initial terminal proof before ordinary effects", common.ErrConflict)
 		}
 	}
@@ -123,6 +127,34 @@ func runtimeImplementationWorkRequiresInitialTerminalProof(a RuntimeAggregate, c
 	return true, nil
 }
 
+// runtimeCWIDeferredRevalidationSkipsPreValidationWork routes clean
+// applicability-reopened CWIs directly to deterministic terminal revalidation
+// before opening ImplementationWork ScopePreview. Open rounds, active previews,
+// and pending input revisions still keep ImplementationWork enabled; real
+// validation failures continue through ValidationFailureRepair and reopen.
+func runtimeCWIDeferredRevalidationSkipsPreValidationWork(a RuntimeAggregate, cwi common.CoverageWorkItemID) (bool, error) {
+	row, found := runtimeCoverageByID(a.Facts.Coverage)[cwi]
+	if !found || !runtimecontract.RuntimeCWIIsDeferredRevalidation(row) {
+		return false, nil
+	}
+	if a.ImplementationWork.ScopePreview != nil && a.ImplementationWork.ScopePreview.Request.CoverageWorkItemID == cwi {
+		return false, nil
+	}
+	for _, round := range a.ImplementationWork.Rounds {
+		if round.CoverageWorkItemID == cwi && round.CompletedReceiptSetHash == "" && round.FailedReceiptHash == "" {
+			return false, nil
+		}
+	}
+	pending, err := runtimecontract.PendingRuntimeValidationInputRevision(a.SemanticPlanning, a.ImplementationWork, cwi)
+	if err != nil {
+		return false, err
+	}
+	if pending != nil {
+		return false, nil
+	}
+	return true, nil
+}
+
 // RuntimeImplementationWorkPurposePending 只读取 persisted purpose/round 与 exact CWI 声明。
 // 它不选择 effect；terminal choice、repair、失败和其它 CWI 均不会得到工作豁免。
 func RuntimeImplementationWorkPurposePending(a RuntimeAggregate) bool {
@@ -154,6 +186,10 @@ func RuntimeImplementationWorkPurposePending(a RuntimeAggregate) bool {
 		if len(focus.CoverageWorkItemIDs) == 1 && focus.CoverageWorkItemIDs[0] == cwi && focus.ImplementationWorkPolicy != nil {
 			requiresInitial, err := runtimeImplementationWorkRequiresInitialTerminalProof(a, cwi, focus)
 			if err != nil || requiresInitial {
+				return false
+			}
+			skipDeferred, err := runtimeCWIDeferredRevalidationSkipsPreValidationWork(a, cwi)
+			if err != nil || skipDeferred {
 				return false
 			}
 			return true
@@ -227,7 +263,11 @@ func NextRuntimeImplementationWorkScopeRequest(a RuntimeAggregate) (*runtimecont
 			if err != nil {
 				return nil, err
 			}
-			if requiresInitial {
+			skipDeferred, err := runtimeCWIDeferredRevalidationSkipsPreValidationWork(a, cwi)
+			if err != nil {
+				return nil, err
+			}
+			if requiresInitial || skipDeferred {
 				return nil, nil
 			}
 			declared = true

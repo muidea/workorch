@@ -46,7 +46,10 @@ func shellReadValidationInputSubject(directory string, targets []string, binding
 	if len(binding.CheckAttestations) != 0 {
 		protocol = binding.CheckAttestations[0].ObservationProtocolRef
 	}
-	closureInputScope := pkg != "" && shellIsolatedPackageAllowsClosureInputScope(directory, protocol, pkg)
+	closureInputScope, closureExtraFiles := false, []string(nil)
+	if pkg != "" && shellProjectMultiFailureProtocol(protocol) {
+		closureInputScope, closureExtraFiles = resolveShellProjectInputReviewScope(directory, protocol, pkg)
+	}
 	var refs []string
 	for _, target := range toolchain.NormalizeStrings(targets) {
 		if toolchain.SandboxPathExcluded(target) {
@@ -55,7 +58,14 @@ func shellReadValidationInputSubject(directory string, targets []string, binding
 		// Other packages' tests remain mandatory execution inputs, but are not
 		// semantic inputs to this requirement's independent review. Helpers and
 		// fixtures belonging to another isolated harness cannot be borrowed.
-		projectInput := shellProjectMultiFailureProtocol(protocol) && !closureInputScope && !strings.HasSuffix(target, ".go") && !strings.HasPrefix(target, "workorch_validation/")
+		projectInput := false
+		if shellProjectMultiFailureProtocol(protocol) && !strings.HasPrefix(target, "workorch_validation/") {
+			if closureInputScope {
+				projectInput = slices.Contains(closureExtraFiles, target)
+			} else {
+				projectInput = !strings.HasSuffix(target, ".go")
+			}
+		}
 		if (!review && slices.Contains(maintenanceTargets, target)) || projectInput || strings.HasPrefix(target, prefix) || target == "go.mod" || target == "go.sum" || target == "go.work" || target == "go.work.sum" {
 			refs = append(refs, target)
 		}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -517,7 +518,7 @@ func RuntimeValidationFailureStructuralFingerprint(fact EvidenceFact, diagnostic
 			writeHashString(h, fmt.Sprint(o.OutputTruncated))
 			structural := make([]string, 0, len(o.CheckFailures))
 			for _, detail := range o.CheckFailures {
-				structural = append(structural, strings.Join([]string{
+				parts := []string{
 					strings.TrimSpace(detail.CheckRef),
 					strings.TrimSpace(detail.CaseRef),
 					strings.TrimSpace(detail.PackageRef),
@@ -526,7 +527,13 @@ func RuntimeValidationFailureStructuralFingerprint(fact EvidenceFact, diagnostic
 					detail.ReportedAssertion.Code,
 					detail.ReportedAssertion.ExpectedShape,
 					detail.ReportedAssertion.ObservedShape,
-				}, "\x00"))
+				}
+				if detail.ReportedAssertion.Code == "" {
+					if norm := normalizeVolatileValidationAssertionText(detail.AssertionText); norm != "" {
+						parts = append(parts, "txt:"+norm)
+					}
+				}
+				structural = append(structural, strings.Join(parts, "\x00"))
 			}
 			slices.Sort(structural)
 			structural = slices.Compact(structural)
@@ -535,6 +542,33 @@ func RuntimeValidationFailureStructuralFingerprint(fact EvidenceFact, diagnostic
 		}
 	}
 	return RuntimeValidationFailureFingerprintForDiagnostic(fact, diagnostic, bindings...)
+}
+
+var (
+	validationISOTimestampPattern = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\b`)
+	validationTempPathPattern     = regexp.MustCompile(`(?:/tmp|/var/folders)/[^\s"'),;:]+`)
+	validationHexAddrPattern      = regexp.MustCompile(`\b0x[0-9a-fA-F]+\b`)
+	validationMetricUnitPattern   = regexp.MustCompile(`\b\d+(?:\.\d+)?(?:(?:ns|µs|us|ms|KB|KiB|MB|MiB|GB|GiB|s)\b|%)(\s|[,;)\]]|$)`)
+	validationPIDPortPattern      = regexp.MustCompile(`(?i)\b(pid|port)([=:\s]+)\d+\b`)
+	validationWhitespacePattern   = regexp.MustCompile(`\s+`)
+)
+
+// normalizeVolatileValidationAssertionText strips only transient execution noise
+// (timestamps, temp paths, hex pointers, timed/sized metric readings, PID/port
+// numbers) while preserving item identifiers and failure clauses so monotonic
+// shrinkage of multi-item failures is not misclassified as a stall.
+func normalizeVolatileValidationAssertionText(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	s = validationISOTimestampPattern.ReplaceAllString(s, "<TS>")
+	s = validationTempPathPattern.ReplaceAllString(s, "<TMP>")
+	s = validationHexAddrPattern.ReplaceAllString(s, "<HEX>")
+	s = validationMetricUnitPattern.ReplaceAllString(s, "<METRIC>${1}")
+	s = validationPIDPortPattern.ReplaceAllString(s, "${1}${2}<NUM>")
+	s = validationWhitespacePattern.ReplaceAllString(s, " ")
+	return strings.TrimSpace(s)
 }
 
 // Rejected evidence deliberately has no CWI credit. Resolve its diagnostic

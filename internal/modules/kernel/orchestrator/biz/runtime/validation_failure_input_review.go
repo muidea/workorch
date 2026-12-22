@@ -126,8 +126,8 @@ func openRuntimeFailureInputReview(a *RuntimeAggregate, fact runtimecontract.Evi
 	if fact.Validation == nil || (len(fact.Validation.FailedChecks) == 0 && !isBuildInputReview && !isUnobservedSupplementReview && !isContractViolationReview) {
 		return false, nil
 	}
-	if validationFailureRepairBudgetExhaustedForEvidence(*a, fact, trigger.failure.ValidationDiagnostic, trigger.convergence) {
-		return true, markRuntimeValidationFailureRepairExhausted(&a.Facts, trigger.failure, trigger.convergence)
+	if stop := evaluateValidationFailureRepairStop(*a, fact, trigger.failure.ValidationDiagnostic, trigger.convergence); stop.kind != validationFailureRepairStopNone {
+		return true, markRuntimeValidationFailureRepairStopped(&a.Facts, trigger.failure, trigger.convergence, stop)
 	}
 	fingerprint := runtimecontract.RuntimeValidationFailureFingerprintForDiagnostic(fact, trigger.failure.ValidationDiagnostic, binding)
 	if fingerprint == "" {

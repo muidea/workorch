@@ -1179,6 +1179,7 @@ func assertSoftwareDevAcceptanceSlicePolicy(t *testing.T, hints map[string]any) 
 	}
 	want := map[string]bool{
 		"slice-primary-state-change":     false,
+		"slice-output-hygiene":           false,
 		"slice-direct-validation":        false,
 		"slice-template-closeout":        false,
 		"slice-version-control-snapshot": false,
@@ -1187,6 +1188,7 @@ func assertSoftwareDevAcceptanceSlicePolicy(t *testing.T, hints map[string]any) 
 	}
 	wantMaxWorkItems := map[string]int{
 		"slice-primary-state-change":     2,
+		"slice-output-hygiene":           8,
 		"slice-direct-validation":        16,
 		"slice-template-closeout":        16,
 		"slice-version-control-snapshot": 2,
@@ -1214,6 +1216,8 @@ func assertSoftwareDevAcceptanceSlicePolicy(t *testing.T, hints map[string]any) 
 		switch id {
 		case "slice-primary-state-change":
 			assertStringListContains(t, match["evidenceRoles"].([]any), "primary_state_change")
+		case "slice-output-hygiene":
+			assertStringListContains(t, match["evidenceRoles"].([]any), "output_hygiene")
 		case "slice-direct-validation":
 			assertStringListContains(t, match["missingEvidenceKinds"].([]any), "validation")
 		case "slice-template-closeout":
@@ -1234,11 +1238,12 @@ func assertSoftwareDevAcceptanceSlicePolicy(t *testing.T, hints map[string]any) 
 		}
 	}
 	if !(priorities["slice-primary-state-change"] < priorities["slice-direct-validation"] &&
-		priorities["slice-direct-validation"] < priorities["slice-template-closeout"] &&
+		priorities["slice-direct-validation"] < priorities["slice-output-hygiene"] &&
+		priorities["slice-output-hygiene"] < priorities["slice-template-closeout"] &&
 		priorities["slice-template-closeout"] < priorities["slice-supplemental-evidence"] &&
 		priorities["slice-supplemental-evidence"] < priorities["slice-version-control-snapshot"] &&
 		priorities["slice-version-control-snapshot"] < priorities["slice-remaining-acceptance"]) {
-		t.Fatalf("acceptanceSlicePolicy priorities = %+v, want monotonic primary -> direct -> template_closeout -> supplemental -> snapshot -> remaining", priorities)
+		t.Fatalf("acceptanceSlicePolicy priorities = %+v, want monotonic primary -> direct -> output_hygiene -> template_closeout -> supplemental -> snapshot -> remaining", priorities)
 	}
 	templateBindings, ok := hints["templateProofBindings"].(map[string]any)
 	if !ok {
@@ -1251,8 +1256,16 @@ func assertSoftwareDevAcceptanceSlicePolicy(t *testing.T, hints map[string]any) 
 	foundSummaryConsumer := false
 	for idx, raw := range bindingEntries {
 		entry := raw.(map[string]any)
-		if role := testStringFromAny(entry["evidenceRole"]); role != "template_closeout" {
-			t.Fatalf("templateProofBindings[%d] evidenceRole = %q, want template_closeout", idx, role)
+		ref := testStringFromAny(entry["candidateItemRef"])
+		wantRole := "template_closeout"
+		if ref == "derived-dod:template:000005" || ref == "derived-dod:template:000011" {
+			wantRole = "output_hygiene"
+		}
+		if role := testStringFromAny(entry["evidenceRole"]); role != wantRole {
+			t.Fatalf("templateProofBindings[%d] (%s) evidenceRole = %q, want %q", idx, ref, role, wantRole)
+		}
+		if ref == "derived-dod:template:000010" && testStringFromAny(entry["validationRecipeId"]) != "software-dev-artifact-validation-evidence" {
+			t.Fatalf("templateProofBindings[%d] (%s) validationRecipeId = %q, want software-dev-artifact-validation-evidence", idx, ref, testStringFromAny(entry["validationRecipeId"]))
 		}
 		if testStringFromAny(entry["candidateItemRef"]) == "derived-dod:template:000012" {
 			for _, rawRule := range entry["lineageAssertions"].([]any) {

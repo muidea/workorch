@@ -286,6 +286,6 @@ func runtimeContractCatalog() string {
 		"[RULE:semantic_schema_note] Document schemaVersion const is \"" + runtimecontract.RuntimeSemanticPlanDocumentSchemaCurrent + "\". Strict output JSON Schema is carried by the transport text.format; dynamic batchId, batchSequence, batchCoverageWorkItemIds, allowedOwnerModuleIds, allowedOperationKinds, allowedTargetPolicies, and requiredCheckRefs are sealed in C3.semantic-authority.manifest.",
 		"=== OPERATIONS / ASSESSMENT CONTRACT ===",
 		runtimeCandidateContractCatalogCurrent(),
-		"[RULE:operations_schema_note] Strict output JSON Schema is carried by the transport text.format; exact wireRules, requiredOperationSequence, operationContracts, allowedTargetRefs, forbiddenTopLevelFields, and manifestHash/wireContractHash are sealed in C3.runtime-authority.outputContract.",
+		"[RULE:operations_schema_note] Strict output JSON Schema is carried by the transport text.format; exact wireRules, requiredOperationSequence, operationContracts, allowedTargetRefs, forbiddenTopLevelFields, and manifestHash/wireContractHash are sealed in C3.runtime-authority.outputContract. For multi-item validation inputs, emit separate named subchecks or distinct per-item failure reports instead of collapsing unrelated items into a single aggregated fatal message.",
 	}, "\n")
 }

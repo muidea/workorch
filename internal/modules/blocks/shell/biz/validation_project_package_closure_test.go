@@ -533,14 +533,22 @@ func TestProjectPackageClosureAndFullProjectParityForInputReviewAndOwnerRevision
 	runScenario(t, "deliverable_os_exec_fallback", modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic,
 		map[string]string{"pkg/a/a_test.go": "package a\nimport (\"os/exec\"; \"testing\")\nfunc TestA(t *testing.T){ _ = exec.Command; if Value()!=7 { t.Fatal(\"a\") } }\n"},
 		failBody, false, true)
-	runScenario(t, "isolated_os_exec_full_project", modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, nil,
+	runScenario(t, "isolated_os_exec_go_module_closure", modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, nil,
 		func(checks []runtimecontract.RuntimeValidationCheckAttestationBinding) string {
 			return fmt.Sprintf("package checks\nimport (\"os/exec\"; \"testing\"; \"fixture/pkg/a\")\nfunc %s(t *testing.T){ _ = exec.Command; if a.Value()==7 { t.Fatal(\"fail\") } }\n", checks[0].NativeCheckRef)
-		}, true, true)
+		}, false, true)
 	runScenario(t, "go_work_sum_full_project", modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic,
 		map[string]string{"go.work.sum": ""},
 		failBody, true, true)
-	runScenario(t, "artifact_protocol_full_project", modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact, nil,
+	runScenario(t, "isolated_parent_traversal_full_project", modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, nil,
+		func(checks []runtimecontract.RuntimeValidationCheckAttestationBinding) string {
+			return fmt.Sprintf("package checks\nimport (\"testing\"; \"fixture/pkg/a\")\nfunc %s(t *testing.T){ _ = \"../README.md\"; if a.Value()==7 { t.Fatal(\"fail\") } }\n", checks[0].NativeCheckRef)
+		}, true, true)
+	runScenario(t, "isolated_directory_walk_full_project", modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, nil,
+		func(checks []runtimecontract.RuntimeValidationCheckAttestationBinding) string {
+			return fmt.Sprintf("package checks\nimport (\"os\"; \"testing\"; \"fixture/pkg/a\")\nfunc %s(t *testing.T){ _, _ = os.ReadDir(\".\"); if a.Value()==7 { t.Fatal(\"fail\") } }\n", checks[0].NativeCheckRef)
+		}, true, true)
+	runScenario(t, "artifact_protocol_go_module_closure", modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact, nil,
 		func(checks []runtimecontract.RuntimeValidationCheckAttestationBinding) string {
 			var b strings.Builder
 			b.WriteString("package checks\nimport (\"testing\"; \"fixture/pkg/a\")\n")
@@ -548,7 +556,7 @@ func TestProjectPackageClosureAndFullProjectParityForInputReviewAndOwnerRevision
 				fmt.Fprintf(&b, "func %s(t *testing.T){ if a.Value()==7 { t.Fatal(\"fail\") } }\n", c.NativeCheckRef)
 			}
 			return b.String()
-		}, true, true)
+		}, false, true)
 }
 
 func TestProjectPackageClosureAllowsEllipsisButRejectsParentTraversal(t *testing.T) {
@@ -623,10 +631,68 @@ func TestProjectGoModuleClosureExcludesUnreferencedRootNonGoFilesDespiteDelivera
 		}
 	})
 
+	t.Run("non_io_deliverable_test_does_not_pull_referenced_non_go_files", func(t *testing.T) {
+		extra := map[string]string{
+			"README.md":           "# Root README\n",
+			"Makefile":            "all:\n\tgo test ./...\n",
+			"config.example.yaml": "port: 8080\n",
+			"pkg/a/a_test.go":     "package a\nimport \"testing\"\nfunc TestA(t *testing.T){ _ = \"config.example.yaml\"; _ = \"README.md\"; if Value() != 7 { t.Fatal(\"bad\") } }\n",
+		}
+		request, execution, _, _ := projectClosureFixture(t, extra, func(checkName string) string {
+			return fmt.Sprintf("package checks\nimport (\"testing\"; \"fixture/pkg/a\")\nfunc %s(t *testing.T){ if a.Value()!=7 { t.Fatal(\"bad\") } }\n", checkName)
+		})
+		completed, err := NewRuntimeAdapter().executeShellProjectConjunction(context.Background(), request, execution)
+		if err != nil || completed.Conjunction == nil || !completed.Conjunction.Complete {
+			t.Fatalf("go_module_closure with non-I/O test failed: err=%v conjunction=%+v", err, completed.Conjunction)
+		}
+		copied := copiedTargetSet(completed.Result)
+		for _, mustExclude := range []string{"README.md", "Makefile", "config.example.yaml"} {
+			if copied[mustExclude] {
+				t.Fatalf("non-I/O deliverable test unexpectedly copied %q (copied=%v)", mustExclude, copied)
+			}
+		}
+	})
+
+	t.Run("selective_extra_files_copies_only_referenced_config", func(t *testing.T) {
+		extra := map[string]string{
+			"README.md":           "# Root README\n",
+			"Makefile":            "all:\n\tgo test ./...\n",
+			"config.example.yaml": "port: 8080\n",
+			"cmd/tool/main.go":    "package main\nconst DefaultConfig = \"config.example.yaml\"\nfunc main(){ _ = DefaultConfig }\n",
+			"pkg/a/a_test.go":     "package a\nimport (\"os/exec\"; \"testing\")\nfunc TestA(t *testing.T){ _ = exec.Command; if Value() != 7 { t.Fatal(\"bad\") } }\n",
+		}
+		request, execution, root, _ := projectClosureFixture(t, extra, func(checkName string) string {
+			return fmt.Sprintf("package checks\nimport (\"testing\"; \"fixture/pkg/a\")\nfunc %s(t *testing.T){ if a.Value()!=7 { t.Fatal(\"bad\") } }\n", checkName)
+		})
+		completed, err := NewRuntimeAdapter().executeShellProjectConjunction(context.Background(), request, execution)
+		if err != nil || completed.Conjunction == nil || !completed.Conjunction.Complete {
+			t.Fatalf("go_module_closure selective ExtraFiles failed: err=%v conjunction=%+v", err, completed.Conjunction)
+		}
+		copied := copiedTargetSet(completed.Result)
+		if !copied["config.example.yaml"] {
+			t.Fatalf("selective ExtraFiles missing config.example.yaml: %v", copied)
+		}
+		if copied["README.md"] || copied["Makefile"] {
+			t.Fatalf("selective ExtraFiles unexpectedly copied unreferenced files: %v", copied)
+		}
+		ownerSet, err := shellValidationOwnerDependencies("definition", toolchain.CommandRequest{WorkspaceID: request.WorkspaceID, ManagedValidation: request.ManagedValidation}, completed.Result.ValidationCopiedInputs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeNativeStructureSource(t, root, "README.md", "# Updated README\n")
+		observed, missing, err := observeShellValidationCopiedInputs(context.Background(), root, ownerSet)
+		if err != nil || missing {
+			t.Fatalf("observe after README edit: missing=%v err=%v", missing, err)
+		}
+		afterEdit, err := shellValidationOwnerDependencies("definition", toolchain.CommandRequest{WorkspaceID: request.WorkspaceID, ManagedValidation: request.ManagedValidation}, observed)
+		if err != nil || afterEdit.SetHash != ownerSet.SetHash {
+			t.Fatalf("README edit invalidated selective go_module_closure OwnerRevisionSet: err=%v before=%s after=%s", err, ownerSet.SetHash, afterEdit.SetHash)
+		}
+	})
+
 	for name, aTestBody := range map[string]string{
-		"references_config_example": "package a\nimport \"testing\"\nfunc TestA(t *testing.T){ _ = \"config.example.yaml\"; if Value() != 7 { t.Fatal(\"bad\") } }\n",
-		"references_readme":         "package a\nimport \"testing\"\nfunc TestA(t *testing.T){ _ = \"../../README.md\"; if Value() != 7 { t.Fatal(\"bad\") } }\n",
-		"invokes_make":              "package a\nimport (\"os/exec\"; \"testing\")\nfunc TestA(t *testing.T){ _ = exec.Command(\"make\", \"test\"); if Value() != 7 { t.Fatal(\"bad\") } }\n",
+		"references_readme": "package a\nimport \"testing\"\nfunc TestA(t *testing.T){ _ = \"../../README.md\"; if Value() != 7 { t.Fatal(\"bad\") } }\n",
+		"invokes_make":      "package a\nimport (\"os/exec\"; \"testing\")\nfunc TestA(t *testing.T){ _ = exec.Command(\"make\", \"test\"); if Value() != 7 { t.Fatal(\"bad\") } }\n",
 	} {
 		t.Run("fail_closed_when_"+name, func(t *testing.T) {
 			extra := map[string]string{
@@ -647,5 +713,122 @@ func TestProjectGoModuleClosureExcludesUnreferencedRootNonGoFilesDespiteDelivera
 				t.Fatalf("%s must fall back to full_project and copy root non-Go files, got %v", name, copied)
 			}
 		})
+	}
+}
+
+func TestProjectArtifactTargetClosureExcludesDeliverableGoFiles(t *testing.T) {
+	root, internal := t.TempDir(), t.TempDir()
+	recipe := isolatedInputRecipe()
+	recipe.AdapterRef = modulecommon.ValidationRecipeAdapterProjectMultiFailureArtifact
+	recipe.InputReviewProtocolRef = runtimecontract.RuntimeValidationInputReviewProtocol
+	_, requirement, _ := conjunctiveSourceRequirement(t)
+	requirement.ValidationRecipeID = recipe.ID
+	requirement.Hash = runtimecontract.StableRuntimeValidationProofRequirementHash(requirement)
+	checks, ok := shellValidationCheckAttestations(recipe, requirement)
+	if !ok {
+		t.Fatal("missing check attestations")
+	}
+	target := shellValidationNativeCheckTargetRef(requirement, checks...)
+	var body strings.Builder
+	body.WriteString("package checks\nimport (\"os\"; \"path/filepath\"; \"strings\"; \"testing\")\n")
+	body.WriteString("func artifactModuleRoot(t *testing.T) string {\n\tt.Helper()\n\tdir, err := os.Getwd()\n\tif err != nil { t.Fatal(err) }\n\tfor {\n\t\tif _, err := os.Stat(filepath.Join(dir, \"go.mod\")); err == nil { return dir }\n\t\tparent := filepath.Dir(dir)\n\t\tif parent == dir { t.Fatal(\"go.mod not found\") }\n\t\tdir = parent\n\t}\n}\n")
+	for _, c := range checks {
+		fmt.Fprintf(&body, "func %s(t *testing.T){\n\troot := artifactModuleRoot(t)\n\tr, err := os.ReadFile(filepath.Join(root, \"README.md\"))\n\tif err != nil || !strings.Contains(string(r), \"MCP\") { t.Fatalf(\"bad readme: %%v\", err) }\n\tc, err := os.ReadFile(filepath.Join(root, \"mcp-config.json\"))\n\tif err != nil || !strings.Contains(string(c), \"server\") { t.Fatalf(\"bad cfg: %%v\", err) }\n}\n", c.NativeCheckRef)
+	}
+	files := map[string]string{
+		"go.mod":          "module fixture\ngo 1.26\n",
+		"README.md":       "# MCP LSP-Bridge\n",
+		"mcp-config.json": "{\"server\":\"ok\"}\n",
+		"pkg/a/a.go":      "package a\nfunc Value() int { return 7 }\n",
+		"pkg/b/b.go":      "package b\nfunc Other() int { return 99 }\n",
+		target:            body.String(),
+	}
+	var refs []string
+	for ref, content := range files {
+		writeNativeStructureSource(t, root, ref, content)
+		refs = append(refs, ref)
+	}
+	slices.Sort(refs)
+	manifest := shellTestWorkspaceManifestBinding("artifact-target-closure", refs)
+	surfaces := shellValidationSurfaces([]runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationRecipe{recipe}, []runtimecontract.RuntimeValidationProofRequirement{requirement}, manifest, "policy", root)
+	if len(surfaces) != 1 || len(surfaces[0].ProofRequirementBindings) != 1 {
+		t.Fatalf("expected 1 validation binding, got surfaces=%+v", surfaces)
+	}
+	binding := surfaces[0].ProofRequirementBindings[0]
+	var reviewed []string
+	for _, f := range binding.InputReview.Files {
+		reviewed = append(reviewed, f.TargetRef)
+	}
+	for _, must := range []string{"go.mod", "README.md", "mcp-config.json", target} {
+		if !slices.Contains(reviewed, must) {
+			t.Fatalf("artifact_target_closure InputReview missing %q (reviewed=%v)", must, reviewed)
+		}
+	}
+	for _, mustExclude := range []string{"pkg/a/a.go", "pkg/b/b.go"} {
+		if slices.Contains(reviewed, mustExclude) {
+			t.Fatalf("artifact_target_closure InputReview unexpectedly included %q (reviewed=%v)", mustExclude, reviewed)
+		}
+	}
+	request := toolchain.CommandRequest{
+		WorkspaceID: "ws", RunID: "run", StepID: "dispatch/op",
+		WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
+		ValidationRecipeID: recipe.ID, ValidationRecipes: []runtimecontract.RuntimeValidationRecipe{recipe},
+		Command: recipe.Command, Args: recipe.Args, TimeoutMillis: 120000,
+		TargetRefs: []string{target}, ValidationScopeTargetRefs: refs,
+		ValidationCheckAttestations: checks, ValidationProofBinding: binding,
+		ManagedValidation: runtimecontract.RuntimeManagedValidation{RuntimeManaged: true, Kind: runtimecontract.RuntimeBlockKindManagedValidationSession},
+	}
+	if err := instrumentManagedValidationNativeChecks(&request); err != nil {
+		t.Fatal(err)
+	}
+	execution := runtimecontract.RuntimeOperationExecutionContext{
+		WorkspaceID: request.WorkspaceID, RunID: request.RunID, DispatchID: "dispatch", OperationID: "op",
+		WorkspaceDeliverableDirectory: root, WorkspaceInternalDirectory: internal,
+		Execution: runtimecontract.RuntimeOperationExecutionEnvelope{
+			ExecutionKey:        runtimecontract.StableRuntimeOperationExecutionKey(request.WorkspaceID, request.RunID, "dispatch", "op"),
+			Fence:               1,
+			OperationHash:       "artifact-closure-op-hash",
+			AuthorityHash:       "artifact-closure-auth-hash",
+			ExpectedEffectScope: runtimecontract.RuntimeEffectEphemeralSession,
+			IdempotencyClass:    runtimecontract.RuntimeOperationIdempotencyAtMostOnce,
+		},
+	}
+	completed, execErr := NewRuntimeAdapter().executeShellProjectConjunction(context.Background(), request, execution)
+	if execErr != nil || completed.Conjunction == nil || !completed.Conjunction.Complete {
+		t.Fatalf("artifact_target_closure execution failed: err=%v conjunction=%+v", execErr, completed.Conjunction)
+	}
+	copied := copiedTargetSet(completed.Result)
+	for _, must := range []string{"go.mod", "README.md", "mcp-config.json", target} {
+		if !copied[must] {
+			t.Fatalf("artifact_target_closure omitted %q (copied=%v)", must, copied)
+		}
+	}
+	for _, mustExclude := range []string{"pkg/a/a.go", "pkg/b/b.go"} {
+		if copied[mustExclude] {
+			t.Fatalf("artifact_target_closure unexpectedly copied deliverable Go file %q (copied=%v)", mustExclude, copied)
+		}
+	}
+	ownerSet, err := shellValidationOwnerDependencies("definition", toolchain.CommandRequest{WorkspaceID: request.WorkspaceID, ManagedValidation: request.ManagedValidation}, completed.Result.ValidationCopiedInputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertInputReviewSubsetOfOwnerSet(t, binding, ownerSet)
+	writeNativeStructureSource(t, root, "pkg/a/a.go", "package a\nfunc Value() int { return 42 }\n")
+	observed, missing, err := observeShellValidationCopiedInputs(context.Background(), root, ownerSet)
+	if err != nil || missing {
+		t.Fatalf("observe after Go edit: missing=%v err=%v", missing, err)
+	}
+	afterGoEdit, err := shellValidationOwnerDependencies("definition", toolchain.CommandRequest{WorkspaceID: request.WorkspaceID, ManagedValidation: request.ManagedValidation}, observed)
+	if err != nil || afterGoEdit.SetHash != ownerSet.SetHash {
+		t.Fatalf("Go file edit invalidated artifact_target_closure OwnerRevisionSet: before=%s after=%s err=%v", ownerSet.SetHash, afterGoEdit.SetHash, err)
+	}
+	writeNativeStructureSource(t, root, "README.md", "# MCP LSP-Bridge Updated\n")
+	observedReadme, missing, err := observeShellValidationCopiedInputs(context.Background(), root, ownerSet)
+	if err != nil || missing {
+		t.Fatalf("observe after README edit: missing=%v err=%v", missing, err)
+	}
+	afterReadmeEdit, err := shellValidationOwnerDependencies("definition", toolchain.CommandRequest{WorkspaceID: request.WorkspaceID, ManagedValidation: request.ManagedValidation}, observedReadme)
+	if err != nil || afterReadmeEdit.SetHash == ownerSet.SetHash {
+		t.Fatalf("README edit failed to invalidate artifact_target_closure OwnerRevisionSet: before=%s after=%s err=%v", ownerSet.SetHash, afterReadmeEdit.SetHash, err)
 	}
 }

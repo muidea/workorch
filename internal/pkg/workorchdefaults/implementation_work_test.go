@@ -1,6 +1,7 @@
 package workorchdefaults
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,9 +32,8 @@ func TestDefaultImplementationWorkIsProfileScopedAndDoesNotRequireArtificialRoun
 				if requirement.ImplementationWorkPolicy.MaxUnverifiedEffectRounds != 3 {
 					t.Fatalf("software-dev MaxUnverifiedEffectRounds = %d, want 3", requirement.ImplementationWorkPolicy.MaxUnverifiedEffectRounds)
 				}
-				if len(requirement.ImplementationWorkPolicy.InitialTerminalProofEvidenceRoles) != 1 ||
-					requirement.ImplementationWorkPolicy.InitialTerminalProofEvidenceRoles[0] != "template_closeout" {
-					t.Fatalf("software-dev InitialTerminalProofEvidenceRoles = %v, want [template_closeout]", requirement.ImplementationWorkPolicy.InitialTerminalProofEvidenceRoles)
+				if !slices.Equal(requirement.ImplementationWorkPolicy.InitialTerminalProofEvidenceRoles, []string{"output_hygiene", "template_closeout"}) {
+					t.Fatalf("software-dev InitialTerminalProofEvidenceRoles = %v, want [output_hygiene template_closeout]", requirement.ImplementationWorkPolicy.InitialTerminalProofEvidenceRoles)
 				}
 				if err := runtimecontract.ValidateRuntimeImplementationWorkAvailability([]runtimecontract.RuntimeProfileContract{profile}); err != nil {
 					t.Fatal(err)

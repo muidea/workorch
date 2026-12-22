@@ -798,6 +798,22 @@ func SemanticPlanActiveCoverageIDsForDrive(facts runtimecontract.RuntimeFacts, o
 		}
 	}
 	if len(active) != 0 {
+		if len(active) > 1 {
+			activeSet := make(map[common.CoverageWorkItemID]struct{}, len(active))
+			for _, id := range active {
+				activeSet[id] = struct{}{}
+			}
+			coverageByID := runtimeCoverageByID(facts.Coverage)
+			for _, id := range order.Normalized().CoverageOrder {
+				if _, ok := activeSet[id]; !ok {
+					continue
+				}
+				if row, found := coverageByID[id]; found && runtimecontract.RuntimeCWIIsDeferredRevalidation(row) {
+					return []common.CoverageWorkItemID{id}
+				}
+				break
+			}
+		}
 		return active
 	}
 	for _, id := range order.Normalized().CoverageOrder {

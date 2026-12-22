@@ -546,3 +546,100 @@ func TestRuntimeImplementationWorkAwaitingTerminalProofAfterEffect(t *testing.T)
 		t.Fatal("expected later reopen watermark to exclude earlier InputRevision effect round")
 	}
 }
+
+func TestCompileRuntimeRetainedCoverageOrderAllowsTerminalProofAndRejectsEffect(t *testing.T) {
+	items := []RuntimeCoverageItem{
+		{ID: "cwi-001", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-001", TargetText: "one", Order: 1},
+		{ID: "cwi-002", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-002", TargetText: "two", Order: 2},
+		{ID: "cwi-003", SliceID: "slice-1", SourceScope: "dodItem", SourceID: "dod-003", TargetText: "three", Order: 3},
+	}
+	makeSingleGen := func(id common.CoverageWorkItemID, purpose RuntimeImplementationWorkPurpose, rev uint64) RuntimeSemanticPlanningGeneration {
+		m := retainedOrderMultiItemManifest(t, []RuntimeCoverageItem{items[0]})
+		for _, item := range items {
+			if item.ID == id {
+				m = retainedOrderMultiItemManifest(t, []RuntimeCoverageItem{item})
+				break
+			}
+		}
+		doc := RuntimeSemanticPlanDocument{
+			SchemaVersion:         RuntimeSemanticPlanDocumentSchemaCurrent,
+			ManifestHash:          m.Hash,
+			DefinitionSeedHash:    m.DefinitionSeedHash,
+			PlanStep:              RuntimeSemanticPlanStepCoverageOrder,
+			CoverageOrder:         []common.CoverageWorkItemID{id},
+			ImplementationPurpose: purpose,
+		}
+		return RuntimeSemanticPlanningGeneration{
+			RetiredAtStateRevision: rev,
+			Reason:                 RuntimeSemanticPlanningRetirementCWIReopened,
+			Snapshot: RuntimeSemanticPlanningLedger{
+				SchemaVersion:         RuntimeSemanticPlanningLedgerSchemaCurrent,
+				Phase:                 RuntimeSemanticPlanningOrderAccepted,
+				DefinitionSeedHash:    m.DefinitionSeedHash,
+				Manifest:              &m,
+				StablePrefixHash:      "prefix-" + string(id),
+				LogicalRequestID:      "req-" + string(id),
+				CoverageOrderDocument: &doc,
+				Document:              &doc,
+				DocumentHash:          StableRuntimeSemanticPlanDocumentHash(doc),
+				PendingCoverageIDs:    []common.CoverageWorkItemID{id},
+			},
+		}
+	}
+
+	// terminal_proof generations compose cleanly for Wave 1 retained ordering.
+	history := []RuntimeSemanticPlanningGeneration{
+		makeSingleGen("cwi-001", RuntimeImplementationWorkPurposeTerminal, 10),
+		makeSingleGen("cwi-002", RuntimeImplementationWorkPurposeTerminal, 20),
+	}
+	wave1 := retainedOrderMultiItemManifest(t, items[:2])
+	doc, compiled, ok := CompileRuntimeRetainedCoverageOrderWithCarryover(wave1, history, nil)
+	if !ok || compiled == nil {
+		t.Fatal("expected terminal_proof generations to compose into Wave 1 retained order")
+	}
+	if compiled.Rule != runtimeRetainedComposedOrderRule {
+		t.Fatalf("Rule = %q, want %q", compiled.Rule, runtimeRetainedComposedOrderRule)
+	}
+	if err := compiled.Validate(&wave1, &doc); err != nil {
+		t.Fatalf("compiled.Validate: %v", err)
+	}
+	if err := ValidateCompiledOrderProvenanceWithManifest(compiled, &wave1, history); err != nil {
+		t.Fatalf("ValidateCompiledOrderProvenanceWithManifest: %v", err)
+	}
+	ledger := RuntimeSemanticPlanningLedger{
+		SchemaVersion:         RuntimeSemanticPlanningLedgerSchemaCurrent,
+		Phase:                 RuntimeSemanticPlanningOrderAccepted,
+		DefinitionSeedHash:    wave1.DefinitionSeedHash,
+		History:               history,
+		Manifest:              &wave1,
+		CompiledOrder:         compiled,
+		CoverageOrderDocument: &doc,
+		Document:              &doc,
+		DocumentHash:          StableRuntimeSemanticPlanDocumentHash(doc),
+		PendingCoverageIDs:    slicesCloneIDs(doc.CoverageOrder),
+	}
+	if err := ValidateRuntimeSemanticCarryoverCompiledOrderProvenance(ledger, nil); err != nil {
+		t.Fatalf("ValidateRuntimeSemanticCarryoverCompiledOrderProvenance: %v", err)
+	}
+
+	// implementation_work (effect) generations must remain excluded as order sources.
+	effectOnly := []RuntimeSemanticPlanningGeneration{
+		makeSingleGen("cwi-001", RuntimeImplementationWorkPurposeEffect, 10),
+		makeSingleGen("cwi-002", RuntimeImplementationWorkPurposeEffect, 20),
+	}
+	if _, _, ok := CompileRuntimeRetainedCoverageOrderWithCarryover(wave1, effectOnly, nil); ok {
+		t.Fatal("effect-purpose order documents must not serve as retained order sources")
+	}
+
+	// Brand-new unseen cwi-003 without PredecessorCarryover must still return false.
+	withUnseen := retainedOrderMultiItemManifest(t, items)
+	if _, _, ok := CompileRuntimeRetainedCoverageOrderWithCarryover(withUnseen, history, nil); ok {
+		t.Fatal("unseen CWI without carryover must force fresh semantic coverage_order")
+	}
+}
+
+func slicesCloneIDs(in []common.CoverageWorkItemID) []common.CoverageWorkItemID {
+	out := make([]common.CoverageWorkItemID, len(in))
+	copy(out, in)
+	return out
+}

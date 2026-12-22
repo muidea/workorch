@@ -28,16 +28,60 @@ func validationFailureRepairBudgetExhausted(facts runtimecontract.RuntimeFacts, 
 	return validationRepairExceedsBudget(facts, convergence.MaxAttempts)
 }
 
+type validationFailureRepairStopKind int
+
+const (
+	validationFailureRepairStopNone validationFailureRepairStopKind = iota
+	validationFailureRepairStopExhausted
+	validationFailureRepairStopStalled
+)
+
+type validationFailureRepairStopDecision struct {
+	kind          validationFailureRepairStopKind
+	repeatCount   int
+	failureSig    string
+	repairAttempt int
+	maxAttempts   int
+}
+
+func evaluateValidationFailureRepairStop(
+	aggregate RuntimeAggregate,
+	fact runtimecontract.EvidenceFact,
+	diagnostic *runtimecontract.ValidationFailureDiagnostic,
+	convergence runtimecontract.RuntimeValidationFailureRepairConvergence,
+) validationFailureRepairStopDecision {
+	facts := aggregate.Facts
+	decision := validationFailureRepairStopDecision{
+		repairAttempt: facts.Repair.RepairAttempts,
+		maxAttempts:   convergence.MaxAttempts,
+		failureSig:    fact.FailureSignature,
+	}
+	if facts.Repair.Exhausted || facts.Repair.RepairAttempts > convergence.MaxAttempts {
+		decision.kind = validationFailureRepairStopExhausted
+		return decision
+	}
+	if convergence.MaxAttempts > 2 {
+		if facts.Repair.NoProgressCount >= runtimeValidationRepairNoProgressLimit {
+			decision.kind = validationFailureRepairStopStalled
+			decision.repeatCount = facts.Repair.NoProgressCount
+			return decision
+		}
+		if sameCause := runtimeValidationFailureSameCauseRepeatCount(aggregate, fact, diagnostic); sameCause >= runtimeValidationRepairNoProgressLimit {
+			decision.kind = validationFailureRepairStopStalled
+			decision.repeatCount = sameCause
+			return decision
+		}
+	}
+	return decision
+}
+
 func validationFailureRepairBudgetExhaustedForEvidence(
 	aggregate RuntimeAggregate,
 	fact runtimecontract.EvidenceFact,
 	diagnostic *runtimecontract.ValidationFailureDiagnostic,
 	convergence runtimecontract.RuntimeValidationFailureRepairConvergence,
 ) bool {
-	if validationFailureRepairBudgetExhausted(aggregate.Facts, convergence) {
-		return true
-	}
-	return convergence.MaxAttempts > 2 && runtimeValidationFailureSameCauseRepeatCount(aggregate, fact, diagnostic) >= runtimeValidationRepairNoProgressLimit
+	return evaluateValidationFailureRepairStop(aggregate, fact, diagnostic, convergence).kind != validationFailureRepairStopNone
 }
 
 func runtimeAllSealedCoverageBindings(aggregate RuntimeAggregate) []runtimecontract.CoverageEvidenceBinding {
@@ -309,8 +353,8 @@ func openRuntimeValidationFailureRepairGeneration(aggregate *RuntimeAggregate, f
 	if trigger.route.ReopenImplementationWork {
 		return reopenImplementationWorkFromValidationFailure(aggregate, trigger)
 	}
-	if validationFailureRepairBudgetExhaustedForEvidence(*aggregate, fact, trigger.failure.ValidationDiagnostic, trigger.convergence) {
-		if err := markRuntimeValidationFailureRepairExhausted(&aggregate.Facts, trigger.failure, trigger.convergence); err != nil {
+	if stop := evaluateValidationFailureRepairStop(*aggregate, fact, trigger.failure.ValidationDiagnostic, trigger.convergence); stop.kind != validationFailureRepairStopNone {
+		if err := markRuntimeValidationFailureRepairStopped(&aggregate.Facts, trigger.failure, trigger.convergence, stop); err != nil {
 			return false, err
 		}
 		return false, nil
@@ -1012,14 +1056,40 @@ func runtimeStringsWithin(values, allowed []string) bool {
 }
 
 func markRuntimeValidationFailureRepairExhausted(facts *runtimecontract.RuntimeFacts, original runtimecontract.FailureFact, convergence runtimecontract.RuntimeValidationFailureRepairConvergence) error {
+	return markRuntimeValidationFailureRepairStopped(facts, original, convergence, validationFailureRepairStopDecision{
+		kind:          validationFailureRepairStopExhausted,
+		repairAttempt: facts.Repair.RepairAttempts,
+		maxAttempts:   convergence.MaxAttempts,
+		failureSig:    original.Signature,
+	})
+}
+
+func markRuntimeValidationFailureRepairStopped(
+	facts *runtimecontract.RuntimeFacts,
+	original runtimecontract.FailureFact,
+	convergence runtimecontract.RuntimeValidationFailureRepairConvergence,
+	stop validationFailureRepairStopDecision,
+) error {
 	if facts == nil {
 		return common.ErrInvalidArgument
 	}
 	facts.Repair.Exhausted = true
 	failure := original.Clone()
 	failure.Class = runtimecontract.FailureClassNoProgressExhausted
-	failure.Code = "validation_failure_repair_exhausted"
-	failure.Message = fmt.Sprintf("validation failure repair convergence %q exhausted its bounded %d attempts", convergence.ID, convergence.MaxAttempts)
+	if stop.kind == validationFailureRepairStopStalled {
+		failure.Code = "validation_failure_repair_stalled"
+		sig := strings.TrimSpace(stop.failureSig)
+		if sig == "" {
+			sig = strings.TrimSpace(original.Signature)
+		}
+		failure.Message = fmt.Sprintf(
+			"validation failure repair convergence %q stalled after %d/%d repeated no-progress failures (signature=%s, repairAttempts=%d/%d)",
+			convergence.ID, stop.repeatCount, runtimeValidationRepairNoProgressLimit, sig, stop.repairAttempt, stop.maxAttempts,
+		)
+	} else {
+		failure.Code = "validation_failure_repair_exhausted"
+		failure.Message = fmt.Sprintf("validation failure repair convergence %q exhausted its bounded %d attempts", convergence.ID, convergence.MaxAttempts)
+	}
 	return replaceRuntimeFailureAuthority(facts, failure, runtimeFailureAuthorityRetire, nil)
 }
 
@@ -1295,8 +1365,16 @@ func reopenImplementationWorkFromValidationFailure(aggregate *RuntimeAggregate, 
 			reopenCount++
 		}
 	}
-	if validationFailureRepairBudgetExhaustedForEvidence(*aggregate, trigger.fact, trigger.failure.ValidationDiagnostic, trigger.convergence) || reopenCount >= trigger.convergence.MaxAttempts {
-		if err := markRuntimeValidationFailureRepairExhausted(&aggregate.Facts, trigger.failure, trigger.convergence); err != nil {
+	if stop := evaluateValidationFailureRepairStop(*aggregate, trigger.fact, trigger.failure.ValidationDiagnostic, trigger.convergence); stop.kind != validationFailureRepairStopNone || reopenCount >= trigger.convergence.MaxAttempts {
+		if stop.kind == validationFailureRepairStopNone {
+			stop = validationFailureRepairStopDecision{
+				kind:          validationFailureRepairStopExhausted,
+				repairAttempt: aggregate.Facts.Repair.RepairAttempts,
+				maxAttempts:   trigger.convergence.MaxAttempts,
+				failureSig:    trigger.failure.Signature,
+			}
+		}
+		if err := markRuntimeValidationFailureRepairStopped(&aggregate.Facts, trigger.failure, trigger.convergence, stop); err != nil {
 			return false, err
 		}
 		return false, nil

@@ -2,6 +2,8 @@ package runtime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"reflect"
@@ -190,5 +192,92 @@ func TestValidationFailureSameCauseRepeatCountUsesStructuralFingerprintAndExhaus
 	progressed := makeFact(4, []int{125})
 	if got := runtimeValidationFailureSameCauseRepeatCount(aggregate, progressed, diag); got != 0 {
 		t.Fatalf("expected partial fix reducing failing lines to have repeat count=0, got %d", got)
+	}
+}
+
+func TestValidationFailureRepairSeparatesStallAndExhaustion(t *testing.T) {
+	makeFact := func(idx int, text string) runtimecontract.EvidenceFact {
+		sum := sha256.Sum256([]byte(strings.TrimSpace(text)))
+		return runtimecontract.EvidenceFact{
+			ID: common.EvidenceRecordID(fmt.Sprintf("ev-%d", idx)), Kind: runtimecontract.EvidenceKindValidation,
+			Revision: fmt.Sprintf("evidence-%04d", idx+1), FocusID: "focus", BindingRefs: []string{"binding-cwi"},
+			FailureClass: runtimecontract.FailureClassExecutionFailure, FailureCode: "validation_project_stage_failed",
+			FailureSignature: fmt.Sprintf("sig-%d", idx),
+			Validation: &runtimecontract.RuntimeValidationObservation{
+				RecipeID: "recipe", ObservationProtocolRef: "owner/checks/v1",
+				FailureDetailProtocolRef: runtimecontract.RuntimeValidationFailureDetailProtocol,
+				FailedChecks:             []string{"check-dod"},
+				CheckFailures: []runtimecontract.RuntimeValidationCheckFailure{{
+					CheckRef: "check-dod", TargetRef: "workorch_validation/input_test.go", Line: 88,
+					DiagnosticHash: hex.EncodeToString(sum[:]), ComparisonHash: strings.Repeat(string(byte('0'+idx)), 64),
+					AssertionText: text,
+				}},
+			},
+		}
+	}
+	convergence := runtimecontract.RuntimeValidationFailureRepairConvergence{ID: "conv-1", MaxAttempts: 10}
+	diag := &runtimecontract.ValidationFailureDiagnostic{SchemaVersion: runtimecontract.ValidationFailureDiagnosticSchemaVersion, Class: runtimecontract.ValidationDiagnosticTestFailed}
+	newAgg := func(attempts int) RuntimeAggregate {
+		return RuntimeAggregate{
+			Facts: runtimecontract.RuntimeFacts{
+				WorkspaceID: "ws", RunID: "run",
+				Focus: runtimecontract.CoverageFocus{
+					ID: "focus", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-037"},
+					CoverageEvidenceBindings: []runtimecontract.CoverageEvidenceBinding{{ID: "binding-cwi", CoverageWorkItemID: "cwi-037"}},
+				},
+				ConvergencePolicy: runtimecontract.RuntimeConvergencePolicy{MaxRepairAttemptsPerFocus: 10},
+				Repair:            runtimecontract.RuntimeRepairLedger{RepairAttempts: attempts},
+			},
+		}
+	}
+
+	// Monotonically shrinking unstructured t.Fatalf must never stall.
+	shrinking := newAgg(4)
+	for i, msg := range []string{"missing DoD-01, DoD-02, DoD-03, DoD-11", "missing DoD-02, DoD-03, DoD-11", "missing DoD-03, DoD-11", "missing DoD-11"} {
+		fact := makeFact(i, msg)
+		if got := runtimeValidationFailureSameCauseRepeatCount(shrinking, fact, diag); got != 0 {
+			t.Fatalf("shrinking step %d (%q): expected sameCauseRepeat=0, got %d", i, msg, got)
+		}
+		if stop := evaluateValidationFailureRepairStop(shrinking, fact, diag, convergence); stop.kind != validationFailureRepairStopNone {
+			t.Fatalf("shrinking step %d (%q): unexpected stop=%+v", i, msg, stop)
+		}
+		shrinking.Facts.Evidence.Rejected = append(shrinking.Facts.Evidence.Rejected, fact)
+	}
+
+	// Repeated failure differing only in volatile noise must emit validation_failure_repair_stalled.
+	stalled := newAgg(4)
+	stalled.Facts.Evidence.Rejected = []runtimecontract.EvidenceFact{
+		makeFact(0, "missing DoD-11 at 2026-12-21T13:09:53Z path=/tmp/run-1/a ptr=0xc000111111 dur=1.1s pid=10 port=9001"),
+		makeFact(1, "missing DoD-11 at 2026-12-21T13:10:53Z path=/tmp/run-2/a ptr=0xc000222222 dur=2.2s pid=20 port=9002"),
+		makeFact(2, "missing DoD-11 at 2026-12-21T13:11:53Z path=/tmp/run-3/a ptr=0xc000333333 dur=3.3s pid=30 port=9003"),
+	}
+	latest := makeFact(3, "missing DoD-11 at 2026-12-21T13:12:53Z path=/tmp/run-4/a ptr=0xc000444444 dur=4.4s pid=40 port=9004")
+	stop := evaluateValidationFailureRepairStop(stalled, latest, diag, convergence)
+	if stop.kind != validationFailureRepairStopStalled || stop.repeatCount != 3 {
+		t.Fatalf("expected stalled decision with repeatCount=3, got %+v", stop)
+	}
+	if err := markRuntimeValidationFailureRepairStopped(&stalled.Facts, runtimecontract.FailureFact{Class: runtimecontract.FailureClassExecutionFailure, Code: "validation_project_stage_failed", Signature: latest.FailureSignature}, convergence, stop); err != nil {
+		t.Fatal(err)
+	}
+	if stalled.Facts.Failure == nil || stalled.Facts.Failure.Code != "validation_failure_repair_stalled" {
+		t.Fatalf("expected validation_failure_repair_stalled code, got %+v", stalled.Facts.Failure)
+	}
+	for _, want := range []string{"3/3", "signature=sig-3", "repairAttempts=4/10"} {
+		if !strings.Contains(stalled.Facts.Failure.Message, want) {
+			t.Fatalf("stalled message %q missing %q", stalled.Facts.Failure.Message, want)
+		}
+	}
+
+	// True RepairAttempts > MaxAttempts must still emit validation_failure_repair_exhausted.
+	exhausted := newAgg(11)
+	stopExhausted := evaluateValidationFailureRepairStop(exhausted, latest, diag, convergence)
+	if stopExhausted.kind != validationFailureRepairStopExhausted {
+		t.Fatalf("expected exhausted decision, got %+v", stopExhausted)
+	}
+	if err := markRuntimeValidationFailureRepairStopped(&exhausted.Facts, runtimecontract.FailureFact{Class: runtimecontract.FailureClassExecutionFailure, Code: "validation_project_stage_failed", Signature: "sig-exp"}, convergence, stopExhausted); err != nil {
+		t.Fatal(err)
+	}
+	if exhausted.Facts.Failure == nil || exhausted.Facts.Failure.Code != "validation_failure_repair_exhausted" {
+		t.Fatalf("expected validation_failure_repair_exhausted code, got %+v", exhausted.Facts.Failure)
 	}
 }

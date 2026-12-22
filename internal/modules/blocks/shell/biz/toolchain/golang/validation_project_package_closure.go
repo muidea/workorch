@@ -20,12 +20,15 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
 const (
 	maxShellClosurePackages   = 56
 	maxShellClosureIterations = 4
 	maxShellClosureOutputSize = 4 * 1024 * 1024
+	maxShellClosureExtraFiles = 32
 )
 
 type goListClosureModule struct {
@@ -50,41 +53,56 @@ type goListClosurePackage struct {
 	XTestEmbedFiles []string             `json:"XTestEmbedFiles"`
 }
 
-// shellIsolatedPackageAllowsClosureInputScope reports whether a managed Go
-// project behavior validation's isolated review package can legally use a pure
-// Go closure scope (go.mod/go.sum + isolatedPackage, excluding unreferenced root
-// non-.go files) both for input review and for closure sandbox resolution.
-// Artifact protocols, go.work/go.work.sum workspaces, invalid root go.mod
-// declarations, and isolated packages with external/cwd/escape constructs fail
-// closed (false), keeping full_project input review and sandbox parity.
-func shellIsolatedPackageAllowsClosureInputScope(deliverableDirectory, protocol, isolatedPackage string) bool {
+func shellClosureWorkspaceEligible(deliverableDirectory, protocol, isolatedPackage string) (string, string, bool) {
 	isolatedPackage = path.Clean(strings.TrimSpace(filepath.ToSlash(isolatedPackage)))
-	if !shellProjectMultiFailureProtocol(protocol) || !shellProjectRequiresBehavior(protocol) ||
+	if !shellProjectMultiFailureProtocol(protocol) ||
 		isolatedPackage == "" || isolatedPackage == "." || !filepath.IsLocal(isolatedPackage) {
-		return false
+		return "", "", false
 	}
 	absDeliverable, err := filepath.Abs(strings.TrimSpace(deliverableDirectory))
 	if err != nil || absDeliverable == "" {
-		return false
+		return "", "", false
 	}
 	// Workspaces with go.work or go.work.sum stay on full_project to avoid multi-module closure ambiguity.
 	for _, workFile := range []string{"go.work", "go.work.sum"} {
 		if _, statErr := os.Lstat(filepath.Join(absDeliverable, workFile)); statErr == nil || !os.IsNotExist(statErr) {
-			return false
+			return "", "", false
 		}
 	}
-	if _, ok := parseClosureRootModule(filepath.Join(absDeliverable, "go.mod")); !ok {
-		return false
+	modulePath, ok := parseClosureRootModule(filepath.Join(absDeliverable, "go.mod"))
+	if !ok {
+		return "", "", false
 	}
-	pure, err := shellDirAllowsClosureScope(absDeliverable, isolatedPackage, false)
-	return err == nil && pure
+	return absDeliverable, modulePath, true
 }
 
-// resolveShellProjectValidationClosure determines whether a managed multi-failure
-// Go project validation can safely narrow its sandbox and deliverable stages to
-// the exact local package closure imported by isolatedPackage. Any ambiguity,
-// unsupported directive, process/cwd/path-escape construct, or toolchain error
-// fails closed by returning (nil, nil), leaving full_project intact.
+// resolveShellProjectInputReviewScope computes the exact closure status and
+// selective non-.go ExtraFiles for InputReview.Files parity with the sandbox.
+func resolveShellProjectInputReviewScope(deliverableDirectory, protocol, isolatedPackage string) (bool, []string) {
+	isolatedPackage = path.Clean(strings.TrimSpace(filepath.ToSlash(isolatedPackage)))
+	if !shellProjectMultiFailureProtocol(protocol) || isolatedPackage == "" || isolatedPackage == "." || !filepath.IsLocal(isolatedPackage) {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	request := toolchain.CommandRequest{
+		ValidationCheckAttestations: []runtimecontract.RuntimeValidationCheckAttestationBinding{
+			{ObservationProtocolRef: protocol},
+		},
+	}
+	closure, err := resolveShellProjectValidationClosure(ctx, deliverableDirectory, isolatedPackage, os.Environ(), request)
+	if err != nil || closure == nil {
+		return false, nil
+	}
+	return true, slices.Clone(closure.ExtraFiles)
+}
+
+// resolveShellProjectValidationClosure determines the narrowest honest sandbox
+// scope for a managed multi-failure Go project validation across ordered tiers:
+//   - Tier 1 (package_closure): pure in-process local Go package closure (behavior)
+//   - Tier 2B (artifact_target_closure): pure non-.go artifact checks (artifact)
+//   - Tier 2A (go_module_closure): all local Go packages + selective ExtraFiles
+//   - Tier 3 (full_project): fail-closed fallback (returns nil, nil)
 func resolveShellProjectValidationClosure(
 	ctx context.Context,
 	deliverableDirectory, isolatedPackage string,
@@ -99,16 +117,27 @@ func resolveShellProjectValidationClosure(
 		protocol = request.ValidationCheckAttestations[0].ObservationProtocolRef
 	}
 	isolatedPackage = path.Clean(strings.TrimSpace(filepath.ToSlash(isolatedPackage)))
-	if !shellIsolatedPackageAllowsClosureInputScope(deliverableDirectory, protocol, isolatedPackage) {
-		return nil, nil
-	}
-	absDeliverable, err := filepath.Abs(strings.TrimSpace(deliverableDirectory))
-	if err != nil || absDeliverable == "" {
-		return nil, nil
-	}
-	modulePath, ok := parseClosureRootModule(filepath.Join(absDeliverable, "go.mod"))
+	absDeliverable, modulePath, ok := shellClosureWorkspaceEligible(deliverableDirectory, protocol, isolatedPackage)
 	if !ok {
 		return nil, nil
+	}
+	listEnv := managedClosureGoListEnv(env)
+
+	if protocol == shellProjectMultiFailureArtifactProtocolRef {
+		if artifactClosure := resolveShellArtifactTargetClosure(ctx, absDeliverable, isolatedPackage, modulePath, listEnv); artifactClosure != nil {
+			return artifactClosure, nil
+		}
+		return resolveShellProjectGoModuleClosure(ctx, absDeliverable, isolatedPackage, modulePath, listEnv)
+	}
+
+	if !shellProjectRequiresBehavior(protocol) {
+		return nil, nil
+	}
+	pureIsolated, err := shellDirAllowsClosureScope(absDeliverable, isolatedPackage, false)
+	if err != nil || !pureIsolated {
+		// Allow Tier 2A go_module_closure for isolated packages that use os/exec
+		// or os.Getwd (real subprocess tests), while still failing closed on "..".
+		return resolveShellProjectGoModuleClosure(ctx, absDeliverable, isolatedPackage, modulePath, listEnv)
 	}
 
 	dirSet := map[string]struct{}{}
@@ -116,7 +145,6 @@ func resolveShellProjectValidationClosure(
 	extraSet := map[string]struct{}{}
 	inspected := map[string]bool{}
 	pending := []string{"./" + isolatedPackage}
-	listEnv := managedClosureGoListEnv(env)
 
 	for iter := 0; iter < maxShellClosureIterations && len(pending) > 0; iter++ {
 		for _, sel := range pending {
@@ -408,6 +436,9 @@ func astFileAllowsClosureScope(file *ast.File) bool {
 	if file == nil {
 		return false
 	}
+	if astFileHasDirectoryWalk(file) {
+		return false
+	}
 	for _, group := range file.Comments {
 		for _, comment := range group.List {
 			if strings.HasPrefix(comment.Text, "//go:embed") && strings.Contains(comment.Text, "..") {
@@ -516,15 +547,15 @@ func shellLiteralMayTraverseParent(val string) bool {
 	return false
 }
 
-// resolveShellProjectGoModuleClosure is Tier 2 of managed Go behavior sandbox
-// narrowing. When isolatedPackage itself is pure in-process Go (already checked
-// by shellIsolatedPackageAllowsClosureInputScope) but an imported deliverable's
-// own tests use os/exec, syscall, os.Getwd, or relative helpers, Tier 2 copies
-// every local deliverable Go package directory (excluding workorch_validation/)
-// plus go.mod/go.sum/embed files while excluding unreferenced root non-Go
-// documents/configs — failing closed to full_project if root "." is a Go
-// package, any Go parse/load fails, or any deliverable Go literal references an
-// uncopied root file/directory or invokes make when Makefile is uncopied.
+// resolveShellProjectGoModuleClosure is Tier 2A of managed Go sandbox narrowing
+// for both behavior and artifact protocols (including isolated packages using
+// os/exec or os.Getwd). It copies every local deliverable Go package directory
+// (excluding workorch_validation/) plus go.mod/go.sum/embed files and selective
+// referenced non-Go ExtraFiles (excluding unreferenced root docs/configs and
+// non-I/O deliverable *_test.go string literals), failing closed to full_project
+// if root "." is a Go package, any Go parse/load fails, an isolated package
+// walks directories, any literal traverses "..", or make is invoked with an
+// uncopied Makefile.
 func resolveShellProjectGoModuleClosure(
 	ctx context.Context,
 	absDeliverable, isolatedPackage, modulePath string,
@@ -585,8 +616,12 @@ func resolveShellProjectGoModuleClosure(
 	if len(dirSet) == 0 || len(selectorSet) == 0 || len(selectorSet) > maxShellClosurePackages {
 		return nil, nil
 	}
-	if !shellModulePackagesIndependentOfUncopiedEntries(absDeliverable, isolatedPackage, dirSet, extraSet) {
+	selectedExtras, ok := collectShellModuleSelectiveExtraFiles(absDeliverable, isolatedPackage, dirSet, extraSet)
+	if !ok {
 		return nil, nil
+	}
+	for _, ref := range selectedExtras {
+		extraSet[ref] = struct{}{}
 	}
 	packageDirs := make([]string, 0, len(dirSet))
 	for dir := range dirSet {
@@ -868,4 +903,556 @@ func shellLiteralReferencesUncopiedEntry(val string, uncopiedRel, uncopiedBase, 
 		}
 	}
 	return false
+}
+
+// resolveShellArtifactTargetClosure is Tier 2B for pure non-.go artifact checks
+// (e.g. README/docs/config verification under project-multi-failure-artifact).
+// It copies go.mod/go.sum, isolatedPackage, and only the exact referenced
+// non-.go workspace files — excluding cmd/, internal/, and unrelated Go code so
+// formatting or code edits do not invalidate pure documentation/config receipts.
+func resolveShellArtifactTargetClosure(
+	ctx context.Context,
+	absDeliverable, isolatedPackage, modulePath string,
+	listEnv []string,
+) *toolchain.ClosureSpec {
+	if ctx == nil || ctx.Err() != nil || absDeliverable == "" || isolatedPackage == "" || modulePath == "" {
+		return nil
+	}
+	pkgs, listOK := runGoListClosureQuery(ctx, absDeliverable, listEnv, []string{"./" + isolatedPackage})
+	if !listOK {
+		return nil
+	}
+	extraSet := map[string]struct{}{}
+	for _, pkg := range pkgs {
+		if pkg.Error != nil || len(pkg.DepsErrors) > 0 {
+			return nil
+		}
+		if pkg.Standard {
+			continue
+		}
+		if pkg.Dir == "" {
+			return nil
+		}
+		rel, relErr := filepath.Rel(absDeliverable, filepath.Clean(pkg.Dir))
+		inside := relErr == nil && (rel == "." || (filepath.IsLocal(rel) && !strings.HasPrefix(rel, "..")))
+		if !inside {
+			if pkg.Module == nil || pkg.Module.Path == modulePath {
+				return nil
+			}
+			continue
+		}
+		slashDir := filepath.ToSlash(filepath.Clean(rel))
+		if slashDir == isolatedPackage || strings.HasPrefix(slashDir, isolatedPackage+"/") {
+			if !collectClosureEmbedFiles(slashDir, pkg, extraSet) {
+				return nil
+			}
+			continue
+		}
+		// Imports a local deliverable Go package -> use Tier 2A go_module_closure.
+		return nil
+	}
+
+	uncopied, ok := scanShellClosureUncopiedEntries(absDeliverable, isolatedPackage, nil, extraSet)
+	if !ok {
+		return nil
+	}
+	// Reject any artifact test that uses process execution, Go AST/build tooling,
+	// or unbounded directory walking, so gofmt / go build / repo-wide checks
+	// fall through cleanly to Tier 2A go_module_closure.
+	targetDir := filepath.Join(absDeliverable, filepath.FromSlash(isolatedPackage))
+	goFiles, walkOK := listShellClosureGoFiles(targetDir)
+	if !walkOK || len(goFiles) == 0 {
+		return nil
+	}
+	fset := token.NewFileSet()
+	for _, filePath := range goFiles {
+		src, err := os.ReadFile(filePath)
+		if err != nil {
+			return nil
+		}
+		parsed, parseErr := parser.ParseFile(fset, filePath, src, parser.ParseComments)
+		if parseErr != nil {
+			return nil
+		}
+		for _, group := range parsed.Comments {
+			for _, comment := range group.List {
+				if strings.HasPrefix(comment.Text, "//go:embed") && strings.Contains(comment.Text, "..") {
+					return nil
+				}
+			}
+		}
+		for _, imp := range parsed.Imports {
+			impPath, unqErr := strconv.Unquote(imp.Path.Value)
+			if unqErr != nil {
+				return nil
+			}
+			switch impPath {
+			case "os/exec", "syscall", "plugin",
+				"go/ast", "go/parser", "go/build", "go/types", "go/token":
+				return nil
+			}
+			if strings.HasPrefix(impPath, "golang.org/x/tools") {
+				return nil
+			}
+		}
+		if astFileHasDirectoryWalk(parsed) {
+			return nil
+		}
+		allowed := true
+		ast.Inspect(parsed, func(node ast.Node) bool {
+			if !allowed || node == nil {
+				return false
+			}
+			lit, ok := node.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			val, err := strconv.Unquote(lit.Value)
+			if err != nil || shellLiteralMayTraverseParent(val) {
+				allowed = false
+				return false
+			}
+			trimmed := strings.TrimSpace(val)
+			if trimmed == "gofmt" || trimmed == "go.work" || trimmed == "go.work.sum" || trimmed == "Makefile" {
+				allowed = false
+				return false
+			}
+			if strings.HasSuffix(trimmed, ".go") {
+				allowed = false
+				return false
+			}
+			matched, matchOK := matchShellSelectiveUncopiedFiles(val, uncopied)
+			if !matchOK {
+				allowed = false
+				return false
+			}
+			for _, ref := range matched {
+				if strings.HasSuffix(ref, ".go") {
+					allowed = false
+					return false
+				}
+				extraSet[ref] = struct{}{}
+				if len(extraSet) > maxShellClosureExtraFiles {
+					allowed = false
+					return false
+				}
+			}
+			return true
+		})
+		if !allowed {
+			return nil
+		}
+	}
+	extraFiles := make([]string, 0, len(extraSet))
+	for ref := range extraSet {
+		extraFiles = append(extraFiles, ref)
+	}
+	sort.Strings(extraFiles)
+	return &toolchain.ClosureSpec{
+		IsolatedPackage:   isolatedPackage,
+		RequiredRootFiles: []string{"go.mod"},
+		OptionalRootFiles: []string{"go.sum"},
+		ExtraFiles:        extraFiles,
+	}
+}
+
+type shellClosureUncopiedIndex struct {
+	rel        map[string]struct{}
+	baseToRels map[string][]string
+	dirs       map[string]struct{}
+	hasMake    bool
+}
+
+func scanShellClosureUncopiedEntries(absDeliverable, isolatedPackage string, dirSet, extraSet map[string]struct{}) (shellClosureUncopiedIndex, bool) {
+	idx := shellClosureUncopiedIndex{
+		rel:        map[string]struct{}{},
+		baseToRels: map[string][]string{},
+		dirs:       map[string]struct{}{},
+	}
+	copiedDirAncestors := map[string]struct{}{}
+	markCopiedAncestors := func(clean string) {
+		for dir := path.Dir(clean); dir != "" && dir != "."; dir = path.Dir(dir) {
+			copiedDirAncestors[dir] = struct{}{}
+		}
+	}
+	markCopiedAncestors(isolatedPackage + "/_")
+	for pkgDir := range dirSet {
+		if pkgDir != "" && pkgDir != "." {
+			copiedDirAncestors[pkgDir] = struct{}{}
+			markCopiedAncestors(pkgDir)
+		}
+	}
+	for extra := range extraSet {
+		markCopiedAncestors(extra)
+	}
+	walkErr := filepath.WalkDir(absDeliverable, func(current string, entry os.DirEntry, wErr error) error {
+		if wErr != nil {
+			return wErr
+		}
+		if current == absDeliverable {
+			return nil
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink rejects closure")
+		}
+		rel, relErr := filepath.Rel(absDeliverable, current)
+		if relErr != nil || rel == "." || !filepath.IsLocal(rel) || strings.HasPrefix(rel, "..") {
+			return fmt.Errorf("invalid relative path")
+		}
+		clean := filepath.ToSlash(filepath.Clean(rel))
+		if entry.IsDir() {
+			if toolchain.SandboxPathExcluded(clean) || clean == "workorch_validation" || strings.HasPrefix(clean, "workorch_validation/") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if toolchain.SandboxPathExcluded(clean) || clean == "workorch_validation" || strings.HasPrefix(clean, "workorch_validation/") {
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("special entry rejects closure")
+		}
+		if shellClosureWillCopyFile(clean, isolatedPackage, dirSet, extraSet) {
+			return nil
+		}
+		idx.rel[clean] = struct{}{}
+		base := path.Base(clean)
+		idx.baseToRels[base] = append(idx.baseToRels[base], clean)
+		if base == "Makefile" || base == "makefile" || base == "GNUmakefile" {
+			idx.hasMake = true
+		}
+		if slash := strings.IndexByte(clean, '/'); slash > 0 {
+			dir := path.Dir(clean)
+			for {
+				parent := path.Dir(dir)
+				if parent == "." {
+					if _, hasCopied := copiedDirAncestors[dir]; !hasCopied {
+						idx.dirs[dir] = struct{}{}
+					}
+					break
+				}
+				if _, hasCopied := copiedDirAncestors[parent]; hasCopied {
+					if _, selfCopied := copiedDirAncestors[dir]; !selfCopied {
+						idx.dirs[dir] = struct{}{}
+					}
+					break
+				}
+				dir = parent
+			}
+		}
+		return nil
+	})
+	return idx, walkErr == nil
+}
+
+func listShellClosureGoFiles(targetDir string) ([]string, bool) {
+	var goFiles []string
+	err := filepath.WalkDir(targetDir, func(current string, entry os.DirEntry, wErr error) error {
+		if wErr != nil {
+			return wErr
+		}
+		if current == targetDir {
+			return nil
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink rejects closure")
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if entry.Type().IsRegular() && strings.HasSuffix(entry.Name(), ".go") {
+			goFiles = append(goFiles, current)
+		}
+		return nil
+	})
+	return goFiles, err == nil
+}
+
+// collectShellModuleSelectiveExtraFiles scans isolatedPackage and all local
+// deliverable packages for references to uncopied non-.go files. Instead of
+// failing closed to full_project on any single referenced file (such as
+// main.go naming "mcp-config.json"), it returns the exact referenced files for
+// ExtraFiles so unrelated docs (such as README.md) stay outside the sandbox.
+// Pure string-matching unit tests (*_test.go without file/exec I/O) do not
+// pull in referenced filenames.
+func collectShellModuleSelectiveExtraFiles(absDeliverable, isolatedPackage string, dirSet, extraSet map[string]struct{}) ([]string, bool) {
+	uncopied, ok := scanShellClosureUncopiedEntries(absDeliverable, isolatedPackage, dirSet, extraSet)
+	if !ok {
+		return nil, false
+	}
+	if len(uncopied.rel) == 0 {
+		return nil, true
+	}
+	selected := map[string]struct{}{}
+	fset := token.NewFileSet()
+
+	scanDir := func(relDir string, isIsolated bool) bool {
+		targetDir := filepath.Join(absDeliverable, filepath.FromSlash(relDir))
+		entries, readErr := os.ReadDir(targetDir)
+		if readErr != nil {
+			return false
+		}
+		for _, entry := range entries {
+			if entry.Type()&os.ModeSymlink != 0 {
+				return false
+			}
+			if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".go") {
+				continue
+			}
+			filePath := filepath.Join(targetDir, entry.Name())
+			src, err := os.ReadFile(filePath)
+			if err != nil {
+				return false
+			}
+			parsed, parseErr := parser.ParseFile(fset, filePath, src, parser.ParseComments)
+			if parseErr != nil {
+				return false
+			}
+			for _, group := range parsed.Comments {
+				for _, comment := range group.List {
+					if strings.HasPrefix(comment.Text, "//go:embed") && strings.Contains(comment.Text, "..") {
+						return false
+					}
+				}
+			}
+			if isIsolated && astFileHasDirectoryWalk(parsed) {
+				return false
+			}
+			isDeliverableTest := !isIsolated && strings.HasSuffix(entry.Name(), "_test.go")
+			scanFileRefs := !isDeliverableTest || astFileHasFilesystemOrExecIO(parsed)
+			allowed := true
+			ast.Inspect(parsed, func(node ast.Node) bool {
+				if !allowed || node == nil {
+					return false
+				}
+				lit, ok := node.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					return true
+				}
+				val, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					allowed = false
+					return false
+				}
+				trimmed := strings.TrimSpace(val)
+				if shellLiteralMayTraverseParent(val) {
+					allowed = false
+					return false
+				}
+				if uncopied.hasMake && (trimmed == "make" || trimmed == "gmake") {
+					allowed = false
+					return false
+				}
+				if !scanFileRefs {
+					return true
+				}
+				matched, matchOK := matchShellSelectiveUncopiedFiles(val, uncopied)
+				if !matchOK {
+					allowed = false
+					return false
+				}
+				for _, ref := range matched {
+					selected[ref] = struct{}{}
+					if len(selected) > maxShellClosureExtraFiles {
+						allowed = false
+						return false
+					}
+				}
+				return true
+			})
+			if !allowed {
+				return false
+			}
+		}
+		return true
+	}
+
+	if !scanDir(isolatedPackage, true) {
+		return nil, false
+	}
+	for pkgDir := range dirSet {
+		if !scanDir(pkgDir, false) {
+			return nil, false
+		}
+	}
+	out := make([]string, 0, len(selected))
+	for ref := range selected {
+		out = append(out, ref)
+	}
+	sort.Strings(out)
+	return out, true
+}
+
+func matchShellSelectiveUncopiedFiles(val string, uncopied shellClosureUncopiedIndex) ([]string, bool) {
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" {
+		return nil, true
+	}
+	normalized := filepath.ToSlash(trimmed)
+	if _, ok := uncopied.rel[normalized]; ok {
+		return []string{normalized}, true
+	}
+	if _, ok := uncopied.dirs[normalized]; ok {
+		return nil, false
+	}
+	for dir := range uncopied.dirs {
+		if strings.HasPrefix(normalized, dir+"/") || strings.Contains(normalized, "/"+dir+"/") || strings.HasSuffix(normalized, "/"+dir) {
+			return nil, false
+		}
+	}
+	var matched []string
+	seen := map[string]struct{}{}
+	addUnique := func(rel string) {
+		if _, ok := seen[rel]; !ok {
+			seen[rel] = struct{}{}
+			matched = append(matched, rel)
+		}
+	}
+	for rel := range uncopied.rel {
+		if strings.Contains(rel, "/") && strings.Contains(normalized, rel) {
+			addUnique(rel)
+		}
+	}
+	for _, seg := range strings.FieldsFunc(normalized, func(r rune) bool {
+		switch r {
+		case '/', '\\', '=', ':', ',', ';', '\'', '"', '`', '(', ')', '[', ']', '{', '}', ' ', '\t', '\n', '\r':
+			return true
+		default:
+			return false
+		}
+	}) {
+		if _, isDir := uncopied.dirs[seg]; isDir {
+			return nil, false
+		}
+		rels, hasBase := uncopied.baseToRels[seg]
+		if !hasBase {
+			continue
+		}
+		// Avoid false positives like "planning" matching a root file named "plan":
+		// match segments only when the basename has an extension or equals the full literal.
+		if !strings.Contains(seg, ".") && trimmed != seg {
+			continue
+		}
+		if len(rels) == 1 {
+			addUnique(rels[0])
+		} else {
+			return nil, false
+		}
+	}
+	return matched, true
+}
+
+func astFileHasFilesystemOrExecIO(file *ast.File) bool {
+	if file == nil {
+		return false
+	}
+	osAliases := map[string]bool{}
+	fpAliases := map[string]bool{}
+	for _, imp := range file.Imports {
+		importPath, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			return true
+		}
+		alias := path.Base(importPath)
+		if imp.Name != nil {
+			if imp.Name.Name == "." {
+				return true
+			}
+			if imp.Name.Name == "_" {
+				continue
+			}
+			alias = imp.Name.Name
+		}
+		switch importPath {
+		case "os/exec", "io/fs", "io/ioutil", "embed", "syscall", "plugin":
+			return true
+		case "os":
+			osAliases[alias] = true
+		case "path/filepath":
+			fpAliases[alias] = true
+		}
+	}
+	found := false
+	ast.Inspect(file, func(node ast.Node) bool {
+		if found || node == nil {
+			return false
+		}
+		sel, ok := node.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		ident, ok := sel.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		if osAliases[ident.Name] {
+			switch sel.Sel.Name {
+			case "ReadFile", "Open", "OpenFile", "OpenRoot", "ReadDir", "Stat", "Lstat", "Create", "WriteFile", "CreateTemp":
+				found = true
+				return false
+			}
+		}
+		if fpAliases[ident.Name] {
+			switch sel.Sel.Name {
+			case "Walk", "WalkDir", "Glob":
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
+}
+
+func astFileHasDirectoryWalk(file *ast.File) bool {
+	if file == nil {
+		return false
+	}
+	osAliases := map[string]bool{}
+	fpAliases := map[string]bool{}
+	for _, imp := range file.Imports {
+		importPath, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			return true
+		}
+		alias := path.Base(importPath)
+		if imp.Name != nil {
+			if imp.Name.Name == "." {
+				return true
+			}
+			if imp.Name.Name == "_" {
+				continue
+			}
+			alias = imp.Name.Name
+		}
+		if importPath == "os" {
+			osAliases[alias] = true
+		} else if importPath == "path/filepath" {
+			fpAliases[alias] = true
+		}
+	}
+	found := false
+	ast.Inspect(file, func(node ast.Node) bool {
+		if found || node == nil {
+			return false
+		}
+		sel, ok := node.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		ident, ok := sel.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		if osAliases[ident.Name] && sel.Sel.Name == "ReadDir" {
+			found = true
+			return false
+		}
+		if fpAliases[ident.Name] && (sel.Sel.Name == "Walk" || sel.Sel.Name == "WalkDir" || sel.Sel.Name == "Glob") {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
 }
