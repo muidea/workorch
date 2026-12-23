@@ -102,6 +102,46 @@ func validateRuntimeCandidateSchemaWitnessManifest(manifest runtimecontract.Runt
 		if !runtimeCandidateManifestForbidsCorrectionField(manifest, diagnostic, witness.Path, field) {
 			return fmt.Errorf("runtime candidate schema correction witness does not prove removed value")
 		}
+	case witness.Path == "$."+field && (field == "focusId" || field == "coverageWorkItemIds" || field == "disposition"):
+		if !runtimeCandidateCorrectionDiagnosticContains(manifest.AllowedTopLevelFields, field) {
+			return fmt.Errorf("runtime candidate top-level value correction witness field %q is not allowed in manifest", field)
+		}
+		if field == "focusId" {
+			found := false
+			for _, binding := range manifest.Bindings {
+				if strings.TrimSpace(binding.Normalized().FocusID) == witness.AlternativeValue {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return fmt.Errorf("runtime candidate focusId correction witness %q is not bound in manifest", witness.AlternativeValue)
+			}
+		} else if field == "coverageWorkItemIds" {
+			bound := make(map[string]struct{}, len(manifest.Bindings))
+			for _, binding := range manifest.Bindings {
+				if id := strings.TrimSpace(string(binding.Normalized().CoverageWorkItemID)); id != "" {
+					bound[id] = struct{}{}
+				}
+			}
+			parts := strings.Split(witness.AlternativeValue, ",")
+			valid := false
+			for _, raw := range parts {
+				id := strings.TrimSpace(raw)
+				if id == "" {
+					continue
+				}
+				if _, ok := bound[id]; !ok {
+					return fmt.Errorf("runtime candidate coverageWorkItemIds correction witness includes unbound coverage id %q", id)
+				}
+				valid = true
+			}
+			if !valid {
+				return fmt.Errorf("runtime candidate coverageWorkItemIds correction witness is empty")
+			}
+		}
+	default:
+		return fmt.Errorf("runtime candidate schema correction witness has undeclared alternative")
 	}
 	return nil
 }

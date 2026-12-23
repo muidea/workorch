@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	candidateadmission "github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/internal/candidateadmission"
+	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -335,6 +336,81 @@ func candidateSchemaCorrectionWitness(diagnostic *runtimecontract.RuntimeCandida
 		}
 		if !containsCandidateCorrectionString(manifest.AllowedTopLevelFields, field) && reportsForbiddenFieldDefect {
 			return schemaCorrectionWitness(path, forbiddenRejectedValue, candidateCorrectionFieldAbsent)
+		}
+		if containsCandidateCorrectionString(manifest.AllowedTopLevelFields, field) && strings.TrimSpace(diagnostic.Actual) != "" {
+			switch field {
+			case "focusId":
+				focusSet := make(map[string]struct{}, len(manifest.Bindings))
+				focusList := make([]string, 0, len(manifest.Bindings))
+				for _, binding := range manifest.Bindings {
+					fid := strings.TrimSpace(binding.Normalized().FocusID)
+					if fid == "" {
+						continue
+					}
+					if _, dup := focusSet[fid]; dup {
+						continue
+					}
+					focusSet[fid] = struct{}{}
+					focusList = append(focusList, fid)
+				}
+				sort.Strings(focusList)
+				if len(focusList) > 0 && !containsCandidateCorrectionString(focusList, diagnostic.Actual) && containsCandidateCorrectionString(diagnostic.Allowed, focusList[0]) {
+					return schemaCorrectionWitness(path, diagnostic.Actual, focusList[0])
+				}
+			case "coverageWorkItemIds":
+				covSet := make(map[string]struct{}, len(manifest.Bindings))
+				covList := make([]string, 0, len(manifest.Bindings))
+				for _, binding := range manifest.Bindings {
+					cid := strings.TrimSpace(string(binding.Normalized().CoverageWorkItemID))
+					if cid == "" {
+						continue
+					}
+					if _, dup := covSet[cid]; dup {
+						continue
+					}
+					covSet[cid] = struct{}{}
+					covList = append(covList, cid)
+				}
+				sort.Strings(covList)
+				allDeclared := len(covList) > 0
+				for _, cid := range covList {
+					if !containsCandidateCorrectionString(diagnostic.Required, cid) && !containsCandidateCorrectionString(diagnostic.Allowed, cid) {
+						allDeclared = false
+						break
+					}
+				}
+				if allDeclared {
+					alt := strings.Join(covList, ",")
+					if alt != diagnostic.Actual {
+						return schemaCorrectionWitness(path, diagnostic.Actual, alt)
+					}
+				}
+			case "disposition":
+				alt := ""
+				if containsCandidateCorrectionString(diagnostic.Allowed, string(runtimecontract.AssessmentDispositionSatisfied)) &&
+					diagnostic.Actual != string(runtimecontract.AssessmentDispositionSatisfied) {
+					alt = string(runtimecontract.AssessmentDispositionSatisfied)
+				} else {
+					allowed := append([]string(nil), diagnostic.Allowed...)
+					sort.Strings(allowed)
+					for _, cand := range allowed {
+						cand = strings.TrimSpace(cand)
+						if cand != "" && cand != diagnostic.Actual {
+							alt = cand
+							break
+						}
+					}
+				}
+				if alt != "" {
+					return schemaCorrectionWitness(path, diagnostic.Actual, alt)
+				}
+			case "externalDependency":
+				if diagnostic.Actual == "invalid_external_dependency" &&
+					containsCandidateCorrectionString(manifest.RequiredTopLevelFields, "externalDependency") &&
+					len(diagnostic.Required) > 0 {
+					return schemaCorrectionWitness(path, diagnostic.Actual, candidateCorrectionFieldPresent)
+				}
+			}
 		}
 		return nil
 	}
@@ -1384,13 +1460,16 @@ func candidateCrossesSchemaFieldWitness(candidate runtimecontract.RuntimeCandida
 		case "operations":
 			return witness.AlternativeValue == candidateCorrectionFieldPresent && len(operations) != 0
 		case "externalDependency":
-			return witness.AlternativeValue == candidateCorrectionFieldPresent && candidate.Governance != nil
+			return witness.AlternativeValue == candidateCorrectionFieldPresent && candidate.Governance != nil && candidate.Governance.ExternalDependency.Validate() == nil
 		case "focusId":
-			return witness.AlternativeValue == candidateCorrectionFieldPresent && candidate.Assessment != nil && candidate.Assessment.FocusID != ""
+			return candidate.Assessment != nil && ((witness.AlternativeValue == candidateCorrectionFieldPresent && candidate.Assessment.FocusID != "") ||
+				(candidate.Assessment.FocusID == witness.AlternativeValue && candidate.Assessment.FocusID != witness.RejectedValue))
 		case "coverageWorkItemIds":
-			return witness.AlternativeValue == candidateCorrectionFieldPresent && candidate.Assessment != nil && len(candidate.Assessment.CoverageWorkItemIDs) != 0
+			return candidate.Assessment != nil && len(candidate.Assessment.CoverageWorkItemIDs) != 0 &&
+				(witness.AlternativeValue == candidateCorrectionFieldPresent || coverageIDsMatchWitnessList(candidate.Assessment.CoverageWorkItemIDs, witness.AlternativeValue))
 		case "disposition":
-			return witness.AlternativeValue == candidateCorrectionFieldPresent && candidate.Assessment != nil && candidate.Assessment.Disposition != ""
+			return candidate.Assessment != nil && candidate.Assessment.Disposition != "" &&
+				(witness.AlternativeValue == candidateCorrectionFieldPresent || string(candidate.Assessment.Disposition) != witness.RejectedValue)
 		default:
 			return false
 		}
@@ -1544,6 +1623,27 @@ func candidateCorrectionOperationIndex(path string) (int, bool) {
 func candidateCorrectionParameterPresent(parameters []runtimecontract.OperationParameter, name string) bool {
 	for _, parameter := range parameters {
 		if strings.TrimSpace(parameter.Name) == strings.TrimSpace(name) {
+			return true
+		}
+	}
+	return false
+}
+
+func coverageIDsMatchWitnessList(ids []common.CoverageWorkItemID, alternative string) bool {
+	if len(ids) == 0 || strings.TrimSpace(alternative) == "" {
+		return false
+	}
+	wanted := make(map[string]struct{})
+	for _, raw := range strings.Split(alternative, ",") {
+		if id := strings.TrimSpace(raw); id != "" {
+			wanted[id] = struct{}{}
+		}
+	}
+	if len(wanted) == 0 {
+		return false
+	}
+	for _, id := range ids {
+		if _, ok := wanted[strings.TrimSpace(string(id))]; ok {
 			return true
 		}
 	}

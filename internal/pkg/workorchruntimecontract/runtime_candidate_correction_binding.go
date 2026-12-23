@@ -448,6 +448,9 @@ func validateRuntimeCandidateSchemaWitnessAgainstObservation(diagnostic RuntimeC
 		(diagnostic.Actual == field && len(diagnostic.Allowed) != 0 && !runtimeCandidateCorrectionDiagnosticContains(diagnostic.Allowed, field))
 	switch {
 	case witness.AlternativeValue == runtimeCandidateCorrectionFieldPresent:
+		if witness.Path == "$.externalDependency" && diagnostic.Actual == "invalid_external_dependency" && len(diagnostic.Required) > 0 && witness.RejectedValue == diagnostic.Actual {
+			break
+		}
 		rejected, correctable := RuntimeCandidateRequiredFieldCorrectionRejectedValue(diagnostic)
 		if !requires || !correctable || witness.RejectedValue != rejected {
 			return fmt.Errorf("runtime candidate schema correction witness does not prove a required field")
@@ -469,6 +472,29 @@ func validateRuntimeCandidateSchemaWitnessAgainstObservation(diagnostic RuntimeC
 		removed := strings.TrimPrefix(witness.AlternativeValue, runtimeCandidateCorrectionValueAbsent)
 		if removed == "" || diagnostic.Actual != removed || witness.RejectedValue != diagnostic.Actual || !forbids {
 			return fmt.Errorf("runtime candidate schema correction witness does not prove removed value")
+		}
+	case witness.Path == "$."+field && (field == "focusId" || field == "coverageWorkItemIds" || field == "disposition"):
+		if diagnostic.Actual == "" || witness.RejectedValue != diagnostic.Actual || witness.AlternativeValue == "" || witness.AlternativeValue == witness.RejectedValue {
+			return fmt.Errorf("runtime candidate top-level value correction witness differs from observation")
+		}
+		if field == "coverageWorkItemIds" {
+			parts := strings.Split(witness.AlternativeValue, ",")
+			valid := false
+			for _, part := range parts {
+				id := strings.TrimSpace(part)
+				if id == "" {
+					continue
+				}
+				if !runtimeCandidateCorrectionDiagnosticContains(diagnostic.Required, id) && !runtimeCandidateCorrectionDiagnosticContains(diagnostic.Allowed, id) {
+					return fmt.Errorf("runtime candidate coverageWorkItemIds correction witness includes undeclared coverage id %q", id)
+				}
+				valid = true
+			}
+			if !valid {
+				return fmt.Errorf("runtime candidate coverageWorkItemIds correction witness is empty")
+			}
+		} else if !runtimeCandidateCorrectionDiagnosticContains(diagnostic.Allowed, witness.AlternativeValue) {
+			return fmt.Errorf("runtime candidate top-level value correction witness alternative %q is not allowed", witness.AlternativeValue)
 		}
 	default:
 		return fmt.Errorf("runtime candidate schema correction witness has undeclared alternative")

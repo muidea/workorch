@@ -823,6 +823,27 @@ func (m *AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.insertInput("\n")
 			return m, nil
 		}
+		if matches := m.slashCommandSuggestions(m.input); len(matches) > 0 {
+			selected := m.clampedSlashSuggestionCursor(len(matches))
+			suggestion := matches[selected]
+			insert := suggestion.Insert
+			if insert == "" {
+				insert = suggestion.Command
+			}
+			trimmedInput := strings.TrimSpace(m.input)
+			trimmedCmd := strings.TrimSpace(suggestion.Command)
+			if trimmedInput != trimmedCmd && !strings.HasPrefix(trimmedInput, trimmedCmd+" ") {
+				m.setInput(insert)
+				if strings.HasSuffix(insert, " ") {
+					return m, nil
+				}
+				if isExitSlashCommand(insert) {
+					m.addInputHistory(insert)
+					m.mode = modeQuit
+					return m, tea.Quit
+				}
+			}
+		}
 		return m.submitInput()
 	default:
 		if msg.Type == tea.KeyRunes {
@@ -981,6 +1002,10 @@ func (m *AppModel) handleSlashCommand(text string) (tea.Model, tea.Cmd, bool) {
 	}
 	name := strings.ToLower(strings.Fields(cmd)[0])
 	switch name {
+	case "exit":
+		m.addInputHistory(text)
+		m.mode = modeQuit
+		return m, tea.Quit, true
 	case "help", "h", "?":
 		m.addInputHistory(text)
 		m.clearInput()

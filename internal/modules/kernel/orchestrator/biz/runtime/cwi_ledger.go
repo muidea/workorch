@@ -1653,11 +1653,29 @@ func reconcileCarryoverStateChangeOnReopen(facts *runtimecontract.RuntimeFacts, 
 	if !retiredCarryover {
 		return
 	}
-	// If any real current-Run non-carryover evidence supports StateChange, keep it satisfied.
+	// If any real current-Run non-carryover evidence supports StateChange, keep
+	// it satisfied and strip only retired carryover placeholder refs.
+	hasCurrentRunEvidence := false
 	for _, ref := range facts.StateChange.EvidenceRefs {
 		if !strings.HasPrefix(strings.TrimSpace(ref), "carryover/") {
-			return
+			hasCurrentRunEvidence = true
+			break
 		}
+	}
+	if hasCurrentRunEvidence {
+		filteredRefs := make([]string, 0, len(facts.StateChange.EvidenceRefs))
+		for _, ref := range facts.StateChange.EvidenceRefs {
+			if strings.HasPrefix(strings.TrimSpace(ref), "carryover/") {
+				continue
+			}
+			filteredRefs = append(filteredRefs, ref)
+		}
+		facts.StateChange.EvidenceRefs = filteredRefs
+		if strings.HasPrefix(strings.TrimSpace(facts.StateChange.LastEvidenceRevision), "carryover/") {
+			facts.StateChange.LastEvidenceRevision = ""
+		}
+		facts.StateChange = facts.StateChange.Normalized()
+		return
 	}
 	activeCarryover := make(map[common.CoverageWorkItemID]struct{}, len(facts.Coverage))
 	for _, row := range facts.Coverage {

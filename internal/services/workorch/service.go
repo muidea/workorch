@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"time"
 
 	frameworkapplication "github.com/muidea/magicCommon/framework/application"
 	frameworkservice "github.com/muidea/magicCommon/framework/service"
@@ -141,9 +142,16 @@ func (s *interactiveService) Shutdown(ctx context.Context) error {
 		s.closeBackend = nil
 		s.be = nil
 	}
+	notice := time.AfterFunc(time.Second, func() {
+		fmt.Fprintln(os.Stderr, "workorch: shutting down background services...")
+	})
+	defer notice.Stop()
 	if err := s.framework.Shutdown(ctx); err != nil {
+		notice.Stop()
+		fmt.Fprintf(os.Stderr, "workorch: shutdown incomplete (%v); retrying...\n", err)
 		return err
 	}
+	notice.Stop()
 	s.closeLogging()
 	return nil
 }

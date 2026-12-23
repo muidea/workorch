@@ -116,7 +116,12 @@ func applyAcceptedEvidenceStateChange(aggregate *RuntimeAggregate, fact runtimec
 	for _, focus := range aggregate.Facts.RemainingFocuses {
 		currentCoverage = append(currentCoverage, focus.CoverageWorkItemIDs...)
 	}
-	aggregate.Facts.StateChange = applyAcceptedStateChangeEvidence(aggregate.Facts.StateChange, fact, currentCoverage)
+	var fallbackFocusCoverage []common.CoverageWorkItemID
+	if receipt != nil && receipt.ObservedEffectScope == runtimecontract.RuntimeEffectWorkspaceDurable &&
+		!runtimecontract.RuntimeReceiptIsVerifiedExistingOwnerSnapshot(*receipt) {
+		fallbackFocusCoverage = aggregate.Facts.Focus.CoverageWorkItemIDs
+	}
+	aggregate.Facts.StateChange = applyAcceptedStateChangeEvidence(aggregate.Facts.StateChange, fact, currentCoverage, fallbackFocusCoverage)
 }
 
 func applyAcceptedEvidenceProgress(aggregate *RuntimeAggregate, admission executionEvidenceAdmission, fact runtimecontract.EvidenceFact, retainRepairCycle bool) {

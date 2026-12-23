@@ -128,7 +128,7 @@ func TestCompileRuntimeDeterministicAssessmentCandidatePositiveAndCarryover(t *t
 	if !ok || compiled == nil {
 		t.Fatalf("expected deterministic assessment compilation to succeed, ok=%t compiled=%+v", ok, compiled)
 	}
-	if compiled.Rule != RuntimeDeterministicAssessmentRuleRegressionRevalidationSatisfied ||
+	if compiled.Rule != RuntimeDeterministicAssessmentRuleOwnerProofSatisfied ||
 		compiled.ManifestHash != manifest.Hash ||
 		compiled.CoverageWorkItemID != "current" ||
 		compiled.FocusID != decision.Focus.ID ||
@@ -169,6 +169,50 @@ func TestCompileRuntimeDeterministicAssessmentCandidatePositiveAndCarryover(t *t
 	if !carryOK || carryCompiled == nil || carryCompiled.PriorSettlementRef != "carryover/run-origin-42" {
 		t.Fatalf("expected carryover prior settlement fallback to succeed, ok=%t compiled=%+v", carryOK, carryCompiled)
 	}
+
+	// Clean first-time Wave 0 settlement compiles without reopen/prior-settlement lineage.
+	firstSources, firstDecision, firstManifest, firstAuth := deterministicAssessmentFixture(t)
+	firstSources.Facts.Assessments = nil
+	firstSources.Facts.Coverage[1].ReopenLineage = nil
+	firstSources.Facts.Coverage[1].ReopenedByEvidenceRefs = nil
+	firstCandidate, firstCompiled, firstOK := CompileRuntimeDeterministicAssessmentCandidate(
+		firstSources.Facts, firstDecision, firstManifest, firstAuth, firstSources.Completed, firstSources.ProofLineage, firstSources,
+	)
+	if !firstOK || firstCompiled == nil || firstCompiled.Rule != RuntimeDeterministicAssessmentRuleOwnerProofSatisfied ||
+		firstCompiled.ReopenTriggerRef != "" || firstCompiled.PriorSettlementRef != "" || firstCompiled.Validate() != nil {
+		t.Fatalf("expected clean first-time deterministic assessment to succeed, ok=%t compiled=%+v", firstOK, firstCompiled)
+	}
+	if err := ValidateRuntimeCandidateAgainstManifest(firstManifest, firstCandidate); err != nil {
+		t.Fatalf("first-time compiled assessment rejected by manifest validator: %v", err)
+	}
+
+	// Post-repair clean settlement (no active gap or directive) also compiles when owner proofs pass.
+	postRepairSources, postRepairDecision, postRepairManifest, postRepairAuth := deterministicAssessmentFixture(t)
+	postRepairSources.Facts.Assessments = nil
+	postRepairSources.Facts.Coverage[1].ReopenLineage = nil
+	postRepairSources.Facts.Coverage[1].ReopenedByEvidenceRefs = nil
+	postRepairSources.Facts.Repair.FocusID = postRepairDecision.Focus.ID
+	postRepairSources.Facts.Repair.RepairAttempts = 1
+	postRepairSources.Facts.Repair.ActiveGap = nil
+	postRepairSources.Facts.RepairDirective = nil
+	_, postRepairCompiled, postRepairOK := CompileRuntimeDeterministicAssessmentCandidate(
+		postRepairSources.Facts, postRepairDecision, postRepairManifest, postRepairAuth, postRepairSources.Completed, postRepairSources.ProofLineage, postRepairSources,
+	)
+	if !postRepairOK || postRepairCompiled == nil || postRepairCompiled.Validate() != nil {
+		t.Fatalf("expected post-repair clean deterministic assessment to succeed, ok=%t compiled=%+v", postRepairOK, postRepairCompiled)
+	}
+
+	// Half-pair provenance is rejected by Validate().
+	badHalf := firstCompiled.Clone()
+	badHalf.ReopenTriggerRef = "obs-only"
+	if err := badHalf.Validate(); err == nil {
+		t.Fatal("expected Validate() to reject ReopenTriggerRef without PriorSettlementRef")
+	}
+	badRule := firstCompiled.Clone()
+	badRule.Rule = "regression_revalidation_satisfied"
+	if err := badRule.Validate(); err == nil {
+		t.Fatal("expected Validate() to reject legacy rule name")
+	}
 }
 
 func TestCompileRuntimeDeterministicAssessmentCandidateFallbacks(t *testing.T) {
@@ -190,29 +234,22 @@ func TestCompileRuntimeDeterministicAssessmentCandidateFallbacks(t *testing.T) {
 			},
 		},
 		{
-			name: "first-time settlement without prior satisfied assessment or carryover",
-			mutate: func(s *RuntimeLineageAssertionSources, _ *RuntimeDecision, _ *RuntimeCandidateContractManifest, _ *RuntimeAssessmentAuthorityInput) {
-				s.Facts.Assessments = nil
-			},
-		},
-		{
-			name: "non-applicability reopen trigger absent from ReopenedByEvidenceRefs",
-			mutate: func(s *RuntimeLineageAssertionSources, _ *RuntimeDecision, _ *RuntimeCandidateContractManifest, _ *RuntimeAssessmentAuthorityInput) {
-				s.Facts.Coverage[1].ReopenedByEvidenceRefs = nil
-			},
-		},
-		{
-			name: "empty reopen lineage",
-			mutate: func(s *RuntimeLineageAssertionSources, _ *RuntimeDecision, _ *RuntimeCandidateContractManifest, _ *RuntimeAssessmentAuthorityInput) {
-				s.Facts.Coverage[1].ReopenLineage = nil
-				s.Facts.Coverage[1].ReopenedByEvidenceRefs = nil
-			},
-		},
-		{
 			name: "active repair gap on current focus",
 			mutate: func(s *RuntimeLineageAssertionSources, d *RuntimeDecision, _ *RuntimeCandidateContractManifest, _ *RuntimeAssessmentAuthorityInput) {
 				s.Facts.Repair.FocusID = d.Focus.ID
-				s.Facts.Repair.RepairAttempts = 1
+				s.Facts.Repair.ActiveGap = &RuntimeAssessmentGap{Reason: "still open"}
+			},
+		},
+		{
+			name: "active repair directive present",
+			mutate: func(s *RuntimeLineageAssertionSources, d *RuntimeDecision, _ *RuntimeCandidateContractManifest, _ *RuntimeAssessmentAuthorityInput) {
+				s.Facts.RepairDirective = &RuntimeRepairDirective{FocusID: d.Focus.ID}
+			},
+		},
+		{
+			name: "runtime failure fact present",
+			mutate: func(s *RuntimeLineageAssertionSources, _ *RuntimeDecision, _ *RuntimeCandidateContractManifest, _ *RuntimeAssessmentAuthorityInput) {
+				s.Facts.Failure = &FailureFact{Class: FailureClassExecutionFailure, Code: "validation_failed"}
 			},
 		},
 		{

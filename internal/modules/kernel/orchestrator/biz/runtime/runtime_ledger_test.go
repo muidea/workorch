@@ -49,3 +49,68 @@ func TestStateChangeAndRecoveryLedgerTransitionsAreOrchestratorOwned(t *testing.
 		t.Fatalf("recovery budget exhaustion consumed=%v err=%v", consumed, err)
 	}
 }
+
+func TestCarryoverStateChangeUpgradesWithDurableCurrentRunReceiptAndSurvivesReopen(t *testing.T) {
+	agg := RuntimeAggregate{
+		Facts: runtimecontract.RuntimeFacts{
+			Focus: runtimecontract.CoverageFocus{
+				ID:                  "focus-cwi-002",
+				CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-002"},
+			},
+			Coverage: []runtimecontract.RuntimeCoverageItemFact{
+				{
+					ID:                  "cwi-041",
+					State:               runtimecontract.RuntimeCoverageItemStateOpen,
+					CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStateReopened,
+					PredecessorCarryover: &runtimecontract.RuntimePredecessorCarryoverProof{
+						PredecessorRunID: "run-002",
+						OriginRunID:      "run-002",
+						Active:           false,
+					},
+				},
+				{
+					ID:                  "cwi-002",
+					State:               runtimecontract.RuntimeCoverageItemStateOpen,
+					CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStateBound,
+				},
+			},
+			StateChange: runtimecontract.RuntimeStateChangeLedger{
+				Required:             true,
+				Satisfied:            true,
+				CoverageWorkItemIDs:  []common.CoverageWorkItemID{"cwi-002", "cwi-041"},
+				EvidenceRefs:         []string{"carryover/req-1/cwi/cwi-041"},
+				LastEvidenceRevision: "carryover/rev/2",
+			},
+		},
+	}
+
+	// Simulate an implementation_work / confirmed_validation_repair receipt with empty CoverageWorkItemIDs
+	// and real workspace_durable effect scope.
+	fact := runtimecontract.EvidenceFact{
+		ID:       "runtime-receipt|real-durable-mutation-1",
+		Kind:     runtimecontract.EvidenceKindStateChange,
+		Revision: "runtime-evidence-00000000000000000010",
+	}
+	receipt := &runtimecontract.RuntimeOperationReceipt{
+		ObservedEffectScope: runtimecontract.RuntimeEffectWorkspaceDurable,
+	}
+	applyAcceptedEvidenceStateChange(&agg, fact, receipt)
+
+	// Carryover drift retires cwi-041; StateChange must stay satisfied with only the real current-Run receipt.
+	reconcileCarryoverStateChangeOnReopen(&agg.Facts, []common.CoverageWorkItemID{"cwi-041"})
+	if !agg.Facts.StateChange.Satisfied {
+		t.Fatalf("StateChange.Satisfied unexpectedly cleared on carryover reopen: %+v", agg.Facts.StateChange)
+	}
+	if len(agg.Facts.StateChange.EvidenceRefs) != 1 || agg.Facts.StateChange.EvidenceRefs[0] != "runtime-receipt|real-durable-mutation-1" {
+		t.Fatalf("expected only real current-Run receipt ref, got %+v", agg.Facts.StateChange.EvidenceRefs)
+	}
+	if agg.Facts.StateChange.LastEvidenceRevision != "runtime-evidence-00000000000000000010" {
+		t.Fatalf("unexpected LastEvidenceRevision: %q", agg.Facts.StateChange.LastEvidenceRevision)
+	}
+	// cwi-002 must NOT receive premature acceptance credit from StateChange ledger bookkeeping.
+	for _, row := range agg.Facts.Coverage {
+		if row.ID == "cwi-002" && row.State == runtimecontract.RuntimeCoverageItemStateSatisfied {
+			t.Fatalf("cwi-002 unexpectedly gained acceptance credit: %+v", row)
+		}
+	}
+}

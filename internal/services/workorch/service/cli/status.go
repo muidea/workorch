@@ -8,7 +8,7 @@ var statusCmd = &cobra.Command{
 	Use:   "status",
 	Short: "Show interactive TUI agent status",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runTUI("")
+		return runTUI(cmd.Context(), "")
 	},
 }
 

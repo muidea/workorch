@@ -12,12 +12,15 @@ import (
 // Runtime contract values remain serializable DTOs; deciding and recording
 // progress, repair and recovery belongs to the Orchestrator state machines.
 
-func applyAcceptedStateChangeEvidence(ledger runtimecontract.RuntimeStateChangeLedger, evidence runtimecontract.EvidenceFact, currentCoverage []common.CoverageWorkItemID) runtimecontract.RuntimeStateChangeLedger {
+func applyAcceptedStateChangeEvidence(ledger runtimecontract.RuntimeStateChangeLedger, evidence runtimecontract.EvidenceFact, currentCoverage []common.CoverageWorkItemID, fallbackFocusCoverage ...[]common.CoverageWorkItemID) runtimecontract.RuntimeStateChangeLedger {
 	ledger = ledger.Normalized()
-	if !ledger.Required || ledger.Satisfied || evidence.Kind != runtimecontract.EvidenceKindStateChange {
+	if !ledger.Required || evidence.Kind != runtimecontract.EvidenceKindStateChange {
 		return ledger
 	}
 	evidenceCoverage := normalizeCoverageIDs(evidence.CoverageWorkItemIDs)
+	if len(evidenceCoverage) == 0 && len(fallbackFocusCoverage) > 0 {
+		evidenceCoverage = normalizeCoverageIDs(fallbackFocusCoverage[0])
+	}
 	if len(evidenceCoverage) == 0 {
 		return ledger
 	}

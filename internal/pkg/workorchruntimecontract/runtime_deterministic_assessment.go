@@ -9,12 +9,12 @@ import (
 	"github.com/muidea/workorch/internal/pkg/common"
 )
 
-const RuntimeDeterministicAssessmentRuleRegressionRevalidationSatisfied = "regression_revalidation_satisfied"
+const RuntimeDeterministicAssessmentRuleOwnerProofSatisfied = "owner_proof_satisfied"
 
-// RuntimeCompiledAssessmentAttempt records code origin, reopen/settlement
-// provenance, and pre-seal manifest lineage for a deterministic assessment
-// compiled when a previously settled CWI completes clean deferred regression
-// revalidation without calling an LLM provider.
+// RuntimeCompiledAssessmentAttempt records code origin, optional
+// reopen/settlement provenance, and pre-seal manifest lineage for a
+// deterministic assessment compiled when owner-confirmed evidence and required
+// owner facts satisfy every proof without calling an LLM provider.
 type RuntimeCompiledAssessmentAttempt struct {
 	Rule                string
 	ManifestHash        string
@@ -51,13 +51,15 @@ func (c RuntimeCompiledAssessmentAttempt) Clone() RuntimeCompiledAssessmentAttem
 
 func (c RuntimeCompiledAssessmentAttempt) Validate() error {
 	c = c.Normalized()
-	if c.Rule != RuntimeDeterministicAssessmentRuleRegressionRevalidationSatisfied {
+	if c.Rule != RuntimeDeterministicAssessmentRuleOwnerProofSatisfied {
 		return fmt.Errorf("compiled assessment uses unsupported rule %q", c.Rule)
 	}
 	if c.ManifestHash == "" || c.CandidateHash == "" || c.FocusID == "" ||
-		c.CoverageWorkItemID == "" || c.ReopenTriggerRef == "" || c.PriorSettlementRef == "" ||
-		len(c.AcceptedEvidenceIDs) == 0 {
-		return fmt.Errorf("compiled assessment requires manifest, candidate, focus, coverage, reopen, settlement and proof identities")
+		c.CoverageWorkItemID == "" || len(c.AcceptedEvidenceIDs) == 0 {
+		return fmt.Errorf("compiled assessment requires manifest, candidate, focus, coverage and proof identities")
+	}
+	if (c.ReopenTriggerRef == "") != (c.PriorSettlementRef == "") {
+		return fmt.Errorf("compiled assessment reopen trigger and prior settlement provenance must be both present or both empty")
 	}
 	if c.CandidateManifest == nil {
 		return fmt.Errorf("compiled assessment requires sealed pre-seal candidate manifest")
@@ -93,16 +95,19 @@ func normalizeEvidenceRecordIDs(values []common.EvidenceRecordID) []common.Evide
 
 // CompileRuntimeDeterministicAssessmentCandidate deterministically constructs a
 // satisfied need_assessment candidate ONLY when:
-//  1. A single-CWI focus (not owner-fact acquisition, not historical-behavior
-//     handoff, not mid-repair/failure) was previously settled and subsequently
-//     reopened via an applicability/reconciliation trigger recorded in
-//     ReopenedByEvidenceRefs, and now holds its bound CurrentBindingRef; and
+//  1. A single-CWI definition_proof focus (not owner-fact acquisition, not
+//     historical-behavior handoff, not mid-repair/failure) holds its bound
+//     CurrentBindingRef and is not already satisfied; and
 //  2. CompileRuntimeAssessmentEvaluation independently proves that current
 //     owner-confirmed evidence and required owner facts satisfy every proof in
 //     full under the current pre-seal authority input.
 //
-// Any first-time settlement, repair gap, missing proof, missing owner fact, or
-// ambiguity returns false so the ordinary LLM need_assessment lane handles it.
+// When the CWI is a reopened regression revalidation with both a recorded
+// ReopenedByEvidenceRefs trigger and a prior settlement source (same-Run
+// satisfied assessment or retired ordinary carryover), both provenance fields
+// are recorded. Any active repair gap, repair directive, failure, missing
+// proof, missing owner fact, or ambiguity returns false so the ordinary LLM
+// need_assessment lane handles it.
 func CompileRuntimeDeterministicAssessmentCandidate(
 	facts RuntimeFacts,
 	decision RuntimeDecision,
@@ -131,8 +136,7 @@ func CompileRuntimeDeterministicAssessmentCandidate(
 	if len(focus.CoverageWorkItemIDs) != 1 || len(focus.CoverageEvidenceBindings) == 0 {
 		return RuntimeCandidate{}, nil, false
 	}
-	if facts.Repair.FocusID == focus.ID &&
-		(facts.Repair.RepairAttempts > 0 || facts.Repair.ValidationOnlyRetries > 0 || facts.Repair.ActiveGap != nil) {
+	if facts.Repair.FocusID == focus.ID && facts.Repair.ActiveGap != nil {
 		return RuntimeCandidate{}, nil, false
 	}
 	coverageID := focus.CoverageWorkItemIDs[0]
@@ -150,29 +154,30 @@ func CompileRuntimeDeterministicAssessmentCandidate(
 	if !rowFound || row.CurrentBindingRef == nil ||
 		row.CWIConvergenceState != RuntimeCWIConvergenceStateBound ||
 		row.State == RuntimeCoverageItemStateSatisfied ||
-		row.HasHistoricalBehavior() ||
-		len(row.ReopenLineage) == 0 {
+		row.HasHistoricalBehavior() {
 		return RuntimeCandidate{}, nil, false
 	}
-	reopenTrigger := strings.TrimSpace(row.ReopenLineage[len(row.ReopenLineage)-1].TriggerRef)
-	if reopenTrigger == "" || !slices.Contains(row.ReopenedByEvidenceRefs, reopenTrigger) {
-		return RuntimeCandidate{}, nil, false
-	}
+	reopenTrigger := ""
 	priorSettlementRef := ""
-	for i := len(facts.Assessments) - 1; i >= 0; i-- {
-		fact := facts.Assessments[i]
-		if fact.Disposition == AssessmentDispositionSatisfied && slices.Contains(fact.CoverageWorkItemIDs, coverageID) {
-			priorSettlementRef = strings.TrimSpace(fact.ID)
-			break
+	if len(row.ReopenLineage) > 0 {
+		candidateTrigger := strings.TrimSpace(row.ReopenLineage[len(row.ReopenLineage)-1].TriggerRef)
+		if candidateTrigger != "" && slices.Contains(row.ReopenedByEvidenceRefs, candidateTrigger) {
+			for i := len(facts.Assessments) - 1; i >= 0; i-- {
+				fact := facts.Assessments[i]
+				if fact.Disposition == AssessmentDispositionSatisfied && slices.Contains(fact.CoverageWorkItemIDs, coverageID) {
+					priorSettlementRef = strings.TrimSpace(fact.ID)
+					break
+				}
+			}
+			if priorSettlementRef == "" && row.PredecessorCarryover != nil &&
+				!row.PredecessorCarryover.Active && row.PredecessorCarryover.HistoricalAcceptance == nil &&
+				strings.TrimSpace(string(row.PredecessorCarryover.OriginRunID)) != "" {
+				priorSettlementRef = "carryover/" + strings.TrimSpace(string(row.PredecessorCarryover.OriginRunID))
+			}
+			if priorSettlementRef != "" {
+				reopenTrigger = candidateTrigger
+			}
 		}
-	}
-	if priorSettlementRef == "" && row.PredecessorCarryover != nil &&
-		!row.PredecessorCarryover.Active && row.PredecessorCarryover.HistoricalAcceptance == nil &&
-		strings.TrimSpace(string(row.PredecessorCarryover.OriginRunID)) != "" {
-		priorSettlementRef = "carryover/" + strings.TrimSpace(string(row.PredecessorCarryover.OriginRunID))
-	}
-	if priorSettlementRef == "" {
-		return RuntimeCandidate{}, nil, false
 	}
 
 	authorityCopy := authorityInput.Clone()
@@ -218,6 +223,10 @@ func CompileRuntimeDeterministicAssessmentCandidate(
 		return RuntimeCandidate{}, nil, false
 	}
 
+	summary := "deterministic assessment satisfied on current owner proofs"
+	if reopenTrigger != "" {
+		summary = "deterministic regression revalidation satisfied on current owner proofs"
+	}
 	assessmentCandidate := AssessmentCandidate{
 		FocusID:             focus.ID,
 		SliceID:             focus.SliceID,
@@ -228,7 +237,7 @@ func CompileRuntimeDeterministicAssessmentCandidate(
 			Satisfied:          true,
 			EvidenceRefs:       append([]string(nil), covEval.EvidenceRefs...),
 		}},
-		Summary:      "deterministic regression revalidation satisfied on current owner proofs",
+		Summary:      summary,
 		EvidenceRefs: append([]string(nil), covEval.EvidenceRefs...),
 	}.Normalized()
 	candidate := RuntimeCandidate{
@@ -242,7 +251,7 @@ func CompileRuntimeDeterministicAssessmentCandidate(
 	}
 	manifestCopy := manifest.Clone()
 	compiled := (&RuntimeCompiledAssessmentAttempt{
-		Rule:                RuntimeDeterministicAssessmentRuleRegressionRevalidationSatisfied,
+		Rule:                RuntimeDeterministicAssessmentRuleOwnerProofSatisfied,
 		ManifestHash:        manifest.Hash,
 		CandidateHash:       StableRuntimeCandidateHash(candidate),
 		FocusID:             focus.ID,

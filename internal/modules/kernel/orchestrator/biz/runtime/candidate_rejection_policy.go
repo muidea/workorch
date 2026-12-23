@@ -136,6 +136,26 @@ func CandidateCorrectionObjectivesForFailure(failure *runtimecontract.RuntimeCan
 			objectives = append(objectives, runtimecontract.RuntimeCandidateCorrectionChangeReplayedShape)
 		}
 	}
+	if !isOperationPath {
+		switch diagnostic.Path {
+		case "$.focusId":
+			if len(diagnostic.Allowed) != 0 {
+				objectives = append(objectives, runtimecontract.RuntimeCandidateCorrectionSupplyRequiredField)
+			}
+		case "$.coverageWorkItemIds":
+			if len(diagnostic.Required) != 0 || len(diagnostic.Allowed) != 0 {
+				objectives = append(objectives, runtimecontract.RuntimeCandidateCorrectionSupplyRequiredField)
+			}
+		case "$.disposition":
+			if len(diagnostic.Allowed) != 0 {
+				objectives = append(objectives, runtimecontract.RuntimeCandidateCorrectionSupplyRequiredField)
+			}
+		case "$.externalDependency":
+			if len(diagnostic.Required) != 0 {
+				objectives = append(objectives, runtimecontract.RuntimeCandidateCorrectionSupplyRequiredField)
+			}
+		}
+	}
 	switch strings.TrimSpace(failure.Code) {
 	case "candidate_contract_invalid", "candidate_schema_invalid":
 		switch {

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -16,7 +17,7 @@ var replCmd = &cobra.Command{
 	Short: "Enter interactive TUI agent mode",
 	Long:  "Start the primary WorkOrch terminal agent session.",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runTUI("")
+		return runTUI(cmd.Context(), "")
 	},
 }
 
@@ -24,7 +25,10 @@ func init() {
 	rootCmd.AddCommand(replCmd)
 }
 
-func runTUI(initialGoal string) error {
+func runTUI(ctx context.Context, initialGoal string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	recordActiveWorkspace(defaultWorkspaceID)
 	if info, err := os.Stdin.Stat(); err == nil && (info.Mode()&os.ModeCharDevice == 0 || os.Getenv("TERM") == "dumb") {
 		return fmt.Errorf("TUI requires an interactive terminal; use --server to run the backend service without TUI")
@@ -33,7 +37,7 @@ func runTUI(initialGoal string) error {
 		OnActiveWorkspaceChanged: recordActiveWorkspace,
 	})
 	defer m.CloseProjectionSubscription(tui.ProjectionSubscriptionCleanupTimeout())
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithInput(os.Stdin), tea.WithOutput(os.Stderr))
+	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithAltScreen(), tea.WithInput(os.Stdin), tea.WithOutput(os.Stderr))
 	if _, err := p.Run(); err != nil {
 		return fmt.Errorf("tui error: %w", err)
 	}

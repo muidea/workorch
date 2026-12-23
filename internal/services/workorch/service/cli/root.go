@@ -56,11 +56,11 @@ to a running workorch --server service.`,
 	},
 	Run: func(cmd *cobra.Command, args []string) {
 		if len(args) > 0 {
-			if err := runTUI(strings.Join(args, " ")); err != nil {
+			if err := runTUI(cmd.Context(), strings.Join(args, " ")); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 			}
 		} else {
-			if err := runTUI(""); err != nil {
+			if err := runTUI(cmd.Context(), ""); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 			}
 		}
@@ -86,7 +86,7 @@ func ExecuteWithBackend(be backend.Backend, defaultWS projectioncontract.Workspa
 
 	if err != nil && isUnknownCommandError(err) {
 		goal := strings.Join(os.Args[1:], " ")
-		return runTUI(goal)
+		return runTUI(ctx, goal)
 	}
 
 	return err

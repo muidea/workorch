@@ -358,6 +358,39 @@ func TestModelExitCommandIsCaseInsensitiveInModal(t *testing.T) {
 	}
 }
 
+func TestModelExitSuggestionAcceptsEnterDirectly(t *testing.T) {
+	t.Run("partial /e + enter quits immediately", func(t *testing.T) {
+		m := NewAppModel(newFake(t), "ws-1", "")
+		m.setInput("/e")
+		next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		if asModel(next).mode != modeQuit || cmd == nil {
+			t.Fatalf("/e + enter should quit via highlighted /exit suggestion: mode=%v cmd=%v err=%v", asModel(next).mode, cmd != nil, asModel(next).lastError)
+		}
+	})
+	t.Run("/ + up to /exit + enter quits immediately", func(t *testing.T) {
+		m := NewAppModel(newFake(t), "ws-1", "")
+		m.setInput("/")
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyUp})
+		m = asModel(next)
+		next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		if asModel(next).mode != modeQuit || cmd == nil {
+			t.Fatalf("/ + up + enter should quit via highlighted /exit suggestion: mode=%v cmd=%v err=%v", asModel(next).mode, cmd != nil, asModel(next).lastError)
+		}
+	})
+	t.Run("command expecting args fills input without submitting", func(t *testing.T) {
+		m := NewAppModel(newFake(t), "ws-1", "")
+		m.setInput("/model r")
+		next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		got := asModel(next)
+		if got.mode == modeQuit || cmd != nil {
+			t.Fatalf("/model r + enter should wait for args: mode=%v cmd=%v", got.mode, cmd != nil)
+		}
+		if got.input != "/model reasoning " {
+			t.Fatalf("input = %q, want %q", got.input, "/model reasoning ")
+		}
+	})
+}
+
 func TestCloseProjectionSubscriptionHasBoundedWait(t *testing.T) {
 	m := NewAppModel(newFake(t), "ws-1", "")
 	release := make(chan struct{})

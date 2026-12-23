@@ -1,10 +1,12 @@
 package runtime
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/muidea/workorch/internal/pkg/common"
 	runtimecontract "github.com/muidea/workorch/internal/pkg/workorchruntimecontract"
 )
 
@@ -475,4 +477,178 @@ func isRuntimePayloadDiagnostic(err error, out **runtimecontract.RuntimeCandidat
 		*out = diag
 	}
 	return ok
+}
+
+func TestCandidateCorrectionAssessmentAndGovernanceTopLevelValues(t *testing.T) {
+	t.Parallel()
+	const (
+		goodFocus = "semantic-focus-613f80638ff4575470c2-adac19dc3ed73d7f2e2c"
+		typoFocus = "semantic-focus-613f80638ff4575470c2-adac19dc3ed73d7e2e2c"
+	)
+	assessPolicy, _ := runtimecontract.RuntimeConvergenceEffectPolicyFor(runtimecontract.ConvergenceStateNeedAssessment)
+	manifest := runtimecontract.RuntimeCandidateContractManifest{
+		Revision:               runtimecontract.RuntimeCandidateContractManifestRevision,
+		State:                  runtimecontract.ConvergenceStateNeedAssessment,
+		EffectPolicy:           assessPolicy,
+		AllowedTopLevelFields:  []string{"focusId", "sliceId", "coverageWorkItemIds", "disposition", "items", "gap", "summary", "evidenceRefs", "artifactRefs"},
+		RequiredTopLevelFields: []string{"focusId", "coverageWorkItemIds", "disposition", "summary"},
+		Bindings: []runtimecontract.CoverageEvidenceBinding{
+			{
+				ID:                 "binding-026",
+				FocusID:            goodFocus,
+				CoverageWorkItemID: "cwi-026",
+			},
+		},
+	}
+	manifest.Hash = runtimecontract.StableRuntimeCandidateContractManifestHash(manifest)
+
+	t.Run("focusId typo seals correctable_once and crosses on attempt 1", func(t *testing.T) {
+		badCandidate := runtimecontract.RuntimeCandidate{
+			Assessment: &runtimecontract.AssessmentCandidate{
+				FocusID:             typoFocus,
+				CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-026"},
+				Disposition:         runtimecontract.AssessmentDispositionSatisfied,
+				Summary:             "done",
+				EvidenceRefs:        []string{"runtime-receipt|abc"},
+			},
+		}
+		err := runtimecontract.ValidateRuntimeCandidateAgainstManifest(manifest, badCandidate)
+		var contractDiag *runtimecontract.RuntimeCandidateContractDiagnostic
+		if err == nil || !errors.As(err, &contractDiag) {
+			t.Fatalf("expected contract diagnostic for focusId typo, got %v", err)
+		}
+		failure := &runtimecontract.RuntimeCandidateFailure{
+			Class:      runtimecontract.RuntimeCandidateFailureClassSchema,
+			Code:       "candidate_schema_invalid",
+			Signature:  "candidate-schema-invalid",
+			Reason:     err.Error(),
+			Diagnostic: runtimecontract.RuntimeCandidateFailureDiagnosticFromContractDiagnostic(contractDiag),
+		}
+		sealed, directive, sealErr := SealCandidateRejection(failure, manifest)
+		if sealErr != nil || directive == nil || directive.Disposition != runtimecontract.RuntimeCandidateCorrectionCorrectableOnce || directive.Witness == nil {
+			t.Fatalf("expected correctable_once witness for focusId typo, sealed=%+v directive=%+v err=%v", sealed, directive, sealErr)
+		}
+		if directive.Witness.Path != "$.focusId" || directive.Witness.RejectedValue != typoFocus || directive.Witness.AlternativeValue != goodFocus {
+			t.Fatalf("unexpected focusId witness: %+v", directive.Witness)
+		}
+		if err := runtimecontract.ValidateRuntimeCandidateFailureCorrectionPair(sealed, directive); err != nil {
+			t.Fatalf("pair validation failed: %v", err)
+		}
+		goodCandidate := runtimecontract.RuntimeCandidate{
+			Assessment: &runtimecontract.AssessmentCandidate{
+				FocusID:             goodFocus,
+				CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-026"},
+				Disposition:         runtimecontract.AssessmentDispositionSatisfied,
+				Summary:             "done",
+				EvidenceRefs:        []string{"runtime-receipt|abc"},
+			},
+		}
+		if !candidateCrossesCorrectionWitness(goodCandidate, manifest, *directive.Witness) {
+			t.Fatalf("corrected attempt-1 focusId did not cross witness %+v", directive.Witness)
+		}
+		if candidateCrossesCorrectionWitness(badCandidate, manifest, *directive.Witness) {
+			t.Fatalf("repeated typo focusId should not cross witness %+v", directive.Witness)
+		}
+
+		// Forged alternative not in Allowed must fail pair validation.
+		forged := directive.Clone()
+		forged.Witness.AlternativeValue = "semantic-focus-forged"
+		forged.Objectives = []runtimecontract.RuntimeCandidateCorrectionObjective{runtimecontract.RuntimeCandidateCorrectionSupplyRequiredField}
+		if err := runtimecontract.ValidateRuntimeCandidateFailureCorrectionPair(sealed, forged); err == nil {
+			t.Fatal("expected forged focusId alternative to be rejected")
+		}
+	})
+
+	t.Run("coverageWorkItemIds mismatch seals correctable_once", func(t *testing.T) {
+		badCandidate := runtimecontract.RuntimeCandidate{
+			Assessment: &runtimecontract.AssessmentCandidate{
+				FocusID:             goodFocus,
+				CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-999"},
+				Disposition:         runtimecontract.AssessmentDispositionSatisfied,
+				Summary:             "done",
+				EvidenceRefs:        []string{"runtime-receipt|abc"},
+			},
+		}
+		err := runtimecontract.ValidateRuntimeCandidateAgainstManifest(manifest, badCandidate)
+		var contractDiag *runtimecontract.RuntimeCandidateContractDiagnostic
+		if err == nil || !errors.As(err, &contractDiag) {
+			t.Fatalf("expected contract diagnostic, got %v", err)
+		}
+		failure := &runtimecontract.RuntimeCandidateFailure{
+			Class:      runtimecontract.RuntimeCandidateFailureClassSchema,
+			Code:       "candidate_schema_invalid",
+			Signature:  "candidate-schema-invalid",
+			Reason:     err.Error(),
+			Diagnostic: runtimecontract.RuntimeCandidateFailureDiagnosticFromContractDiagnostic(contractDiag),
+		}
+		sealed, directive, sealErr := SealCandidateRejection(failure, manifest)
+		if sealErr != nil || directive == nil || directive.Disposition != runtimecontract.RuntimeCandidateCorrectionCorrectableOnce || directive.Witness == nil || directive.Witness.AlternativeValue != "cwi-026" {
+			t.Fatalf("unexpected coverageWorkItemIds seal: sealed=%+v directive=%+v err=%v", sealed, directive, sealErr)
+		}
+		if err := runtimecontract.ValidateRuntimeCandidateFailureCorrectionPair(sealed, directive); err != nil {
+			t.Fatalf("pair validation failed: %v", err)
+		}
+	})
+
+	t.Run("invalid disposition seals correctable_once", func(t *testing.T) {
+		badCandidate := runtimecontract.RuntimeCandidate{
+			Assessment: &runtimecontract.AssessmentCandidate{
+				FocusID:             goodFocus,
+				CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-026"},
+				Disposition:         runtimecontract.AssessmentDisposition("bogus"),
+				Summary:             "done",
+			},
+		}
+		err := runtimecontract.ValidateRuntimeCandidateAgainstManifest(manifest, badCandidate)
+		var contractDiag *runtimecontract.RuntimeCandidateContractDiagnostic
+		if err == nil || !errors.As(err, &contractDiag) {
+			t.Fatalf("expected contract diagnostic, got %v", err)
+		}
+		failure := &runtimecontract.RuntimeCandidateFailure{
+			Class:      runtimecontract.RuntimeCandidateFailureClassSchema,
+			Code:       "candidate_schema_invalid",
+			Signature:  "candidate-schema-invalid",
+			Reason:     err.Error(),
+			Diagnostic: runtimecontract.RuntimeCandidateFailureDiagnosticFromContractDiagnostic(contractDiag),
+		}
+		sealed, directive, sealErr := SealCandidateRejection(failure, manifest)
+		if sealErr != nil || directive == nil || directive.Disposition != runtimecontract.RuntimeCandidateCorrectionCorrectableOnce || directive.Witness == nil || directive.Witness.AlternativeValue != string(runtimecontract.AssessmentDispositionSatisfied) {
+			t.Fatalf("unexpected disposition seal: sealed=%+v directive=%+v err=%v", sealed, directive, sealErr)
+		}
+		if err := runtimecontract.ValidateRuntimeCandidateFailureCorrectionPair(sealed, directive); err != nil {
+			t.Fatalf("pair validation failed: %v", err)
+		}
+	})
+
+	t.Run("invalid externalDependency seals correctable_once", func(t *testing.T) {
+		govPolicy, _ := runtimecontract.RuntimeConvergenceEffectPolicyFor(runtimecontract.ConvergenceStateNeedGovernance)
+		govManifest := runtimecontract.RuntimeCandidateContractManifest{
+			Revision:               runtimecontract.RuntimeCandidateContractManifestRevision,
+			State:                  runtimecontract.ConvergenceStateNeedGovernance,
+			EffectPolicy:           govPolicy,
+			AllowedTopLevelFields:  []string{"externalDependency"},
+			RequiredTopLevelFields: []string{"externalDependency"},
+		}
+		govManifest.Hash = runtimecontract.StableRuntimeCandidateContractManifestHash(govManifest)
+		badGov := runtimecontract.RuntimeCandidate{Governance: &runtimecontract.GovernanceCandidate{}}
+		err := runtimecontract.ValidateRuntimeCandidateAgainstManifest(govManifest, badGov)
+		var contractDiag *runtimecontract.RuntimeCandidateContractDiagnostic
+		if err == nil || !errors.As(err, &contractDiag) {
+			t.Fatalf("expected contract diagnostic, got %v", err)
+		}
+		failure := &runtimecontract.RuntimeCandidateFailure{
+			Class:      runtimecontract.RuntimeCandidateFailureClassSchema,
+			Code:       "candidate_schema_invalid",
+			Signature:  "candidate-schema-invalid",
+			Reason:     err.Error(),
+			Diagnostic: runtimecontract.RuntimeCandidateFailureDiagnosticFromContractDiagnostic(contractDiag),
+		}
+		sealed, directive, sealErr := SealCandidateRejection(failure, govManifest)
+		if sealErr != nil || directive == nil || directive.Disposition != runtimecontract.RuntimeCandidateCorrectionCorrectableOnce || directive.Witness == nil || directive.Witness.AlternativeValue != candidateCorrectionFieldPresent {
+			t.Fatalf("unexpected externalDependency seal: sealed=%+v directive=%+v err=%v", sealed, directive, sealErr)
+		}
+		if err := runtimecontract.ValidateRuntimeCandidateFailureCorrectionPair(sealed, directive); err != nil {
+			t.Fatalf("pair validation failed: %v", err)
+		}
+	})
 }

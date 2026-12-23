@@ -2,6 +2,7 @@ package workorchruntimecontract
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -199,7 +200,7 @@ func validateRuntimeCandidateAgainstNormalizedManifest(manifest RuntimeCandidate
 			return &RuntimeCandidateContractDiagnostic{Path: "$.externalDependency", Actual: "non_governance_candidate", Required: []string{"governance_candidate"}}
 		}
 		if err := candidate.Governance.ExternalDependency.Validate(); err != nil {
-			return &RuntimeCandidateContractDiagnostic{Path: "$.externalDependency", Actual: "invalid_external_dependency", Cause: err}
+			return &RuntimeCandidateContractDiagnostic{Path: "$.externalDependency", Actual: "invalid_external_dependency", Required: []string{"kind", "reason", "subjectRef"}, Cause: err}
 		}
 		return nil
 	default:
@@ -300,6 +301,7 @@ func validateRuntimeAssessmentCandidateAgainstManifest(manifest RuntimeCandidate
 		for focusID := range focusIDs {
 			allowed = append(allowed, focusID)
 		}
+		sort.Strings(allowed)
 		return &RuntimeCandidateContractDiagnostic{Path: "$.focusId", Actual: assessment.FocusID, Allowed: allowed, Cause: fmt.Errorf("assessment candidate is not bound to the manifest focus")}
 	}
 	if len(requiredCoverage) != 0 && !coverageIDsIntersect(requiredCoverage, assessment.CoverageWorkItemIDs) {
@@ -307,10 +309,17 @@ func validateRuntimeAssessmentCandidateAgainstManifest(manifest RuntimeCandidate
 		for id := range requiredCoverage {
 			required = append(required, string(id))
 		}
-		return &RuntimeCandidateContractDiagnostic{Path: "$.coverageWorkItemIds", Actual: "outside_manifest_bindings", Required: required, Cause: fmt.Errorf("assessment candidate is not bound to manifest coverage")}
+		sort.Strings(required)
+		return &RuntimeCandidateContractDiagnostic{Path: "$.coverageWorkItemIds", Actual: "outside_manifest_bindings", Required: required, Allowed: required, Cause: fmt.Errorf("assessment candidate is not bound to manifest coverage")}
 	}
 	if _, err := ValidateAssessmentDisposition(assessment.Disposition, assessment.Items, assessment.Gap); err != nil {
-		return &RuntimeCandidateContractDiagnostic{Path: "$.disposition", Actual: string(assessment.Disposition), Cause: err}
+		allowed := []string{
+			string(AssessmentDispositionGovernanceRequired),
+			string(AssessmentDispositionRepairableGap),
+			string(AssessmentDispositionSatisfied),
+			string(AssessmentDispositionTerminalRejection),
+		}
+		return &RuntimeCandidateContractDiagnostic{Path: "$.disposition", Actual: string(assessment.Disposition), Allowed: allowed, Cause: err}
 	}
 	return nil
 }

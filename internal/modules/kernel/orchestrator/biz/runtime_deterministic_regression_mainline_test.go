@@ -422,7 +422,7 @@ func runDriveRuntimeDeterministicRegressionScenario(t *testing.T, breakBehavior 
 		}
 		if attempt.State == runtimecontract.RuntimeCandidateAttemptStateAccepted && attempt.CompiledAssessment != nil {
 			compiledAssessmentCount++
-			if attempt.CompiledAssessment.Rule != runtimecontract.RuntimeDeterministicAssessmentRuleRegressionRevalidationSatisfied {
+			if attempt.CompiledAssessment.Rule != runtimecontract.RuntimeDeterministicAssessmentRuleOwnerProofSatisfied {
 				t.Fatalf("unexpected compiled assessment rule: %+v", attempt.CompiledAssessment)
 			}
 		}

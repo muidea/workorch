@@ -792,6 +792,11 @@ func runtimeCandidateRetryForManifest(attempt int, observation *runtimecontract.
 		instruction += " The previous candidate encoded manifest-declared logical parameters as sibling keys inside another parameters[] entry. Re-emit a fresh complete document: every listed logical parameter must be its own parameters[] item containing exactly name plus the listed typed wireValueField. Keep the container parameter as its own item; do not place logical parameter names beside its value field. Re-generate values from C3 authority and do not copy this diagnostic as output data."
 	} else if input.Witness.Dimension == runtimecontract.RuntimeCandidateCorrectionWitnessSchemaField && input.Witness.AlternativeValue == runtimecontract.RuntimeCandidateCorrectionFieldPresent {
 		instruction += " The previous document omitted, emptied, set null, or used the wrong JSON type for a required field. Rebuild the entire document and emit that field exactly once with the type and nested shape required by outputContract.schema; field presence without schema conformance is still invalid."
+	} else if input.Witness.Dimension == runtimecontract.RuntimeCandidateCorrectionWitnessSchemaField &&
+		input.Witness.AlternativeValue != runtimecontract.RuntimeCandidateCorrectionFieldAbsent &&
+		!strings.HasPrefix(input.Witness.AlternativeValue, "value_absent:") &&
+		strings.HasPrefix(input.Witness.Path, "$.") && !strings.HasPrefix(input.Witness.Path, "$.operations[") {
+		instruction += " The previous document emitted an invalid top-level field value at " + input.Witness.Path + " (" + input.Witness.RejectedValue + "). Rebuild the complete document using the exact manifest-bound value " + input.Witness.AlternativeValue + " from C3 authority."
 	} else if input.Witness.Dimension == runtimecontract.RuntimeCandidateCorrectionWitnessSchemaField && input.Witness.AlternativeValue == runtimecontract.RuntimeCandidateCorrectionFieldAbsent {
 		switch {
 		case strings.HasPrefix(input.Witness.Path, "$.") && !strings.HasPrefix(input.Witness.Path, "$.operations["):
