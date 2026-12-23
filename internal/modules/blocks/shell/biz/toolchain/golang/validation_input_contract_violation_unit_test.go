@@ -178,3 +178,28 @@ func %s(t *testing.T) {
 	}
 	_ = requirement
 }
+
+func TestShellDeliverableStageHygieneViolationIgnoresUnknownNonZeroExit(t *testing.T) {
+	request := toolchain.CommandRequest{
+		Command:            "go",
+		Args:               []string{"test", "-json", "./..."},
+		ValidationRecipeID: "recipe-1",
+		ManagedValidation:  rc.RuntimeManagedValidation{RuntimeManaged: true, Kind: rc.RuntimeBlockKindManagedValidationSession},
+	}
+	stage := ProjectStageFact{
+		ID:           "project-test",
+		Started:      true,
+		ExitCode:     2,
+		KnownFailure: false,
+		Stdout:       toolchain.RawFact{Complete: true},
+		Stderr:       toolchain.RawFact{Complete: true},
+		SkippedTests: []string{"TestOptional"},
+	}
+	if diag := shellDeliverableStageHygieneViolationDiagnostic(request, stage); diag != nil {
+		t.Fatalf("expected nil hygiene diagnostic for unknown non-zero exit with skip, got %+v", diag)
+	}
+	stage.KnownFailure = true
+	if diag := shellDeliverableStageHygieneViolationDiagnostic(request, stage); diag == nil || diag.OwnerCode != "validation_deliverable_test_hygiene_violation" {
+		t.Fatalf("expected hygiene diagnostic for KnownFailure + skip, got %+v", diag)
+	}
+}

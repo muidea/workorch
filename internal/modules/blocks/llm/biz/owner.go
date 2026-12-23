@@ -1489,6 +1489,28 @@ func (m *Biz) completeProvider(ctx context.Context, target runtimecontract.Provi
 	return completion, metadata, nil
 }
 
+func resolveSealedCeilingReasoningEffort(ceiling runtimecontract.ProviderCeiling, requested string) (string, error) {
+	ceiling = ceiling.Normalized()
+	requested = strings.TrimSpace(requested)
+	explicit := ceiling.Selection.ReasoningEffort
+	if requested == "" || requested == explicit {
+		return explicit, nil
+	}
+	if !slices.Contains(ceiling.ReasoningEfforts, requested) {
+		return "", fmt.Errorf("%w: reasoning effort %q is not allowed under sealed ceiling efforts %v", common.ErrInvalidArgument, requested, ceiling.ReasoningEfforts)
+	}
+	capEffort := explicit
+	if capEffort == "" {
+		capEffort = ceiling.ReasoningDefaultEffort
+	}
+	reqRank, reqOK := runtimeReasoningEffortRank(requested)
+	capRank, capOK := runtimeReasoningEffortRank(capEffort)
+	if !reqOK || !capOK || reqRank > capRank {
+		return "", fmt.Errorf("%w: reasoning effort %q is not allowed under sealed ceiling cap %q", common.ErrInvalidArgument, requested, capEffort)
+	}
+	return requested, nil
+}
+
 func (m *Biz) completeProviderWithSealedCeiling(ctx context.Context, ceiling runtimecontract.ProviderCeiling, request llmmodels.ProviderRequest) (llmmodels.ProviderCompletionResult, providerExecutionMetadata, error) {
 	metadata := providerExecutionMetadata{PhysicalResponseMode: llmaudit.PhysicalResponseModeNonStreaming}
 	if m == nil {
@@ -1519,7 +1541,11 @@ func (m *Biz) completeProviderWithSealedCeiling(ctx context.Context, ceiling run
 		return llmmodels.ProviderCompletionResult{}, metadata, fmt.Errorf("%w: llm provider client is not configured", common.ErrInvalidArgument)
 	}
 	request.Model = ceiling.Selection.Target.ModelID
-	request.ReasoningEffort = ceiling.Selection.ReasoningEffort
+	reasoningEffort, err := resolveSealedCeilingReasoningEffort(ceiling, request.ReasoningEffort)
+	if err != nil {
+		return llmmodels.ProviderCompletionResult{}, metadata, err
+	}
+	request.ReasoningEffort = reasoningEffort
 	request.Config = llmproviderconfig.RedactedProviderConfig(runtime)
 	if request.ContextBudget == nil {
 		request.ContextBudget = &llmmodels.ProviderContextBudget{}

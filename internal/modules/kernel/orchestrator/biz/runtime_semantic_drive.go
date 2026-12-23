@@ -139,7 +139,7 @@ func (m *Biz) driveRuntimeSemanticOrderAccepted(ctx context.Context, aggregate r
 	}
 	batchRequestKey := fmt.Sprintf("semantic-proof-batch-%d", ledger.NextBatchSequence)
 	logicalRequestID := runtimeSemanticLogicalRequestID(aggregate, ledger.StablePrefixHash, ledger.Manifest.Hash, runtime.SemanticRequestIdentityHashForKey(ledger, batchRequestKey))
-	return m.compileRuntimeSemanticPlanBatch(ctx, aggregate, logicalRequestID, 4)
+	return m.compileRuntimeSemanticPlanBatch(ctx, aggregate, logicalRequestID, runtime.RuntimeSemanticBatchMaxItemsForDrive(aggregate.Facts, *ledger.Manifest, *ledger.CoverageOrderDocument, ledger.PendingCoverageIDs))
 }
 
 func (m *Biz) driveRuntimeSemanticFeasibilityComplete(ctx context.Context, aggregate runtime.RuntimeAggregate, ledger runtimecontract.RuntimeSemanticPlanningLedger) (runtime.RuntimeAggregate, error) {
@@ -475,7 +475,10 @@ func (m *Biz) compileRuntimeSemanticPlanBatch(ctx context.Context, aggregate run
 		*ledger.CoverageOrderDocument,
 		sequence,
 		logicalRequestID,
-		runtime.SemanticPlanActiveCoverageIDsForDrive(aggregate.Facts, *ledger.CoverageOrderDocument, ledger.PendingCoverageIDs),
+		runtime.SemanticPlanBatchCoverageIDsForDrive(
+			aggregate.Facts, *ledger.Manifest, *ledger.CoverageOrderDocument,
+			ledger.PendingCoverageIDs, runtimecontract.CollectRuntimeSemanticPlanningHistory(ledger), maxItems,
+		),
 		ledger.PendingCoverageIDs,
 		maxItems,
 	)

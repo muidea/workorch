@@ -1126,21 +1126,25 @@ func TestRuntimeFileBackedGroundedTargetStateSequenceRestartsAtCommittedBoundari
 				// C4 persists the complete provider document before C5 allocates or
 				// proposes an attempt. A proposal-CAS crash therefore reloads the
 				// same document_complete session and must not ask the provider to
-				// regenerate the candidate. Single-recipe need_validation compiles
-				// deterministically without calling the provider (want 2: state_change
-				// + assessment, plus 1 compiled validation dispatch).
-				wantProviderCalls := 2
+				// regenerate the candidate. Single-recipe need_validation and
+				// clean managed-validation need_assessment compile deterministically
+				// without calling the provider (want 1: state_change only).
+				wantProviderCalls := 1
 				if providerCalls != wantProviderCalls {
 					t.Fatalf("provider calls=%d, want %d", providerCalls, wantProviderCalls)
 				}
 				compiledValidations := 0
+				compiledAssessments := 0
 				for _, attempt := range state.CandidateAttempts {
 					if attempt.State == runtimecontract.RuntimeCandidateAttemptStateAccepted && attempt.CompiledValidation != nil {
 						compiledValidations++
 					}
+					if attempt.State == runtimecontract.RuntimeCandidateAttemptStateAccepted && attempt.CompiledAssessment != nil {
+						compiledAssessments++
+					}
 				}
-				if compiledValidations != 1 {
-					t.Fatalf("compiled validation attempts=%d, want 1", compiledValidations)
+				if compiledValidations != 1 || compiledAssessments != 1 {
+					t.Fatalf("compiled attempts: validation=%d assessment=%d, want 1/1", compiledValidations, compiledAssessments)
 				}
 				if content, err := os.ReadFile(filepath.Join(deliverable, "implementation.txt")); err != nil || string(content) != "after\n" {
 					t.Fatalf("target durable effect=%q err=%v", content, err)
@@ -1637,7 +1641,7 @@ func TestRuntimeFileBackedWorkspaceScopeExecutesTargetBoundShellOperation(t *tes
 	// replay the Shell operation. One pre-refresh validation request may be
 	// invalidated without an owner receipt, so the proof counts receipts rather
 	// than treating request count as a side-effect count.
-	if err != nil || completed.Terminal == nil || completed.State != runtimecontract.ConvergenceStateComplete || candidateCalls != 2 {
+	if err != nil || completed.Terminal == nil || completed.State != runtimecontract.ConvergenceStateComplete || candidateCalls != 1 {
 		t.Fatalf("target-bound Shell completion=%+v candidateCalls=%d actions=%v err=%v", completed, candidateCalls, candidateActions, err)
 	}
 	content, err := os.ReadFile(filepath.Join(deliverable, "go.sum"))
@@ -6181,6 +6185,40 @@ func runRuntimeFileBackedFreshFileShellGitAcceptance(t *testing.T, cut string, p
 	}
 	workCalls := 0
 	checkedWorkBoundary := false
+	verifyWorkBoundary := func() {
+		if !fourWorkRounds || checkedWorkBoundary {
+			return
+		}
+		checkedWorkBoundary = true
+		original, err := runs.GetByWorkspaceID(ctx, "ws-v2", "run-v2")
+		if err != nil || original.RuntimeState == nil {
+			t.Fatal("ordinary boundary unavailable", err)
+		}
+		st := original.RuntimeState
+		if workCalls != 4 || len(st.ImplementationWork.Rounds) != 4 {
+			t.Fatal("ordinary validation preceded four effects")
+		}
+		workDispatchIDs := make(map[string]struct{}, len(st.ImplementationWork.Rounds))
+		for _, round := range st.ImplementationWork.Rounds {
+			workDispatchIDs[round.DispatchID] = struct{}{}
+		}
+		for _, row := range st.Facts.Coverage {
+			if row.State == runtimecontract.RuntimeCoverageItemStateSatisfied || row.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateSettled || len(row.HistoricalAcceptanceProofs) > 0 {
+				t.Fatal("work granted terminal credit")
+			}
+			if row.ID == "cwi-file" && row.HistoricalBehavior == nil {
+				t.Fatal("work lost original historical effect")
+			}
+		}
+		for _, e := range st.Facts.Evidence.Accepted {
+			if _, fromWork := workDispatchIDs[e.DispatchID]; fromWork && (e.Validation != nil || e.Kind == runtimecontract.EvidenceKindValidation) {
+				t.Fatal("work substituted ordinary proof")
+			}
+		}
+		if content, err := os.ReadFile(filepath.Join(deliverable, "main.go")); err != nil || string(content) != "package main\n// edited\n" {
+			t.Fatal("work did not actually change original historical file", err)
+		}
+	}
 	llmObserver := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleLLM, hub)
 	llmObserver.Subscribe(llmevents.TopicRequestRuntimeCandidate, func(event magicevent.Event, result magicevent.Result) {
 		command := event.Data().(llmevents.RequestRuntimeCandidateCommand)
@@ -6189,6 +6227,11 @@ func runRuntimeFileBackedFreshFileShellGitAcceptance(t *testing.T, cut string, p
 			t.Error("recovery repeated an already submitted physical provider call")
 		}
 		if command.DocumentKind == runtimecontract.RuntimeProviderDocumentSemanticPlan {
+			if fourWorkRounds && !checkedWorkBoundary && workCalls == 4 &&
+				command.SemanticContext.PlanStep == runtimecontract.RuntimeSemanticPlanStepProofBatch &&
+				containsRuntimeCoverageID(command.SemanticContext.BatchCoverageWorkItemIDs, "cwi-edit") {
+				verifyWorkBoundary()
+			}
 			response, responseErr := runtimeFileShellGitSemanticResult(command)
 			if fourWorkRounds {
 				response, responseErr = runtimeMappedFourRoundSemantic(command)
@@ -6213,35 +6256,7 @@ func runRuntimeFileBackedFreshFileShellGitAcceptance(t *testing.T, cut string, p
 		candidateAttempts[coverageKey+"/"+string(action)] = append(candidateAttempts[coverageKey+"/"+string(action)], command.CandidateAttempt)
 		candidate, candidateErr := runtimeFileShellGitCandidate(command)
 		if fourWorkRounds && !checkedWorkBoundary && coverageKey == "cwi-edit" && action == runtimecontract.ConvergenceStateNeedAssessment {
-			checkedWorkBoundary = true
-			original, err := runs.GetByWorkspaceID(ctx, "ws-v2", "run-v2")
-			if err != nil || original.RuntimeState == nil {
-				t.Fatal("ordinary boundary unavailable", err)
-			}
-			st := original.RuntimeState
-			if workCalls != 4 || len(st.ImplementationWork.Rounds) != 4 {
-				t.Fatal("ordinary validation preceded four effects")
-			}
-			workDispatchIDs := make(map[string]struct{}, len(st.ImplementationWork.Rounds))
-			for _, round := range st.ImplementationWork.Rounds {
-				workDispatchIDs[round.DispatchID] = struct{}{}
-			}
-			for _, row := range st.Facts.Coverage {
-				if row.State == runtimecontract.RuntimeCoverageItemStateSatisfied || row.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateSettled || len(row.HistoricalAcceptanceProofs) > 0 {
-					t.Fatal("work granted terminal credit")
-				}
-				if row.ID == "cwi-file" && row.HistoricalBehavior == nil {
-					t.Fatal("work lost original historical effect")
-				}
-			}
-			for _, e := range st.Facts.Evidence.Accepted {
-				if _, fromWork := workDispatchIDs[e.DispatchID]; fromWork && (e.Validation != nil || e.Kind == runtimecontract.EvidenceKindValidation) {
-					t.Fatal("work substituted ordinary proof")
-				}
-			}
-			if content, err := os.ReadFile(filepath.Join(deliverable, "main.go")); err != nil || string(content) != "package main\n// edited\n" {
-				t.Fatal("work did not actually change original historical file", err)
-			}
+			verifyWorkBoundary()
 		}
 		if fourWorkRounds {
 			if command.CandidateManifest.ImplementationWorkingBinding != nil {

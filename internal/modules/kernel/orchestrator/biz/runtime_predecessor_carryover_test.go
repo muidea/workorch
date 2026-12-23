@@ -19,6 +19,7 @@ import (
 	resultbiz "github.com/muidea/workorch/internal/modules/blocks/result/biz"
 	runmodule "github.com/muidea/workorch/internal/modules/blocks/run"
 	runmodel "github.com/muidea/workorch/internal/modules/blocks/run/pkg/models"
+	runtime "github.com/muidea/workorch/internal/modules/kernel/orchestrator/biz/runtime"
 	orchestratorevents "github.com/muidea/workorch/internal/modules/kernel/orchestrator/pkg/events"
 	workspacemodule "github.com/muidea/workorch/internal/modules/kernel/workspace"
 	"github.com/muidea/workorch/internal/pkg/common"
@@ -616,6 +617,45 @@ func TestEvaluateRuntimePredecessorCarryoverSourceObligationsCloseout(t *testing
 	}
 }
 
+type cancelOnMatchRuntimeRepo struct {
+	delegate runtime.RuntimeStateRepository
+	match    func(runtime.RuntimeAggregate) bool
+	cancel   context.CancelFunc
+	fired    bool
+}
+
+func (r *cancelOnMatchRuntimeRepo) Load(ctx context.Context, workspaceID common.WorkspaceID, runID common.RunID) (runtime.RuntimeAggregate, error) {
+	return r.delegate.Load(ctx, workspaceID, runID)
+}
+
+func (r *cancelOnMatchRuntimeRepo) Save(ctx context.Context, aggregate runtime.RuntimeAggregate, expectedRevision uint64) error {
+	if err := r.delegate.Save(ctx, aggregate, expectedRevision); err != nil {
+		return err
+	}
+	if !r.fired && r.match(aggregate) {
+		r.fired = true
+		r.cancel()
+	}
+	return nil
+}
+
+func (r *cancelOnMatchRuntimeRepo) SaveValidated(ctx context.Context, aggregate runtime.RuntimeAggregate, expectedRevision uint64) error {
+	if delegate, ok := r.delegate.(interface {
+		SaveValidated(context.Context, runtime.RuntimeAggregate, uint64) error
+	}); ok {
+		if err := delegate.SaveValidated(ctx, aggregate, expectedRevision); err != nil {
+			return err
+		}
+	} else if err := r.delegate.Save(ctx, aggregate, expectedRevision); err != nil {
+		return err
+	}
+	if !r.fired && r.match(aggregate) {
+		r.fired = true
+		r.cancel()
+	}
+	return nil
+}
+
 func TestEvaluateRuntimePredecessorCarryoverPartialThenSemanticPlanAndComplete(t *testing.T) {
 	ctx := context.Background()
 	const (
@@ -628,8 +668,24 @@ func TestEvaluateRuntimePredecessorCarryoverPartialThenSemanticPlanAndComplete(t
 	bootstrap = runtimeTestBootstrapWithBindings(bootstrap)
 	h := newCarryoverIntegrationHarness(t, wsID, predRunID, bootstrap)
 
-	// Cancel predecessor run right after cwi-1 settles and cwi-2 reaches validation planning.
+	// Cancel predecessor run right after cwi-1 settles and while cwi-2 is still open.
+	// Note: cwi-2's validation & assessment can compile zero-LLM, so interrupt at the
+	// durable state boundary rather than waiting for an LLM call on cwi-2.
 	predCtx, cancelPred := context.WithCancel(ctx)
+	defer cancelPred()
+	stopRepo := &cancelOnMatchRuntimeRepo{
+		delegate: runtimeStateRepository{hub: h.hub},
+		cancel:   cancelPred,
+		match: func(a runtime.RuntimeAggregate) bool {
+			return len(a.Facts.Coverage) >= 2 &&
+				a.Facts.Coverage[0].State == runtimecontract.RuntimeCoverageItemStateSatisfied &&
+				a.Facts.Coverage[1].State == runtimecontract.RuntimeCoverageItemStateOpen &&
+				a.ActiveDispatch == nil
+		},
+	}
+	if err := h.biz.ConfigureRuntimeRepository(stopRepo); err != nil {
+		t.Fatal(err)
+	}
 	seedLLM := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleLLM, h.hub)
 	if err := seedLLM.Subscribe(llmevents.TopicRequestRuntimeCandidate, func(event magicevent.Event, result magicevent.Result) {
 		command := event.Data().(llmevents.RequestRuntimeCandidateCommand)
@@ -655,6 +711,9 @@ func TestEvaluateRuntimePredecessorCarryoverPartialThenSemanticPlanAndComplete(t
 
 	_, _ = h.biz.driveRuntime(predCtx, orchestratorevents.DriveRuntimeCommand{WorkspaceID: wsID, RunID: predRunID})
 	seedLLM.Unsubscribe(llmevents.TopicRequestRuntimeCandidate)
+	if err := h.biz.ConfigureRuntimeRepository(runtimeStateRepository{hub: h.hub}); err != nil {
+		t.Fatal(err)
+	}
 	terminatedPred, err := runtimeTestControllerRequestTermination(
 		h.biz.runtimeController, ctx, wsID, predRunID,
 		runtimecontract.RuntimeTerminationCancelled, "blocks/run", "operator cancelled partial run",
@@ -1056,9 +1115,26 @@ func TestEvaluateRuntimePredecessorCarryoverHistoricalHandoffSM3AndTerminalClose
 	bootstrap = runtimeTestWithHistoricalPurposeMapping(t, bootstrap, "cwi-1", "cwi-2")
 	h := newCarryoverIntegrationHarness(t, wsID, predRunID, bootstrap)
 
-	// Interrupt predecessor run after cwi-1 completes its Open/Bound historical behavior
-	// and focus advances to consumer cwi-2.
+	// Interrupt predecessor run right after cwi-1 completes its Open/Bound historical behavior
+	// and before cwi-2's zero-LLM validation/assessment completes.
 	predCtx, cancelPred := context.WithCancel(ctx)
+	defer cancelPred()
+	stopRepo := &cancelOnMatchRuntimeRepo{
+		delegate: runtimeStateRepository{hub: h.hub},
+		cancel:   cancelPred,
+		match: func(a runtime.RuntimeAggregate) bool {
+			return len(a.Facts.Coverage) >= 2 &&
+				a.Facts.Coverage[0].ID == "cwi-1" &&
+				a.Facts.Coverage[0].State == runtimecontract.RuntimeCoverageItemStateOpen &&
+				a.Facts.Coverage[0].CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateBound &&
+				a.Facts.Coverage[0].HistoricalBehavior != nil &&
+				a.Facts.StateChange.Satisfied &&
+				a.ActiveDispatch == nil
+		},
+	}
+	if err := h.biz.ConfigureRuntimeRepository(stopRepo); err != nil {
+		t.Fatal(err)
+	}
 	seedLLM := magicevent.NewSimpleObserver(runtimecontract.RuntimeModuleLLM, h.hub)
 	if err := seedLLM.Subscribe(llmevents.TopicRequestRuntimeCandidate, func(event magicevent.Event, result magicevent.Result) {
 		command := event.Data().(llmevents.RequestRuntimeCandidateCommand)
@@ -1084,6 +1160,9 @@ func TestEvaluateRuntimePredecessorCarryoverHistoricalHandoffSM3AndTerminalClose
 
 	_, _ = h.biz.driveRuntime(predCtx, orchestratorevents.DriveRuntimeCommand{WorkspaceID: wsID, RunID: predRunID})
 	seedLLM.Unsubscribe(llmevents.TopicRequestRuntimeCandidate)
+	if err := h.biz.ConfigureRuntimeRepository(runtimeStateRepository{hub: h.hub}); err != nil {
+		t.Fatal(err)
+	}
 	terminatedPred, err := runtimeTestControllerRequestTermination(
 		h.biz.runtimeController, ctx, wsID, predRunID,
 		runtimecontract.RuntimeTerminationCancelled, "blocks/run", "operator cancelled after cwi-1 behavior",

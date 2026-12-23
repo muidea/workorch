@@ -447,14 +447,14 @@ func runDriveRuntimeDeterministicRegressionScenario(t *testing.T, breakBehavior 
 		if compiledValidationCount != 2 {
 			t.Fatalf("expected 2 compiled validation attempts (initial + reopened), got %d", compiledValidationCount)
 		}
-		if compiledAssessmentCount != 1 {
-			t.Fatalf("expected 1 accepted CompiledAssessment for reopened pass, got %d", compiledAssessmentCount)
+		if compiledAssessmentCount != 2 {
+			t.Fatalf("expected 2 accepted CompiledAssessment (initial Wave 0 cwi-1 + reopened cwi-1), got %d", compiledAssessmentCount)
 		}
 		if validationReceipts != 2 || rejectedValidationReceipts != 0 {
 			t.Fatalf("expected 2 passed validation receipts, got total=%d rejected=%d", validationReceipts, rejectedValidationReceipts)
 		}
 		if len(state.Facts.Assessments) != 3 {
-			t.Fatalf("expected 3 RuntimeAssessmentFacts (2 LLM + 1 deterministic), got %d (%+v)", len(state.Facts.Assessments), state.Facts.Assessments)
+			t.Fatalf("expected 3 RuntimeAssessmentFacts (1 LLM + 2 deterministic), got %d (%+v)", len(state.Facts.Assessments), state.Facts.Assessments)
 		}
 		adjudicationCount := 0
 		for _, dispatch := range state.CompletedDispatches {
@@ -478,12 +478,20 @@ func runDriveRuntimeDeterministicRegressionScenario(t *testing.T, breakBehavior 
 		return
 	}
 
-	// Fail path: reopened Shell validation failed -> 0 CompiledAssessment, transitions cleanly to failure/repair.
+	// Fail path: initial clean Wave 0 cwi-1 compiles deterministically; reopened Shell validation failed -> 0 reopened CompiledAssessment, transitions cleanly to failure/repair.
 	if state.Decision.State == runtimecontract.ConvergenceStateComplete {
 		t.Fatalf("expected failed run when regression validation failed, got complete")
 	}
-	if compiledAssessmentCount != 0 {
-		t.Fatalf("expected 0 CompiledAssessment when reopened validation failed, got %d", compiledAssessmentCount)
+	reopenedCompiledAssessmentCount := 0
+	for _, attempt := range state.CandidateAttempts {
+		if attempt.State == runtimecontract.RuntimeCandidateAttemptStateAccepted &&
+			attempt.CompiledAssessment != nil &&
+			attempt.CompiledAssessment.ReopenTriggerRef != "" {
+			reopenedCompiledAssessmentCount++
+		}
+	}
+	if reopenedCompiledAssessmentCount != 0 {
+		t.Fatalf("expected 0 reopened CompiledAssessment when reopened validation failed, got %d", reopenedCompiledAssessmentCount)
 	}
 	if validationReceipts != 2 || rejectedValidationReceipts == 0 {
 		t.Fatalf("expected initial pass + reopened failed Shell validation receipt, got total=%d rejected=%d", validationReceipts, rejectedValidationReceipts)

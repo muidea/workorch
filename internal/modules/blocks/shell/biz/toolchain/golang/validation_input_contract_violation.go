@@ -134,21 +134,46 @@ func shellStage3InputContractViolationDiagnostic(request toolchain.CommandReques
 	}
 }
 
-func shellDeliverableStageHygieneViolationDiagnostic(request toolchain.CommandRequest, stage ProjectStageFact) *runtimecontract.ValidationFailureDiagnostic {
+func shellDeliverableStageHygieneViolationDiagnostic(request toolchain.CommandRequest, stage ProjectStageFact, observations ...*runtimecontract.RuntimeValidationObservation) *runtimecontract.ValidationFailureDiagnostic {
 	if (stage.ID != "project-test" && stage.ID != "project-race") ||
 		stage.TimedOut || stage.CleanupFailed ||
-		!stage.Stdout.Complete || !stage.Stderr.Complete ||
-		stage.ExitCode != 0 || stage.KnownFailure {
+		!stage.Stdout.Complete || !stage.Stderr.Complete {
 		return nil
 	}
-	code := strings.TrimSpace(stage.FailureCode)
-	if !((code == "validation_project_source_changed" && len(stage.ChangedSourcePaths) > 0) || code == "validation_project_test_skipped") {
+	var obs *runtimecontract.RuntimeValidationObservation
+	if len(observations) > 0 {
+		obs = observations[0]
+	}
+	if obs != nil && (obs.OutputTruncated || obs.FailureDetailsTruncated) {
+		return nil
+	}
+	code := ""
+	if stage.ExitCode == 0 && !stage.KnownFailure {
+		candidate := strings.TrimSpace(stage.FailureCode)
+		if (candidate == "validation_project_source_changed" && len(stage.ChangedSourcePaths) > 0) || candidate == "validation_project_test_skipped" {
+			code = candidate
+		}
+	} else if stage.KnownFailure && stage.Started {
+		if stage.SourceBefore != "" && stage.SourceBefore != stage.SourceAfter && len(stage.ChangedSourcePaths) > 0 {
+			code = "validation_project_source_changed"
+		} else if len(stage.SkippedTests) > 0 {
+			code = "validation_project_test_skipped"
+		}
+	}
+	if code == "" {
 		return nil
 	}
 	summary := shellStageViolationFactSummary(stage)
 	reason := fmt.Sprintf("deliverable test hygiene violation in %s (%s)", stage.ID, code)
+	if stage.KnownFailure {
+		reason += " with known failure"
+	}
 	if summary != "" {
 		reason += ": " + summary
+	}
+	var locations []runtimecontract.RuntimeValidationFailureLocation
+	if obs != nil && len(obs.CheckFailures) > 0 {
+		locations = finalizeShellValidationFailureLocations(shellValidationTestFailureLocations(obs.CheckFailures))
 	}
 	return &runtimecontract.ValidationFailureDiagnostic{
 		SchemaVersion:                 runtimecontract.ValidationFailureDiagnosticSchemaVersion,
@@ -160,6 +185,7 @@ func shellDeliverableStageHygieneViolationDiagnostic(request toolchain.CommandRe
 		Operation:                     shellDiagnosticOperationKind(request),
 		CommandKind:                   "go",
 		ExitCode:                      stage.ExitCode,
+		FailureLocations:              locations,
 	}
 }
 

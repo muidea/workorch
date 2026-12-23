@@ -93,11 +93,33 @@ func normalizeEvidenceRecordIDs(values []common.EvidenceRecordID) []common.Evide
 	return ret
 }
 
+// RuntimeFocusHasManagedValidationProof reports whether the focus carries at
+// least one bound managed validation proof (with both a recipe and reviewed
+// check attestations) and no unreviewed validation proof. Pure state_change or
+// foci containing any unreviewed validation proof must not bypass independent
+// LLM assessment.
+func RuntimeFocusHasManagedValidationProof(focus CoverageFocus) bool {
+	hasManagedValidation := false
+	for _, binding := range focus.Normalized().CoverageEvidenceBindings {
+		for _, proof := range binding.Proofs {
+			if proof.EvidenceKind != EvidenceKindValidation {
+				continue
+			}
+			if strings.TrimSpace(proof.ValidationRecipeID) == "" || len(proof.ValidationCheckAttestations) == 0 {
+				return false
+			}
+			hasManagedValidation = true
+		}
+	}
+	return hasManagedValidation
+}
+
 // CompileRuntimeDeterministicAssessmentCandidate deterministically constructs a
 // satisfied need_assessment candidate ONLY when:
 //  1. A single-CWI definition_proof focus (not owner-fact acquisition, not
 //     historical-behavior handoff, not mid-repair/failure) holds its bound
-//     CurrentBindingRef and is not already satisfied; and
+//     CurrentBindingRef, carries a managed executable validation proof, and is
+//     not already satisfied; and
 //  2. CompileRuntimeAssessmentEvaluation independently proves that current
 //     owner-confirmed evidence and required owner facts satisfy every proof in
 //     full under the current pre-seal authority input.
@@ -134,6 +156,9 @@ func CompileRuntimeDeterministicAssessmentCandidate(
 	}
 	focus := decision.Focus.Normalized()
 	if len(focus.CoverageWorkItemIDs) != 1 || len(focus.CoverageEvidenceBindings) == 0 {
+		return RuntimeCandidate{}, nil, false
+	}
+	if !RuntimeFocusHasManagedValidationProof(focus) {
 		return RuntimeCandidate{}, nil, false
 	}
 	if facts.Repair.FocusID == focus.ID && facts.Repair.ActiveGap != nil {

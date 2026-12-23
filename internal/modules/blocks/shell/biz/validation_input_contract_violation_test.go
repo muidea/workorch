@@ -396,3 +396,54 @@ func %s(t *testing.T) {
 		}
 	})
 }
+
+func TestShellDeliverableStageHygieneViolationWithKnownFailureAndSkip(t *testing.T) {
+	files := map[string]string{
+		"go.mod":            "module fixture\ngo 1.26\n",
+		"delivery/value.go": "package delivery\nfunc Value() int { return 4 }\n",
+		"delivery/real_lsp_integration_test.go": `package delivery
+import "testing"
+func TestRealIntegration(t *testing.T) {
+	t.Run("optional_skipped", func(t *testing.T) {
+		t.Skipf("optional server unavailable")
+	})
+	t.Run("required_failed", func(t *testing.T) {
+		t.Fatalf("real lsp startup failed")
+	})
+}
+`,
+	}
+	request, _ := prepareProjectTopologyExecutionRequest(t, modulecommon.ValidationRecipeAdapterProjectMultiFailureDiagnostic, files, "", func(nativeRef string) string {
+		return fmt.Sprintf("package checks\nimport (\n\t\"testing\"\n\tdelivery \"fixture/delivery\"\n)\nfunc %s(t *testing.T) { if delivery.Value() != 4 { t.Fatal(\"wrong\") } }\n", nativeRef)
+	})
+	execution, err := NewRuntimeAdapter().executeShellProjectScope(context.Background(), request, toolchain.RawScope{
+		WorkspaceID: request.WorkspaceID, RunID: request.RunID, ExecutionKey: "stage12-known-failure-with-skip",
+	})
+	if err == nil || execution.Conjunction == nil || execution.Conjunction.Complete || execution.Result.Evidence.Quality == common.EvidenceQualityValid {
+		t.Fatalf("expected failed hygiene violation with zero credit: err=%v conj=%+v", err, execution.Conjunction)
+	}
+	diag := execution.Result.ValidationFailureDiagnostic
+	if diag == nil ||
+		diag.Class != rc.ValidationDiagnosticOutputInconclusive ||
+		diag.Unavailability != "" ||
+		diag.OwnerCode != "validation_deliverable_test_hygiene_violation" ||
+		diag.RecommendedEvidenceTargetType != rc.ValidationEvidenceTargetValidationOutput ||
+		diag.Stage != "project-test" ||
+		!strings.Contains(diag.Reason, "validation_project_test_skipped") ||
+		!strings.Contains(diag.Reason, "skipped=") {
+		t.Fatalf("unexpected diagnostic for known failure + skip: %+v", diag)
+	}
+	if len(diag.FailureLocations) == 0 {
+		t.Fatalf("expected FailureLocations pointing to failing subtest, got none: %+v", diag)
+	}
+	foundLocation := false
+	for _, loc := range diag.FailureLocations {
+		if loc.TargetRef == "delivery/real_lsp_integration_test.go" {
+			foundLocation = true
+			break
+		}
+	}
+	if !foundLocation {
+		t.Fatalf("expected FailureLocations to reference delivery/real_lsp_integration_test.go, got %+v", diag.FailureLocations)
+	}
+}

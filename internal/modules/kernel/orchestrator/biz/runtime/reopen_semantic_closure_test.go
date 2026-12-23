@@ -74,6 +74,7 @@ func TestSemanticClosurePreservesSealedFocusAcrossUnrelatedReopenAndRetiresDefer
 	facts.Resources.PrerequisiteObservations = []runtimecontract.RuntimePrerequisiteObservation{observation}
 	facts.Prerequisites.Satisfied = []runtimecontract.RuntimePrerequisite{prerequisite}
 	facts.DefinitionFocuses = runtimeTestDefinitionFocuses(facts)
+	facts.ConvergencePolicy.MaxCandidateContextItems = 1
 
 	aggregate, err := controller.initialize(ctx, facts, controllerDefinition(), nil)
 	if err != nil {

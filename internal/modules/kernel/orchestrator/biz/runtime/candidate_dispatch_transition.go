@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"slices"
 	"sort"
 	"strings"
 
@@ -801,8 +800,11 @@ func (c *candidateDispatchComponent) compileDeterministicValidationCandidate(ctx
 }
 
 // CanCompileDeterministicAssessment reports whether the current aggregate
-// satisfies structural preconditions for deterministic regression assessment,
-// avoiding unnecessary SM-3 compile events on first-time or non-regression items.
+// satisfies structural preconditions for deterministic owner-proof assessment,
+// matching CompileRuntimeDeterministicAssessmentCandidate (Wave 0 clean
+// settlements, post-repair clean settlements, and Wave 1+ reopened
+// revalidations) without emitting unnecessary SM-3 compile events when a
+// failure, active repair gap, or non-definition_proof purpose requires the LLM.
 func CanCompileDeterministicAssessment(aggregate RuntimeAggregate) bool {
 	if aggregate.Decision.State != runtimecontract.ConvergenceStateNeedAssessment ||
 		aggregate.ActiveDispatch != nil ||
@@ -814,8 +816,11 @@ func CanCompileDeterministicAssessment(aggregate RuntimeAggregate) bool {
 	if len(focus.CoverageWorkItemIDs) != 1 || len(focus.CoverageEvidenceBindings) == 0 {
 		return false
 	}
+	if !runtimecontract.RuntimeFocusHasManagedValidationProof(focus) {
+		return false
+	}
 	repair := aggregate.Facts.Repair.Normalized()
-	if repair.FocusID == focus.ID && (repair.RepairAttempts > 0 || repair.ValidationOnlyRetries > 0 || repair.ActiveGap != nil) {
+	if repair.FocusID == focus.ID && repair.ActiveGap != nil {
 		return false
 	}
 	purpose, purposeErr := runtimecontract.RuntimeAssessmentPurposeForCurrentFocus(aggregate.Facts, aggregate.SemanticPlanning, focus)
@@ -827,28 +832,10 @@ func CanCompileDeterministicAssessment(aggregate RuntimeAggregate) bool {
 		if raw.ID != coverageID {
 			continue
 		}
-		if raw.CurrentBindingRef == nil ||
-			raw.CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateBound ||
-			raw.State == runtimecontract.RuntimeCoverageItemStateSatisfied ||
-			raw.HasHistoricalBehavior() ||
-			len(raw.ReopenLineage) == 0 {
-			return false
-		}
-		reopenTrigger := strings.TrimSpace(raw.ReopenLineage[len(raw.ReopenLineage)-1].TriggerRef)
-		if reopenTrigger == "" || !slices.Contains(raw.ReopenedByEvidenceRefs, reopenTrigger) {
-			return false
-		}
-		for i := len(aggregate.Facts.Assessments) - 1; i >= 0; i-- {
-			fact := aggregate.Facts.Assessments[i]
-			if fact.Disposition == runtimecontract.AssessmentDispositionSatisfied &&
-				slices.Contains(fact.CoverageWorkItemIDs, coverageID) {
-				return true
-			}
-		}
-		return raw.PredecessorCarryover != nil &&
-			!raw.PredecessorCarryover.Active &&
-			raw.PredecessorCarryover.HistoricalAcceptance == nil &&
-			strings.TrimSpace(string(raw.PredecessorCarryover.OriginRunID)) != ""
+		return raw.CurrentBindingRef != nil &&
+			raw.CWIConvergenceState == runtimecontract.RuntimeCWIConvergenceStateBound &&
+			raw.State != runtimecontract.RuntimeCoverageItemStateSatisfied &&
+			!raw.HasHistoricalBehavior()
 	}
 	return false
 }

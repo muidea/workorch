@@ -257,8 +257,9 @@ func (a *Adapter) runShellProjectConjunction(ctx context.Context, directory stri
 						stages[len(stages)-1].FailedBuildInputRefs = slices.Clone(diagnostic.ProtectedBuildInputTargetRefs)
 					}
 				}
-			} else if index < len(specs)-1 && output.ValidationFailureDiagnostic == nil {
-				if hygiene := shellDeliverableStageHygieneViolationDiagnostic(request, stages[len(stages)-1]); hygiene != nil {
+			}
+			if index < len(specs)-1 && output.ValidationFailureDiagnostic == nil {
+				if hygiene := shellDeliverableStageHygieneViolationDiagnostic(request, stages[len(stages)-1], stageOutput.ValidationObservation); hygiene != nil {
 					output.ValidationFailureDiagnostic = hygiene
 					output.RuntimeDiagnostics.ValidationFailureDiagnostic = hygiene
 				}

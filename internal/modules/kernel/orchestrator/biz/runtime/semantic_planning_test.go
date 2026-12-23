@@ -1791,6 +1791,7 @@ func TestRuntimeSemanticCrossOwnerPartialBatchIsOrderIndependentAndRecoversAfter
 		t.Fatal(err)
 	}
 	facts := controllerFacts()
+	facts.ConvergencePolicy.MaxCandidateContextItems = 1
 	facts.Capabilities.StateChangeKinds = append(facts.Capabilities.StateChangeKinds, runtimecontract.StepKindGitWrite)
 	secondItem := runtimecontract.RuntimeCoverageItemFact{
 		ID: "cwi-v2-second", SliceID: "slice-v2", SourceScope: "dodItem", SourceID: "dod-v2-second",
@@ -2313,6 +2314,7 @@ func newTwoItemSemanticBatchFixture(t *testing.T, separateSlices ...bool) (*Runt
 		t.Fatal(err)
 	}
 	facts := controllerFacts()
+	facts.ConvergencePolicy.MaxCandidateContextItems = 1
 	second := runtimecontract.RuntimeCoverageItemFact{ID: "cwi-v2-second", SliceID: facts.Slices[0].ID, SourceScope: "dodItem", SourceID: "dod-v2-second", TargetText: "deliver second", State: runtimecontract.RuntimeCoverageItemStateOpen}
 	if len(separateSlices) != 0 && separateSlices[0] {
 		slice := facts.Slices[0]
@@ -3393,6 +3395,7 @@ func TestRuntimeSemanticAdvancePreservesRetainedOrderWithRetiredTargetSelection(
 		{ID: "focus-005", SliceID: "slice-v2", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-005"}, RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange}, AcceptedStepKinds: []string{runtimecontract.StepKindFileWrite}, TargetRefs: []string{"target.txt"}},
 	}
 	facts.Slices = []runtimecontract.RuntimeAcceptanceSlice{{ID: "slice-v2", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-001", "cwi-003", "cwi-005"}}}
+	facts.ConvergencePolicy.MaxCandidateContextItems = 1
 	facts.DefinitionSeed = runtimecontract.RuntimeDefinitionSeed{
 		SchemaVersion:      runtimecontract.RuntimeDefinitionSeedSchemaCurrent,
 		DefinitionRevision: facts.DefinitionRevision,
@@ -3571,6 +3574,7 @@ func TestRuntimeSemanticAdvancePreservesCrossSliceFrontierAndRetiresOnCompletion
 		t.Fatal(err)
 	}
 	facts := controllerFacts()
+	facts.ConvergencePolicy.MaxCandidateContextItems = 1
 	facts.Focus = runtimecontract.CoverageFocus{
 		ID: "focus-second-a", SliceID: "slice-second", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-second-a"},
 		RequiredEvidenceKinds: []string{runtimecontract.EvidenceKindStateChange}, AcceptedStepKinds: []string{runtimecontract.StepKindFileWrite}, TargetRefs: []string{"target.txt"},
@@ -3821,5 +3825,187 @@ func TestRuntimeSemanticProofBatchMultiStepCorrectionAndIdempotentReplayAtAttemp
 	apply(RuntimeInternalEvent{Kind: RuntimeInternalEventSemanticContractSealed, Authority: &RuntimeInternalAuthorityPayload{}})
 	if aggregate.SemanticPlanning.Phase != runtimecontract.RuntimeSemanticPlanningSealed || aggregate.SemanticPlanning.Attempt != 2 || len(aggregate.SemanticPlanning.Rejections) != 2 {
 		t.Fatalf("attempt-2 document did not seal cleanly: %+v", aggregate.SemanticPlanning)
+	}
+}
+
+func TestSemanticPlanBatchCoverageIDsForDriveSameSliceAndGuards(t *testing.T) {
+	items := []runtimecontract.RuntimeCoverageItem{
+		{ID: "cwi-1", SliceID: "slice-a", SourceScope: "dodItem", SourceID: "dod-1", TargetText: "1", Order: 1},
+		{ID: "cwi-2", SliceID: "slice-a", SourceScope: "dodItem", SourceID: "dod-2", TargetText: "2", Order: 2},
+		{ID: "cwi-3", SliceID: "slice-a", SourceScope: "dodItem", SourceID: "dod-3", TargetText: "3", Order: 3},
+		{ID: "cwi-4", SliceID: "slice-a", SourceScope: "dodItem", SourceID: "dod-4", TargetText: "4", Order: 4},
+		{ID: "cwi-5", SliceID: "slice-a", SourceScope: "dodItem", SourceID: "dod-5", TargetText: "5", Order: 5},
+		{ID: "cwi-6", SliceID: "slice-b", SourceScope: "dodItem", SourceID: "dod-6", TargetText: "6", Order: 6},
+	}
+	makeFacts := func(covItems []runtimecontract.RuntimeCoverageItem) runtimecontract.RuntimeFacts {
+		rows := make([]runtimecontract.RuntimeCoverageItemFact, 0, len(covItems))
+		for _, it := range covItems {
+			rows = append(rows, runtimecontract.RuntimeCoverageItemFact{
+				ID: it.ID, SliceID: it.SliceID, SourceScope: it.SourceScope, SourceID: it.SourceID,
+				TargetText: it.TargetText, State: runtimecontract.RuntimeCoverageItemStateOpen,
+				CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStatePlanning,
+			})
+		}
+		return runtimecontract.RuntimeFacts{
+			Focus:    runtimecontract.CoverageFocus{ID: "focus-1", SliceID: "slice-a", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-1"}},
+			Coverage: rows,
+		}
+	}
+	manifest := runtimecontract.RuntimeSemanticPlanManifest{CoverageItems: items}
+	order := runtimecontract.RuntimeSemanticPlanDocument{
+		PlanStep:      runtimecontract.RuntimeSemanticPlanStepCoverageOrder,
+		CoverageOrder: []common.CoverageWorkItemID{"cwi-1", "cwi-2", "cwi-6", "cwi-3", "cwi-4", "cwi-5"},
+	}
+	pending := []common.CoverageWorkItemID{"cwi-1", "cwi-2", "cwi-6", "cwi-3", "cwi-4", "cwi-5"}
+	facts := makeFacts(items)
+
+	// Clean forward slice packs 4 same-slice items in CoverageOrder order, skipping cross-slice cwi-6.
+	packed := SemanticPlanBatchCoverageIDsForDrive(facts, manifest, order, pending, nil, 4)
+	if !reflect.DeepEqual(packed, []common.CoverageWorkItemID{"cwi-1", "cwi-2", "cwi-3", "cwi-4"}) {
+		t.Fatalf("packed = %v, want [cwi-1 cwi-2 cwi-3 cwi-4]", packed)
+	}
+
+	// Guard: Failure / RepairDirective / FailureInputReview / TargetSelection / ImplementationWork / ValidationFailureRepair / OwnerFactAcquisition / HistoricalAcceptance / PurposeChoiceOnly / DeferredRevalidation keep singleton.
+	withFailure := facts
+	withFailure.Failure = &runtimecontract.FailureFact{Class: runtimecontract.FailureClassExecutionFailure, Code: "fail"}
+	if got := SemanticPlanBatchCoverageIDsForDrive(withFailure, manifest, order, pending, nil, 4); !reflect.DeepEqual(got, []common.CoverageWorkItemID{"cwi-1"}) {
+		t.Fatalf("withFailure = %v, want singleton [cwi-1]", got)
+	}
+	withDirective := facts
+	withDirective.RepairDirective = &runtimecontract.RuntimeRepairDirective{FocusID: "focus-1"}
+	if got := SemanticPlanBatchCoverageIDsForDrive(withDirective, manifest, order, pending, nil, 4); !reflect.DeepEqual(got, []common.CoverageWorkItemID{"cwi-1"}) {
+		t.Fatalf("withDirective = %v, want singleton [cwi-1]", got)
+	}
+	withReview := manifest
+	withReview.FailureInputReview = &runtimecontract.RuntimeValidationFailureInputReview{SubjectHash: "sub"}
+	if got := SemanticPlanBatchCoverageIDsForDrive(facts, withReview, order, pending, nil, 4); !reflect.DeepEqual(got, []common.CoverageWorkItemID{"cwi-1"}) {
+		t.Fatalf("withFailureInputReview = %v, want singleton [cwi-1]", got)
+	}
+	withTargetSel := facts
+	withTargetSel.Resources.TargetSelection = &runtimecontract.RuntimeTargetSelection{SnapshotID: "ts-1"}
+	if got := SemanticPlanBatchCoverageIDsForDrive(withTargetSel, manifest, order, pending, nil, 4); !reflect.DeepEqual(got, []common.CoverageWorkItemID{"cwi-1"}) {
+		t.Fatalf("withTargetSelection = %v, want singleton [cwi-1]", got)
+	}
+	withImplWork := manifest
+	withImplWork.ProofObligations = []runtimecontract.RuntimeSemanticProofObligation{{
+		CoverageWorkItemID: "cwi-1",
+		ImplementationWork: &runtimecontract.RuntimeSemanticImplementationWork{},
+	}}
+	if got := SemanticPlanBatchCoverageIDsForDrive(facts, withImplWork, order, pending, nil, 4); !reflect.DeepEqual(got, []common.CoverageWorkItemID{"cwi-1"}) {
+		t.Fatalf("withImplementationWork = %v, want singleton [cwi-1]", got)
+	}
+	withPurposeChoice := manifest
+	withPurposeChoice.ProofObligations = []runtimecontract.RuntimeSemanticProofObligation{{
+		CoverageWorkItemID: "cwi-1",
+		ImplementationWork: &runtimecontract.RuntimeSemanticImplementationWork{PurposeChoiceOnly: true},
+	}}
+	if got := SemanticPlanBatchCoverageIDsForDrive(facts, withPurposeChoice, order, pending, nil, 4); !reflect.DeepEqual(got, []common.CoverageWorkItemID{"cwi-1"}) {
+		t.Fatalf("withPurposeChoice = %v, want singleton [cwi-1]", got)
+	}
+	withFailureRepair := manifest
+	withFailureRepair.ProofObligations = []runtimecontract.RuntimeSemanticProofObligation{{
+		CoverageWorkItemID:      "cwi-2",
+		ValidationFailureRepair: &runtimecontract.RuntimeSemanticValidationFailureRepair{RouteID: "route-1"},
+	}}
+	if got := SemanticPlanBatchCoverageIDsForDrive(facts, withFailureRepair, order, pending, nil, 4); !reflect.DeepEqual(got, []common.CoverageWorkItemID{"cwi-1"}) {
+		t.Fatalf("withFailureRepair = %v, want singleton [cwi-1]", got)
+	}
+	withOwnerFactActive := manifest
+	withOwnerFactActive.ProofObligations = []runtimecontract.RuntimeSemanticProofObligation{{
+		CoverageWorkItemID:   "cwi-1",
+		OwnerFactAcquisition: &runtimecontract.RuntimeSemanticOwnerFactAcquisition{},
+	}}
+	if got := SemanticPlanBatchCoverageIDsForDrive(facts, withOwnerFactActive, order, pending, nil, 4); !reflect.DeepEqual(got, []common.CoverageWorkItemID{"cwi-1"}) {
+		t.Fatalf("withOwnerFactActive = %v, want singleton [cwi-1]", got)
+	}
+	withOwnerFactSibling := manifest
+	withOwnerFactSibling.ProofObligations = []runtimecontract.RuntimeSemanticProofObligation{{
+		CoverageWorkItemID:   "cwi-2",
+		OwnerFactAcquisition: &runtimecontract.RuntimeSemanticOwnerFactAcquisition{},
+	}}
+	if got := SemanticPlanBatchCoverageIDsForDrive(facts, withOwnerFactSibling, order, pending, nil, 4); !reflect.DeepEqual(got, []common.CoverageWorkItemID{"cwi-1", "cwi-3", "cwi-4", "cwi-5"}) {
+		t.Fatalf("withOwnerFactSibling = %v, want [cwi-1 cwi-3 cwi-4 cwi-5]", got)
+	}
+	withHistoricalAcceptance := manifest
+	withHistoricalAcceptance.ProofObligations = []runtimecontract.RuntimeSemanticProofObligation{{
+		CoverageWorkItemID:   "cwi-2",
+		HistoricalAcceptance: &runtimecontract.RuntimeHistoricalAcceptanceSource{ContractRef: "hist-1"},
+	}}
+	if got := SemanticPlanBatchCoverageIDsForDrive(facts, withHistoricalAcceptance, order, pending, nil, 4); !reflect.DeepEqual(got, []common.CoverageWorkItemID{"cwi-1", "cwi-3", "cwi-4", "cwi-5"}) {
+		t.Fatalf("withHistoricalAcceptance = %v, want [cwi-1 cwi-3 cwi-4 cwi-5]", got)
+	}
+	withInputReviewActive := manifest
+	withInputReviewActive.OwnerCatalogs = []runtimecontract.RuntimeOperationAdmissibility{{
+		OwnerModuleID: runtimecontract.RuntimeModuleShell,
+		ValidationSurfaces: []runtimecontract.RuntimeValidationSurface{{
+			ID: "recipe-1",
+			ProofRequirementBindings: []runtimecontract.RuntimeValidationProofRequirementBinding{{
+				CoverageWorkItemID: "cwi-1",
+				InputReview:        &runtimecontract.RuntimeValidationInputReviewSubject{Hash: "sub-1"},
+			}},
+		}},
+	}}
+	if got := SemanticPlanBatchCoverageIDsForDrive(facts, withInputReviewActive, order, pending, nil, 4); !reflect.DeepEqual(got, []common.CoverageWorkItemID{"cwi-1"}) {
+		t.Fatalf("withInputReviewActive = %v, want singleton [cwi-1]", got)
+	}
+	withInputReviewSibling := manifest
+	withInputReviewSibling.OwnerCatalogs = []runtimecontract.RuntimeOperationAdmissibility{{
+		OwnerModuleID: runtimecontract.RuntimeModuleShell,
+		ValidationSurfaces: []runtimecontract.RuntimeValidationSurface{{
+			ID: "recipe-1",
+			ProofRequirementBindings: []runtimecontract.RuntimeValidationProofRequirementBinding{{
+				CoverageWorkItemID: "cwi-2",
+				InputReview:        &runtimecontract.RuntimeValidationInputReviewSubject{Hash: "sub-2"},
+			}},
+		}},
+	}}
+	if got := SemanticPlanBatchCoverageIDsForDrive(facts, withInputReviewSibling, order, pending, nil, 4); !reflect.DeepEqual(got, []common.CoverageWorkItemID{"cwi-1", "cwi-3", "cwi-4", "cwi-5"}) {
+		t.Fatalf("withInputReviewSibling = %v, want [cwi-1 cwi-3 cwi-4 cwi-5]", got)
+	}
+	withDeferred := makeFacts(items)
+	withDeferred.Coverage[0].CWIConvergenceState = runtimecontract.RuntimeCWIConvergenceStateReopened
+	withDeferred.Coverage[0].ReopenedByEvidenceRefs = []string{"obs-w1"}
+	withDeferred.Coverage[0].ReopenLineage = []runtimecontract.RuntimeCWIReopenLineage{{
+		PreviousBindingRef: runtimecontract.RuntimeCWIBindingRef{FocusID: "f0", BindingID: "b0", BindingHash: "h0", SemanticManifestHash: "m0"},
+		TriggerRef:         "obs-w1",
+		Reason:             "owner dependency observation no longer matches original evidence applicability",
+	}}
+	if got := SemanticPlanBatchCoverageIDsForDrive(withDeferred, manifest, order, pending, nil, 4); !reflect.DeepEqual(got, []common.CoverageWorkItemID{"cwi-1"}) {
+		t.Fatalf("withDeferred = %v, want singleton [cwi-1]", got)
+	}
+
+	// Prerequisite closure budget: cwi-2 requires cwi-3 and cwi-4 (3 items total -> exceeds maxItems=3 with cwi-1).
+	budgetItems := []runtimecontract.RuntimeCoverageItem{
+		{ID: "cwi-1", SliceID: "slice-a", Order: 1},
+		{ID: "cwi-2", SliceID: "slice-a", Order: 2, PrerequisiteCoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-3", "cwi-4"}},
+		{ID: "cwi-3", SliceID: "slice-a", Order: 3},
+		{ID: "cwi-4", SliceID: "slice-a", Order: 4},
+		{ID: "cwi-5", SliceID: "slice-a", Order: 5},
+	}
+	budgetOrder := runtimecontract.RuntimeSemanticPlanDocument{
+		PlanStep:      runtimecontract.RuntimeSemanticPlanStepCoverageOrder,
+		CoverageOrder: []common.CoverageWorkItemID{"cwi-1", "cwi-2", "cwi-3", "cwi-4", "cwi-5"},
+	}
+	budgetPending := []common.CoverageWorkItemID{"cwi-1", "cwi-2", "cwi-3", "cwi-4", "cwi-5"}
+	budgetPacked := SemanticPlanBatchCoverageIDsForDrive(makeFacts(budgetItems), runtimecontract.RuntimeSemanticPlanManifest{CoverageItems: budgetItems}, budgetOrder, budgetPending, nil, 3)
+	if !reflect.DeepEqual(budgetPacked, []common.CoverageWorkItemID{"cwi-1", "cwi-3", "cwi-4"}) {
+		t.Fatalf("budgetPacked = %v, want [cwi-1 cwi-3 cwi-4]", budgetPacked)
+	}
+
+	// Closure completeness: when cwi-2 requires cwi-3 and fits within maxItems=3, both cwi-3 and cwi-2 are appended.
+	closureItems := []runtimecontract.RuntimeCoverageItem{
+		{ID: "cwi-1", SliceID: "slice-a", Order: 1},
+		{ID: "cwi-2", SliceID: "slice-a", Order: 2, PrerequisiteCoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-3"}},
+		{ID: "cwi-3", SliceID: "slice-a", Order: 3},
+		{ID: "cwi-4", SliceID: "slice-a", Order: 4},
+	}
+	closureOrder := runtimecontract.RuntimeSemanticPlanDocument{
+		PlanStep:      runtimecontract.RuntimeSemanticPlanStepCoverageOrder,
+		CoverageOrder: []common.CoverageWorkItemID{"cwi-1", "cwi-2", "cwi-3", "cwi-4"},
+	}
+	closurePending := []common.CoverageWorkItemID{"cwi-1", "cwi-2", "cwi-3", "cwi-4"}
+	closurePacked := SemanticPlanBatchCoverageIDsForDrive(makeFacts(closureItems), runtimecontract.RuntimeSemanticPlanManifest{CoverageItems: closureItems}, closureOrder, closurePending, nil, 3)
+	if !reflect.DeepEqual(closurePacked, []common.CoverageWorkItemID{"cwi-1", "cwi-3", "cwi-2"}) {
+		t.Fatalf("closurePacked = %v, want [cwi-1 cwi-3 cwi-2]", closurePacked)
 	}
 }

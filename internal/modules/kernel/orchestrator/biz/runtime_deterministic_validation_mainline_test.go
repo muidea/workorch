@@ -301,8 +301,18 @@ func TestB(t *testing.T) {
 	if validationLLMCalls.Load() != wantValidationLLMCalls {
 		t.Fatalf("need_validation LLM calls=%d, want %d (ambiguous=%t)", validationLLMCalls.Load(), wantValidationLLMCalls, ambiguousMultiTarget)
 	}
-	if assessmentLLMCalls.Load() != 1 {
-		t.Fatalf("expected 1 independent need_assessment LLM call, got %d", assessmentLLMCalls.Load())
+	if assessmentLLMCalls.Load() != 0 {
+		t.Fatalf("expected 0 need_assessment LLM calls for clean managed validation proof, got %d", assessmentLLMCalls.Load())
+	}
+	compiledAssessments := 0
+	for _, attempt := range state.CandidateAttempts {
+		if attempt.State == runtimecontract.RuntimeCandidateAttemptStateAccepted && attempt.CompiledAssessment != nil &&
+			attempt.CompiledAssessment.Rule == runtimecontract.RuntimeDeterministicAssessmentRuleOwnerProofSatisfied {
+			compiledAssessments++
+		}
+	}
+	if compiledAssessments != 1 {
+		t.Fatalf("accepted compiled assessment attempts=%d, want 1", compiledAssessments)
 	}
 
 	validationReceipts := 0
@@ -772,8 +782,8 @@ func TestB(t *testing.T) {
 	if validationLLMCalls.Load() != 0 {
 		t.Fatalf("expected 0 need_validation LLM calls across both initial and reopened runs, got %d", validationLLMCalls.Load())
 	}
-	if assessmentLLMCalls.Load() != 2 {
-		t.Fatalf("expected 2 need_assessment LLM calls (initial cwi-v1, cwi-edit) with 0 LLM call on reopened cwi-v1, got %d", assessmentLLMCalls.Load())
+	if assessmentLLMCalls.Load() != 1 {
+		t.Fatalf("expected 1 need_assessment LLM call (cwi-edit state_change) with 0 LLM calls on clean managed-validation cwi-v1 (initial + reopened), got %d", assessmentLLMCalls.Load())
 	}
 
 	persisted, err := runs.GetByWorkspaceID(ctx, "ws-reopen", "run-reopen")
@@ -796,8 +806,8 @@ func TestB(t *testing.T) {
 			compiledAssessments++
 		}
 	}
-	if compiledAssessments != 1 {
-		t.Fatalf("expected 1 accepted CompiledAssessment attempt on reopened regression cwi-v1, got %d", compiledAssessments)
+	if compiledAssessments != 2 {
+		t.Fatalf("expected 2 accepted CompiledAssessment attempts on clean managed-validation cwi-v1 (initial + reopened), got %d", compiledAssessments)
 	}
 	validationReceipts := 0
 	for _, receipt := range state.OperationReceipts {

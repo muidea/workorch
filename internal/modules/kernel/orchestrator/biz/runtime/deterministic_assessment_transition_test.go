@@ -407,3 +407,142 @@ func TestDeterministicAssessmentFailClosedTamperRecycleAndDriveFailure(t *testin
 		t.Fatalf("expected ErrConflict from CAS commit failure, got %v", err)
 	}
 }
+
+func TestCanCompileDeterministicAssessmentCoversCleanWave0AndPostRepair(t *testing.T) {
+	ctx := context.Background()
+	reopened := deterministicTransitionAssessmentAggregate(t)
+	scope := RuntimeInternalEventScope{WorkspaceID: reopened.Facts.WorkspaceID, RunID: reopened.Facts.RunID}
+
+	// Wave 0 first-time clean item (single binding, no ReopenLineage, no prior assessment, no carryover).
+	wave0 := reopened.CloneRaw()
+	if n := len(wave0.Facts.Coverage[0].BindingLineage); n > 1 {
+		wave0.Facts.Coverage[0].BindingLineage = wave0.Facts.Coverage[0].BindingLineage[n-1:]
+	}
+	wave0.Facts.Coverage[0].ReopenLineage = nil
+	wave0.Facts.Coverage[0].ReopenedByEvidenceRefs = nil
+	wave0.Facts.Coverage[0].PredecessorCarryover = nil
+	wave0.Facts.Assessments = nil
+	wave0.PredecessorCarryover = nil
+	if !CanCompileDeterministicAssessment(wave0) {
+		t.Fatal("expected CanCompileDeterministicAssessment=true for clean Wave 0 definition_proof item")
+	}
+	wave0Repo := &durableRuntimeStateRepository{aggregate: wave0}
+	wave0Ctrl, err := NewRuntimeController(wave0Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compileRes, err := wave0Ctrl.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind:        RuntimeInternalEventAssessmentCandidateCompiled,
+		Scope:       scope,
+		Transaction: &RuntimeInternalTransactionPayload{StablePrefixHash: "prefix-wave0-assess"},
+	})
+	if err != nil || compileRes.Admission == nil || !compileRes.Admission.Admission.Accepted() {
+		t.Fatalf("wave 0 compile failed: res=%+v err=%v", compileRes, err)
+	}
+	pending := compileRes.Aggregate.CandidateAttempts[len(compileRes.Aggregate.CandidateAttempts)-1]
+	if pending.CompiledAssessment == nil ||
+		pending.CompiledAssessment.Rule != runtimecontract.RuntimeDeterministicAssessmentRuleOwnerProofSatisfied ||
+		pending.CompiledAssessment.ReopenTriggerRef != "" ||
+		pending.CompiledAssessment.PriorSettlementRef != "" ||
+		pending.LogicalRequestID != "" {
+		t.Fatalf("unexpected wave 0 compiled assessment metadata: %+v", pending)
+	}
+	manifest, err := BuildRuntimeCandidateContractManifestForAggregate(wave0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cand := *pending.Proposal
+	if _, err := wave0Ctrl.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind:  RuntimeInternalEventCandidateSealed,
+		Scope: scope,
+		Transaction: &RuntimeInternalTransactionPayload{
+			Attempt: 0, Manifest: &manifest, LogicalRequestID: "", Candidate: &cand,
+		},
+	}); err != nil {
+		t.Fatalf("wave 0 seal failed: %v", err)
+	}
+	committedRes, err := wave0Ctrl.ApplyInternalEvent(ctx, RuntimeInternalEvent{
+		Kind:      RuntimeInternalEventAssessmentObserved,
+		Scope:     scope,
+		Authority: &RuntimeInternalAuthorityPayload{},
+	})
+	if err != nil {
+		t.Fatalf("wave 0 assessment commit failed: %v", err)
+	}
+	if committedRes.Aggregate.Facts.Coverage[0].State != runtimecontract.RuntimeCoverageItemStateSatisfied ||
+		committedRes.Aggregate.Facts.Coverage[0].CWIConvergenceState != runtimecontract.RuntimeCWIConvergenceStateSettled {
+		t.Fatalf("wave 0 compiled assessment did not settle CWI: %+v", committedRes.Aggregate.Facts.Coverage[0])
+	}
+	if _, err := AdmitRuntimeOwnerStateRecord(RuntimeStateRecordFromAggregate(committedRes.Aggregate)); err != nil {
+		t.Fatalf("wave 0 cold reload failed: %v", err)
+	}
+
+	// Post-repair clean item (RepairAttempts > 0, ActiveGap == nil).
+	postRepair := wave0.CloneRaw()
+	postRepair.Facts.Repair = runtimecontract.RuntimeRepairLedger{
+		FocusID:               postRepair.Decision.Focus.ID,
+		RepairAttempts:        2,
+		ValidationOnlyRetries: 1,
+		ActiveGap:             nil,
+	}
+	if !CanCompileDeterministicAssessment(postRepair) {
+		t.Fatal("expected CanCompileDeterministicAssessment=true for post-repair clean item with ActiveGap==nil")
+	}
+
+	// Negative guards.
+	withActiveGap := postRepair.CloneRaw()
+	withActiveGap.Facts.Repair.ActiveGap = &runtimecontract.RuntimeAssessmentGap{Reason: "still missing proof"}
+	if CanCompileDeterministicAssessment(withActiveGap) {
+		t.Fatal("expected false when ActiveGap != nil")
+	}
+	withFailure := wave0.CloneRaw()
+	withFailure.Facts.Failure = &runtimecontract.FailureFact{Class: runtimecontract.FailureClassExecutionFailure, Code: "exec_failed"}
+	if CanCompileDeterministicAssessment(withFailure) {
+		t.Fatal("expected false when Failure != nil")
+	}
+	withDirective := wave0.CloneRaw()
+	withDirective.Facts.RepairDirective = &runtimecontract.RuntimeRepairDirective{FocusID: withDirective.Decision.Focus.ID}
+	if CanCompileDeterministicAssessment(withDirective) {
+		t.Fatal("expected false when RepairDirective != nil")
+	}
+	withHistorical := wave0.CloneRaw()
+	withHistorical.Facts.Coverage[0].PredecessorCarryover = &runtimecontract.RuntimePredecessorCarryoverProof{
+		PredecessorRunID:         "run-prev",
+		OriginRunID:              "run-origin-1",
+		PredecessorStateRevision: 1,
+		PredecessorBindingID:     "b-prev",
+		PredecessorBindingHash:   "h-prev",
+		ReconciliationRequestID:  "rec-prev",
+		ReconciliationBatchHash:  "batch-prev",
+		FreshObservationRef:      "obs-prev",
+		Active:                   true,
+		HistoricalAcceptance: &runtimecontract.RuntimeHistoricalAcceptanceSource{
+			ContractRef: "historical-acceptance-test",
+		},
+	}
+	if CanCompileDeterministicAssessment(withHistorical) {
+		t.Fatal("expected false for HistoricalBehavior carryover item")
+	}
+	withOwnerFact := wave0.CloneRaw()
+	withOwnerFact.Facts.Focus.AssessmentScope = "owner_fact"
+	withOwnerFact.Facts.Focus.TargetRefs = []string{"owner-fact-ref"}
+	withOwnerFact.Decision.Focus = withOwnerFact.Facts.Focus.Clone()
+	withOwnerFact.SemanticPlanning.Manifest.ProofObligations = nil
+	if CanCompileDeterministicAssessment(withOwnerFact) {
+		// Only assert if purpose resolver actually resolved to non-definition_proof.
+		if purpose, pErr := runtimecontract.RuntimeAssessmentPurposeForCurrentFocus(withOwnerFact.Facts, withOwnerFact.SemanticPlanning, withOwnerFact.Decision.Focus); pErr != nil || purpose.Purpose != runtimecontract.RuntimeAssessmentPurposeDefinitionProof {
+			t.Fatal("expected false for non-definition_proof assessment purpose")
+		}
+	}
+	withStateChangeOnly := wave0.CloneRaw()
+	for bi := range withStateChangeOnly.Decision.Focus.CoverageEvidenceBindings {
+		for pi := range withStateChangeOnly.Decision.Focus.CoverageEvidenceBindings[bi].Proofs {
+			withStateChangeOnly.Decision.Focus.CoverageEvidenceBindings[bi].Proofs[pi].EvidenceKind = runtimecontract.EvidenceKindStateChange
+			withStateChangeOnly.Decision.Focus.CoverageEvidenceBindings[bi].Proofs[pi].ValidationRecipeID = ""
+			withStateChangeOnly.Decision.Focus.CoverageEvidenceBindings[bi].Proofs[pi].ValidationCheckAttestations = nil
+		}
+	}
+	if CanCompileDeterministicAssessment(withStateChangeOnly) {
+		t.Fatal("expected false for state_change-only focus without managed validation proof")
+	}
+}

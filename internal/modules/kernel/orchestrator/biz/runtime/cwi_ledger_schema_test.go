@@ -732,6 +732,7 @@ func TestAdvanceRuntimeCWIFocusFirstGenStaleCatalogAlignsWithRetainedOrder(t *te
 	facts.Slices = []runtimecontract.RuntimeAcceptanceSlice{
 		{ID: slice1, Title: "slice-1", CoverageWorkItemIDs: []common.CoverageWorkItemID{"cwi-001", "cwi-002", "cwi-003"}},
 	}
+	facts.ConvergencePolicy.MaxCandidateContextItems = 1
 	facts.DefinitionSeed.Slices = facts.Slices
 	facts.DefinitionSeed.Hash = runtimecontract.StableRuntimeDefinitionSeedHash(facts.DefinitionSeed)
 

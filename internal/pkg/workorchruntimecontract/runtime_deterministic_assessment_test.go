@@ -234,6 +234,27 @@ func TestCompileRuntimeDeterministicAssessmentCandidateFallbacks(t *testing.T) {
 			},
 		},
 		{
+			name: "state_change only without managed validation proof",
+			mutate: func(_ *RuntimeLineageAssertionSources, d *RuntimeDecision, _ *RuntimeCandidateContractManifest, _ *RuntimeAssessmentAuthorityInput) {
+				for bi := range d.Focus.CoverageEvidenceBindings {
+					for pi := range d.Focus.CoverageEvidenceBindings[bi].Proofs {
+						d.Focus.CoverageEvidenceBindings[bi].Proofs[pi].EvidenceKind = EvidenceKindStateChange
+						d.Focus.CoverageEvidenceBindings[bi].Proofs[pi].ValidationRecipeID = ""
+						d.Focus.CoverageEvidenceBindings[bi].Proofs[pi].ValidationCheckAttestations = nil
+					}
+				}
+			},
+		},
+		{
+			name: "mixed managed and unreviewed validation proof",
+			mutate: func(_ *RuntimeLineageAssertionSources, d *RuntimeDecision, _ *RuntimeCandidateContractManifest, _ *RuntimeAssessmentAuthorityInput) {
+				d.Focus.CoverageEvidenceBindings[0].Proofs = append(
+					d.Focus.CoverageEvidenceBindings[0].Proofs,
+					CoverageEvidenceProof{EvidenceKind: EvidenceKindValidation},
+				)
+			},
+		},
+		{
 			name: "active repair gap on current focus",
 			mutate: func(s *RuntimeLineageAssertionSources, d *RuntimeDecision, _ *RuntimeCandidateContractManifest, _ *RuntimeAssessmentAuthorityInput) {
 				s.Facts.Repair.FocusID = d.Focus.ID

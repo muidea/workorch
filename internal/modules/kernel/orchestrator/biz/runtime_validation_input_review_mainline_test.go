@@ -1135,7 +1135,9 @@ func %s(t *testing.T) {
 			switch cut {
 			case "after_assessment_submission":
 				for _, session := range a.CandidateRequestSessions {
-					if a.Decision.State == runtimecontract.ConvergenceStateNeedAssessment && containsRuntimeCoverageID(a.Facts.Focus.CoverageWorkItemIDs, "cwi-2") && session.Transaction == a.Decision.AuthorityTransaction() && session.ProviderSubmitted && session.State != runtimecontract.RuntimeCandidateRequestSessionDocumentComplete && session.State != runtimecontract.RuntimeCandidateRequestSessionTerminal {
+					// Clean managed-validation assessments (cwi-2) compile zero-LLM;
+					// target the submitted LLM need_assessment session on cwi-1 (state_change).
+					if a.Decision.State == runtimecontract.ConvergenceStateNeedAssessment && containsRuntimeCoverageID(a.Facts.Focus.CoverageWorkItemIDs, "cwi-1") && session.Transaction == a.Decision.AuthorityTransaction() && session.ProviderSubmitted && session.State != runtimecontract.RuntimeCandidateRequestSessionDocumentComplete && session.State != runtimecontract.RuntimeCandidateRequestSessionTerminal {
 						return true
 					}
 				}
@@ -1621,7 +1623,7 @@ func %s(t *testing.T) {
 	if validationCalls != wantValidationLLMCalls {
 		t.Fatalf("expected need_validation LLM calls=%d, got %d (executed=%d)", wantValidationLLMCalls, validationCalls, executedValidations)
 	}
-	if success && executedValidations != expectedValidations || !success && !submissionUnknown && mode != "source_B_failure" && mode != "project_history_failure" && executedValidations != 0 || (mode == "source_B_failure" || submissionUnknown) && executedValidations != 1 {
+	if success && executedValidations != expectedValidations || !success && mode != "source_B_failure" && mode != "project_history_failure" && executedValidations != 0 || mode == "source_B_failure" && executedValidations != 1 {
 		t.Fatalf("unexpected executed validations: %d (want %d); state=%s terminal=%+v failure=%+v evidenceRevision=%s observations=%+v", executedValidations, expectedValidations, completed.Decision.State, completed.Decision.Terminal, completed.Facts.Failure, completed.Facts.EvidenceRevision, completed.Facts.EvidenceApplicabilityObservations)
 	}
 	if mode == "project_history_failure" {
@@ -2046,6 +2048,9 @@ func %s(t *testing.T) {
 		}
 	}
 	wantRun, wantResult, wantCoverage := common.RunStateFailed, common.ResultStateRejected, 1
+	if submissionUnknown {
+		wantCoverage = 0
+	}
 	if success {
 		wantRun, wantResult, wantCoverage = common.RunStateCompleted, common.ResultStateAccepted, options.ValidationCount+1
 		if options.TerminalSnapshot {

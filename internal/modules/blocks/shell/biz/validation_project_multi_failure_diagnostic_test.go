@@ -338,6 +338,16 @@ func TestProduction(t *testing.T){
 				if diagnostic == nil || diagnostic.Unavailability != "" {
 					t.Fatalf("%s lost complete attribution: %+v", scenario, diagnostic)
 				}
+			} else if scenario == "skip" {
+				if diagnostic == nil || diagnostic.Unavailability != "" ||
+					len(diagnostic.TargetRefs) != 0 ||
+					result.Result.Evidence.Validation == nil ||
+					diagnostic.Class != runtimecontract.ValidationDiagnosticOutputInconclusive ||
+					diagnostic.OwnerCode != "validation_deliverable_test_hygiene_violation" ||
+					diagnostic.RecommendedEvidenceTargetType != runtimecontract.ValidationEvidenceTargetValidationOutput ||
+					!strings.Contains(diagnostic.Reason, "validation_project_test_skipped") {
+					t.Fatalf("skip scenario did not emit deliverable test hygiene violation: %+v", diagnostic)
+				}
 			} else if scenario != "legacy" && scenario != "cancel-overlap" {
 				if diagnostic == nil || diagnostic.Unavailability == "" || len(diagnostic.TargetRefs) != 0 || diagnostic.Class != runtimecontract.ValidationDiagnosticOutputInconclusive || result.Result.Evidence.Validation == nil {
 					t.Fatalf("%s lost explicit diagnostic rejection: %+v", scenario, diagnostic)
@@ -345,7 +355,7 @@ func TestProduction(t *testing.T){
 				expected := map[string]runtimecontract.RuntimeValidationDiagnosticUnavailability{
 					"unobserved": runtimecontract.ValidationDiagnosticBehaviorUnobserved, "partial-unobserved": runtimecontract.ValidationDiagnosticBehaviorUnobserved,
 					"missing-assertion": runtimecontract.ValidationDiagnosticAssertionsUnavailable, "over-capacity": runtimecontract.ValidationDiagnosticCapacityExceeded,
-					"skip": runtimecontract.ValidationDiagnosticSourcesUnavailable, "drift": runtimecontract.ValidationDiagnosticInputChanged, "missing-source": runtimecontract.ValidationDiagnosticInputChanged,
+					"drift": runtimecontract.ValidationDiagnosticInputChanged, "missing-source": runtimecontract.ValidationDiagnosticInputChanged,
 					"diagnostic-pass-no-behavior": runtimecontract.ValidationDiagnosticBehaviorUnobserved,
 					"diagnostic-missing-subcase":  runtimecontract.ValidationDiagnosticReproductionUnavailable,
 					"diagnostic-capacity":         runtimecontract.ValidationDiagnosticCapacityExceeded,

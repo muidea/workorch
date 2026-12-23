@@ -727,13 +727,14 @@ func (c *planningTransactionComponent) compileSemanticPlanBatch(ctx context.Cont
 		if err := batch.ValidateAgainstManifest(*ledger.Manifest); err != nil {
 			return false, err
 		}
-		maxItems := aggregate.Facts.ConvergencePolicy.MaxCandidateContextItems
-		if maxItems <= 0 {
-			maxItems = len(ledger.Manifest.CoverageItems)
-		}
+		batchMaxItems := RuntimeSemanticBatchMaxItemsForDrive(aggregate.Facts, *ledger.Manifest, *ledger.CoverageOrderDocument, ledger.PendingCoverageIDs)
 		expected, err := semanticplan.CompileFocusBatch(
 			*ledger.Manifest, *ledger.CoverageOrderDocument, batch.Sequence, batch.RequestLogicalID,
-			SemanticPlanActiveCoverageIDsForDrive(aggregate.Facts, *ledger.CoverageOrderDocument, ledger.PendingCoverageIDs), ledger.PendingCoverageIDs, maxItems,
+			SemanticPlanBatchCoverageIDsForDrive(
+				aggregate.Facts, *ledger.Manifest, *ledger.CoverageOrderDocument,
+				ledger.PendingCoverageIDs, runtimecontract.CollectRuntimeSemanticPlanningHistory(*ledger), batchMaxItems,
+			),
+			ledger.PendingCoverageIDs, batchMaxItems,
 		)
 		if err != nil {
 			return false, err
@@ -822,6 +823,236 @@ func SemanticPlanActiveCoverageIDsForDrive(facts runtimecontract.RuntimeFacts, o
 		}
 	}
 	return nil
+}
+
+// RuntimeSemanticProofBatchDefaultMaxItems is the default upper bound for
+// packing eligible same-slice CWIs into one clean forward proof batch.
+const RuntimeSemanticProofBatchDefaultMaxItems = 4
+
+// RuntimeSemanticProofBatchMaxItemsForFacts returns the effective batch size
+// cap for clean forward proof-batch compilation under the current policy.
+func RuntimeSemanticProofBatchMaxItemsForFacts(facts runtimecontract.RuntimeFacts) int {
+	maxItems := RuntimeSemanticProofBatchDefaultMaxItems
+	if limit := facts.ConvergencePolicy.MaxCandidateContextItems; limit > 0 && limit < maxItems {
+		maxItems = limit
+	}
+	return maxItems
+}
+
+// RuntimeSemanticBatchMaxItemsForDrive returns the single canonical maxItems
+// used by both SM-3 validation and drive compilation. Clean forward packing is
+// capped at RuntimeSemanticProofBatchMaxItemsForFacts(facts); if the active
+// focus itself already exceeds that cap and no explicit policy limit applies,
+// it allows the full manifest size so large-focus closures are not rejected.
+func RuntimeSemanticBatchMaxItemsForDrive(
+	facts runtimecontract.RuntimeFacts,
+	manifest runtimecontract.RuntimeSemanticPlanManifest,
+	order runtimecontract.RuntimeSemanticPlanDocument,
+	pending []common.CoverageWorkItemID,
+) int {
+	maxItems := RuntimeSemanticProofBatchMaxItemsForFacts(facts)
+	if facts.ConvergencePolicy.MaxCandidateContextItems > 0 {
+		return maxItems
+	}
+	active := SemanticPlanActiveCoverageIDsForDrive(facts, order, pending)
+	if len(active) > maxItems {
+		return len(manifest.CoverageItems)
+	}
+	return maxItems
+}
+
+// SemanticPlanBatchCoverageIDsForDrive extends the active focus IDs with
+// eligible same-slice pending CWIs up to maxItems during clean forward
+// validation planning. Any active failure, repair directive, input review,
+// target selection, purpose-choice step, implementation-work / failure-repair /
+// owner-fact-acquisition / historical-acceptance obligation, deferred
+// revalidation, historical-behavior carryover, or zero-LLM singleton-compilable
+// CWI preserves single-focus semantics unchanged.
+func SemanticPlanBatchCoverageIDsForDrive(
+	facts runtimecontract.RuntimeFacts,
+	manifest runtimecontract.RuntimeSemanticPlanManifest,
+	order runtimecontract.RuntimeSemanticPlanDocument,
+	pending []common.CoverageWorkItemID,
+	precedingHistory []runtimecontract.RuntimeSemanticPlanningGeneration,
+	maxItems int,
+) []common.CoverageWorkItemID {
+	active := SemanticPlanActiveCoverageIDsForDrive(facts, order, pending)
+	if len(active) == 0 || maxItems <= len(active) {
+		return active
+	}
+	if facts.Failure != nil ||
+		facts.RepairDirective != nil ||
+		manifest.FailureInputReview != nil ||
+		facts.Resources.TargetSelection != nil ||
+		runtimecontract.RuntimeSemanticPurposeChoice(manifest, runtimecontract.RuntimeSemanticPlanStepProofBatch) {
+		return active
+	}
+	obligationByID := make(map[common.CoverageWorkItemID]runtimecontract.RuntimeSemanticProofObligation, len(manifest.ProofObligations))
+	for _, obligation := range manifest.ProofObligations {
+		if obligation.ImplementationWork != nil || obligation.ValidationFailureRepair != nil {
+			return active
+		}
+		obligationByID[obligation.CoverageWorkItemID] = obligation
+	}
+	hasInputReview := make(map[common.CoverageWorkItemID]bool)
+	for _, catalog := range manifest.OwnerCatalogs {
+		for _, surface := range catalog.ValidationSurfaces {
+			for _, binding := range surface.ProofRequirementBindings {
+				if binding.InputReview != nil {
+					hasInputReview[binding.CoverageWorkItemID] = true
+				}
+			}
+		}
+	}
+	coverageByID := runtimeCoverageByID(facts.Coverage)
+	manifestByID := make(map[common.CoverageWorkItemID]runtimecontract.RuntimeCoverageItem, len(manifest.CoverageItems))
+	for _, item := range manifest.CoverageItems {
+		manifestByID[item.ID] = item
+	}
+	pendingSet := make(map[common.CoverageWorkItemID]struct{}, len(pending))
+	for _, id := range pending {
+		pendingSet[id] = struct{}{}
+	}
+	anchorRow, ok := coverageByID[active[0]]
+	if !ok || strings.TrimSpace(anchorRow.SliceID) == "" {
+		return active
+	}
+	isSingletonCompilable := func(id common.CoverageWorkItemID) bool {
+		probeBatch, err := semanticplan.CompileFocusBatch(
+			manifest, order, 0, "singleton-probe",
+			[]common.CoverageWorkItemID{id}, pending, 1,
+		)
+		if err != nil {
+			return false
+		}
+		_, _, ok := runtimecontract.CompileRuntimeSingletonProofBatchWithHistoryAndCarryover(
+			manifest, probeBatch, precedingHistory, facts.Coverage,
+		)
+		return ok
+	}
+	cwiPackable := func(id common.CoverageWorkItemID, row runtimecontract.RuntimeCoverageItemFact) bool {
+		if row.SliceID != anchorRow.SliceID ||
+			runtimecontract.RuntimeCWIIsDeferredRevalidation(row) ||
+			row.HasHistoricalBehavior() ||
+			hasInputReview[id] {
+			return false
+		}
+		if ob, found := obligationByID[id]; found {
+			if ob.ImplementationWork != nil ||
+				ob.ValidationFailureRepair != nil ||
+				ob.OwnerFactAcquisition != nil ||
+				ob.HistoricalAcceptance != nil {
+				return false
+			}
+		}
+		return !isSingletonCompilable(id)
+	}
+	for _, id := range active {
+		row, rowOK := coverageByID[id]
+		if !rowOK {
+			return active
+		}
+		if _, inManifest := manifestByID[id]; !inManifest {
+			return active
+		}
+		if !cwiPackable(id, row) {
+			return active
+		}
+	}
+	collectClosure := func(root common.CoverageWorkItemID) ([]common.CoverageWorkItemID, bool) {
+		visiting := make(map[common.CoverageWorkItemID]bool)
+		visited := make(map[common.CoverageWorkItemID]bool)
+		var out []common.CoverageWorkItemID
+		var visit func(common.CoverageWorkItemID) bool
+		visit = func(id common.CoverageWorkItemID) bool {
+			if visited[id] {
+				return true
+			}
+			if visiting[id] {
+				return false
+			}
+			if _, isPending := pendingSet[id]; !isPending {
+				return true
+			}
+			item, known := manifestByID[id]
+			if !known {
+				return false
+			}
+			visiting[id] = true
+			for _, prereqID := range item.PrerequisiteCoverageWorkItemIDs {
+				if !visit(prereqID) {
+					return false
+				}
+			}
+			delete(visiting, id)
+			visited[id] = true
+			out = append(out, id)
+			return true
+		}
+		if !visit(root) {
+			return nil, false
+		}
+		return out, true
+	}
+	selectedSet := make(map[common.CoverageWorkItemID]struct{}, maxItems)
+	for _, id := range active {
+		closure, ok := collectClosure(id)
+		if !ok {
+			return active
+		}
+		for _, cid := range closure {
+			cRow, cOK := coverageByID[cid]
+			if !cOK || !cwiPackable(cid, cRow) {
+				return active
+			}
+			selectedSet[cid] = struct{}{}
+		}
+	}
+	if len(selectedSet) >= maxItems {
+		return active
+	}
+	packed := append([]common.CoverageWorkItemID(nil), active...)
+	for _, id := range order.Normalized().CoverageOrder {
+		if _, isPending := pendingSet[id]; !isPending {
+			continue
+		}
+		if _, already := selectedSet[id]; already {
+			continue
+		}
+		row, rowOK := coverageByID[id]
+		if !rowOK || !cwiPackable(id, row) {
+			continue
+		}
+		closure, ok := collectClosure(id)
+		if !ok {
+			continue
+		}
+		eligible := true
+		newCount := 0
+		for _, cid := range closure {
+			cRow, cOK := coverageByID[cid]
+			if !cOK || !cwiPackable(cid, cRow) {
+				eligible = false
+				break
+			}
+			if _, already := selectedSet[cid]; !already {
+				newCount++
+			}
+		}
+		if !eligible || len(selectedSet)+newCount > maxItems {
+			continue
+		}
+		for _, cid := range closure {
+			if _, already := selectedSet[cid]; !already {
+				selectedSet[cid] = struct{}{}
+				packed = append(packed, cid)
+			}
+		}
+		if len(selectedSet) == maxItems {
+			break
+		}
+	}
+	return packed
 }
 
 // SemanticOperationAuthorityReady reports whether SM-3 may consume the

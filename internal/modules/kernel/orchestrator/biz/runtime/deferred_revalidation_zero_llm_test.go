@@ -341,4 +341,22 @@ func TestWave1MultiCWITerminalProofReopensCompileDeterministicallyZeroLLM(t *tes
 		}
 		pending = slices.Clone(batch.PendingCoverageWorkItemIDs)
 	}
+
+	// Clean forward (non-deferred) CWIs in the same slice that are zero-LLM
+	// singleton-compilable must NOT be packed together (which would defeat
+	// CompileRuntimeSingletonProofBatchWithHistoryAndCarryover).
+	cleanFacts := runtimecontract.RuntimeFacts{
+		Focus: runtimecontract.CoverageFocus{
+			ID:                  "focus-clean-singletons",
+			SliceID:             "slice-wave-1",
+			CoverageWorkItemIDs: []common.CoverageWorkItemID{cwi1},
+		},
+		Coverage: []runtimecontract.RuntimeCoverageItemFact{
+			{ID: cwi1, SliceID: "slice-wave-1", State: runtimecontract.RuntimeCoverageItemStateOpen, CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStatePlanning},
+			{ID: cwi2, SliceID: "slice-wave-1", State: runtimecontract.RuntimeCoverageItemStateOpen, CWIConvergenceState: runtimecontract.RuntimeCWIConvergenceStatePlanning},
+		},
+	}
+	if got := SemanticPlanBatchCoverageIDsForDrive(cleanFacts, wave1Manifest, orderDoc, orderDoc.CoverageOrder, history, 4); !slices.Equal(got, []common.CoverageWorkItemID{cwi1}) {
+		t.Fatalf("clean zero-LLM singleton-compilable items were unexpectedly packed: got %v, want [%s]", got, cwi1)
+	}
 }
