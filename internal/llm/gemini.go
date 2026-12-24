@@ -141,11 +141,12 @@ func (p *GeminiProvider) Stream(ctx context.Context, req ChatRequest, onChunk fu
 	}
 	var finalMsg *Message
 	var finalUsage Usage
+	tracker := newChunkTracker(onChunk)
 	err = runWithRetry(ctx, p.retry, func() error {
-		wrappedChunk, emitted := trackChunkEmitter(onChunk)
-		msg, usage, err := p.streamOnce(ctx, model, raw, wrappedChunk)
+		tracker.beginAttempt()
+		msg, usage, err := p.streamOnce(ctx, model, raw, tracker.callback())
 		if err != nil {
-			return wrapIfEmitted(err, *emitted)
+			return tracker.wrapErr(err)
 		}
 		finalMsg = msg
 		finalUsage = usage

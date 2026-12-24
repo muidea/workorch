@@ -147,11 +147,12 @@ func (p *OpenAIResponsesProvider) Stream(ctx context.Context, req ChatRequest, o
 	}
 	var finalMsg *Message
 	var finalUsage Usage
+	tracker := newChunkTracker(onChunk)
 	err = runWithRetry(ctx, p.retry, func() error {
-		wrappedChunk, emitted := trackChunkEmitter(onChunk)
-		msg, usage, err := p.streamOnce(ctx, model, raw, wrappedChunk)
+		tracker.beginAttempt()
+		msg, usage, err := p.streamOnce(ctx, model, raw, tracker.callback())
 		if err != nil {
-			return wrapIfEmitted(err, *emitted)
+			return tracker.wrapErr(err)
 		}
 		finalMsg = msg
 		finalUsage = usage
@@ -186,15 +187,45 @@ func (p *OpenAIResponsesProvider) streamOnce(ctx context.Context, model string, 
 
 	var textBuf, thinkBuf strings.Builder
 	type callAcc struct {
-		callID string
-		name   string
-		args   strings.Builder
+		callID      string
+		name        string
+		outputIndex int
+		args        strings.Builder
 	}
 	calls := make(map[string]*callAcc)
+	callsByIdx := make(map[int]*callAcc)
 	var callOrder []string
 	var usage Usage
 	completed := false
 	status := ""
+
+	ensureCall := func(itemID, callID, name string, outputIdx int, args string) *callAcc {
+		key := itemID
+		if key == "" {
+			key = callID
+		}
+		if key == "" {
+			key = fmt.Sprintf("idx_%d", outputIdx)
+		}
+		acc, ok := calls[key]
+		if !ok {
+			acc = &callAcc{callID: callID, name: name, outputIndex: outputIdx}
+			calls[key] = acc
+			callsByIdx[outputIdx] = acc
+			callOrder = append(callOrder, key)
+		} else {
+			if acc.callID == "" && callID != "" {
+				acc.callID = callID
+			}
+			if acc.name == "" && name != "" {
+				acc.name = name
+			}
+		}
+		if args != "" && acc.args.Len() == 0 {
+			acc.args.WriteString(args)
+		}
+		return acc
+	}
 
 	bodyReader := &idleReader{r: resp.Body, ctx: reqCtx, guard: guard}
 	err = readSSE(bodyReader, func(eventName, data string) error {
@@ -203,20 +234,37 @@ func (p *OpenAIResponsesProvider) streamOnce(ctx context.Context, model string, 
 			return errStopSSE
 		}
 		var ev struct {
-			Type   string `json:"type"`
-			Delta  string `json:"delta"`
-			ItemID string `json:"item_id"`
-			Item   *struct {
+			Type        string `json:"type"`
+			Delta       string `json:"delta"`
+			Text        string `json:"text"`
+			ItemID      string `json:"item_id"`
+			OutputIndex int    `json:"output_index"`
+			Item        *struct {
 				ID        string `json:"id"`
 				Type      string `json:"type"`
 				CallID    string `json:"call_id"`
 				Name      string `json:"name"`
 				Arguments string `json:"arguments"`
+				Content   []struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				} `json:"content"`
 			} `json:"item"`
 			Arguments string `json:"arguments"`
 			Response  *struct {
 				Status string `json:"status"`
-				Usage  *struct {
+				Output []struct {
+					ID        string `json:"id"`
+					Type      string `json:"type"`
+					CallID    string `json:"call_id"`
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
+					Content   []struct {
+						Type string `json:"type"`
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"output"`
+				Usage *struct {
 					InputTokens        int `json:"input_tokens"`
 					OutputTokens       int `json:"output_tokens"`
 					InputTokensDetails struct {
@@ -243,6 +291,13 @@ func (p *OpenAIResponsesProvider) streamOnce(ctx context.Context, model string, 
 					return onChunk(StreamChunk{TextDelta: ev.Delta})
 				}
 			}
+		case "response.output_text.done":
+			if ev.Text != "" && textBuf.Len() == 0 {
+				textBuf.WriteString(ev.Text)
+				if onChunk != nil {
+					return onChunk(StreamChunk{TextDelta: ev.Text})
+				}
+			}
 		case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
 			if ev.Delta != "" {
 				thinkBuf.WriteString(ev.Delta)
@@ -252,29 +307,72 @@ func (p *OpenAIResponsesProvider) streamOnce(ctx context.Context, model string, 
 			}
 		case "response.output_item.added":
 			if ev.Item != nil && ev.Item.Type == "function_call" {
-				key := ev.Item.ID
-				if key == "" {
-					key = ev.Item.CallID
+				ensureCall(ev.Item.ID, ev.Item.CallID, ev.Item.Name, ev.OutputIndex, ev.Item.Arguments)
+			}
+		case "response.output_item.done":
+			if ev.Item != nil {
+				switch ev.Item.Type {
+				case "function_call":
+					ensureCall(ev.Item.ID, ev.Item.CallID, ev.Item.Name, ev.OutputIndex, ev.Item.Arguments)
+				case "message":
+					if textBuf.Len() == 0 {
+						for _, c := range ev.Item.Content {
+							if c.Type == "output_text" && c.Text != "" {
+								textBuf.WriteString(c.Text)
+								if onChunk != nil {
+									if err := onChunk(StreamChunk{TextDelta: c.Text}); err != nil {
+										return err
+									}
+								}
+							}
+						}
+					}
 				}
-				acc := &callAcc{callID: ev.Item.CallID, name: ev.Item.Name}
-				if ev.Item.Arguments != "" {
-					acc.args.WriteString(ev.Item.Arguments)
-				}
-				calls[key] = acc
-				callOrder = append(callOrder, key)
 			}
 		case "response.function_call_arguments.delta":
-			if acc, ok := calls[ev.ItemID]; ok && ev.Delta != "" {
-				acc.args.WriteString(ev.Delta)
+			if ev.Delta != "" {
+				acc, ok := calls[ev.ItemID]
+				if !ok {
+					acc, ok = callsByIdx[ev.OutputIndex]
+				}
+				if ok {
+					acc.args.WriteString(ev.Delta)
+				}
 			}
 		case "response.function_call_arguments.done":
-			if acc, ok := calls[ev.ItemID]; ok && ev.Arguments != "" && acc.args.Len() == 0 {
-				acc.args.WriteString(ev.Arguments)
+			if ev.Arguments != "" {
+				acc, ok := calls[ev.ItemID]
+				if !ok {
+					acc, ok = callsByIdx[ev.OutputIndex]
+				}
+				if ok && acc.args.Len() == 0 {
+					acc.args.WriteString(ev.Arguments)
+				}
 			}
 		case "response.completed", "response.incomplete":
 			completed = true
 			if ev.Response != nil {
 				status = ev.Response.Status
+				// Fallback extraction if stream deltas were omitted by an upstream gateway.
+				for oi, item := range ev.Response.Output {
+					switch item.Type {
+					case "function_call":
+						ensureCall(item.ID, item.CallID, item.Name, oi, item.Arguments)
+					case "message":
+						if textBuf.Len() == 0 {
+							for _, c := range item.Content {
+								if c.Type == "output_text" && c.Text != "" {
+									textBuf.WriteString(c.Text)
+									if onChunk != nil {
+										if err := onChunk(StreamChunk{TextDelta: c.Text}); err != nil {
+											return err
+										}
+									}
+								}
+							}
+						}
+					}
+				}
 				if ev.Response.Usage != nil {
 					usage = Usage{
 						InputTokens:       ev.Response.Usage.InputTokens,

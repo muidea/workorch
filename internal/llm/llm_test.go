@@ -310,3 +310,65 @@ func TestNoRetryAfterPartialDeltaAndEmptyEOFRetries(t *testing.T) {
 		t.Fatalf("expected gemini empty EOF retry recovery, attempts=%d msg=%+v err=%v", emptyGemAttempts.Load(), msg, err)
 	}
 }
+
+func TestThinkingOnlyDropRetriesWithResetAndResponsesFallbacks(t *testing.T) {
+	// 1. Thinking-only stream interrupted by unexpected EOF must retry and emit ResetThinking.
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fl, _ := w.(http.Flusher)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if attempts.Add(1) == 1 {
+			fmt.Fprint(w, "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"stale thought \"}\n\n")
+			if fl != nil {
+				fl.Flush()
+			}
+			// Simulate abrupt stream failure mid-thinking.
+			fmt.Fprint(w, "data: {\"type\":\"response.failed\",\"error\":{\"message\":\"eof\"}}\n\n")
+			return
+		}
+		fmt.Fprint(w, "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"fresh thought\"}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"final answer\"}]}],\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}}\n\n")
+	}))
+	defer srv.Close()
+
+	p := NewOpenAIResponsesProvider("openai-responses", srv.URL, "k", "deepseek-flash", 128000, 1024, 5*time.Second)
+	p.retry = RetryPolicy{Backoffs: []time.Duration{5 * time.Millisecond}, Budget: time.Second}
+
+	var thinkBuf string
+	var sawReset bool
+	msg, usage, err := p.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "hi")}}, func(c StreamChunk) error {
+		if c.ResetThinking {
+			sawReset = true
+			thinkBuf = ""
+		}
+		thinkBuf += c.ThinkingDelta
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("expected thinking-only drop to retry and succeed, got %v", err)
+	}
+	if attempts.Load() != 2 || !sawReset || thinkBuf != "fresh thought" {
+		t.Fatalf("unexpected retry behavior: attempts=%d sawReset=%v think=%q", attempts.Load(), sawReset, thinkBuf)
+	}
+	if msg.PlainText() != "final answer" || usage.InputTokens != 10 {
+		t.Fatalf("expected response.completed output fallback, got msg=%+v usage=%+v", msg, usage)
+	}
+
+	// 2. response.output_item.done fallback populates function_call even without output_item.added.
+	srvDone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"fc_9\",\"type\":\"function_call\",\"call_id\":\"call_9\",\"name\":\"shell\",\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\"}}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+	}))
+	defer srvDone.Close()
+
+	pd := NewOpenAIResponsesProvider("openai-responses", srvDone.URL, "k", "deepseek-flash", 128000, 1024, 5*time.Second)
+	msg, _, err = pd.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "ls")}}, nil)
+	if err != nil {
+		t.Fatalf("output_item.done fallback failed: %v", err)
+	}
+	uses := msg.ToolUses()
+	if len(uses) != 1 || uses[0].ToolCallID != "call_9" || uses[0].ToolName != "shell" || uses[0].Arguments != `{"command":"ls"}` {
+		t.Fatalf("unexpected tool uses from output_item.done: %+v", uses)
+	}
+}

@@ -79,21 +79,56 @@ type nonRetryableError struct {
 func (e nonRetryableError) Error() string { return e.err.Error() }
 func (e nonRetryableError) Unwrap() error { return e.err }
 
-func trackChunkEmitter(onChunk func(StreamChunk) error) (func(StreamChunk) error, *bool) {
-	var emitted bool
-	if onChunk == nil {
-		return nil, &emitted
-	}
-	return func(c StreamChunk) error {
-		if c.TextDelta != "" || c.ThinkingDelta != "" || c.ToolCallDelta != nil {
-			emitted = true
-		}
-		return onChunk(c)
-	}, &emitted
+// chunkTracker tracks what was emitted during a streaming attempt.
+// Visible output (TextDelta / ToolCallDelta) prevents retrying to avoid duplicated output,
+// while thinking-only drops remain retryable with a ResetThinking signal before the next attempt.
+type chunkTracker struct {
+	onChunk        func(StreamChunk) error
+	emittedVisible bool
+	emittedThink   bool
+	needThinkReset bool
 }
 
-func wrapIfEmitted(err error, emitted bool) error {
-	if err == nil || !emitted {
+func newChunkTracker(onChunk func(StreamChunk) error) *chunkTracker {
+	return &chunkTracker{onChunk: onChunk}
+}
+
+func (ct *chunkTracker) beginAttempt() {
+	if ct.emittedThink {
+		ct.needThinkReset = true
+	}
+	ct.emittedVisible = false
+	ct.emittedThink = false
+}
+
+func (ct *chunkTracker) callback() func(StreamChunk) error {
+	if ct.onChunk == nil {
+		return nil
+	}
+	return func(c StreamChunk) error {
+		if c.TextDelta != "" || c.ToolCallDelta != nil {
+			ct.emittedVisible = true
+		}
+		if c.ThinkingDelta != "" {
+			ct.emittedThink = true
+			if ct.needThinkReset {
+				ct.needThinkReset = false
+				if err := ct.onChunk(StreamChunk{ResetThinking: true}); err != nil {
+					return err
+				}
+			}
+		} else if ct.needThinkReset && c.TextDelta != "" {
+			ct.needThinkReset = false
+			if err := ct.onChunk(StreamChunk{ResetThinking: true}); err != nil {
+				return err
+			}
+		}
+		return ct.onChunk(c)
+	}
+}
+
+func (ct *chunkTracker) wrapErr(err error) error {
+	if err == nil || !ct.emittedVisible {
 		return err
 	}
 	return nonRetryableError{err: err}

@@ -318,6 +318,65 @@ func (e *Engine) ResetMessages() {
 	e.gate.ResetSessionGrants()
 }
 
+// ContextUsage returns the latest/estimated prompt token count and provider context window size.
+func (e *Engine) ContextUsage() (used int, window int) {
+	e.mu.Lock()
+	used = e.lastPromptTokens
+	if used <= 0 {
+		used = estimateMessageTokens(e.systemPrompt, e.messages)
+	}
+	prov := e.provider
+	e.mu.Unlock()
+	if prov != nil {
+		window = prov.ContextWindow()
+	}
+	return used, window
+}
+
+// MaxLoopCount returns the configured soft loop cap per turn.
+func (e *Engine) MaxLoopCount() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.maxLoopCount
+}
+
+// SwitchSession closes the previous session handle (if different) and swaps in sess and state.
+func (e *Engine) SwitchSession(sess *session.Session, state *session.ReplayedState) {
+	e.mu.Lock()
+	old := e.sess
+	e.sess = sess
+	if sess != nil {
+		e.sessionID = sess.ID
+	} else {
+		e.sessionID = ""
+	}
+	e.messages = nil
+	e.todos = nil
+	e.checkpoints = nil
+	e.trace = session.TraceSummary{}
+	e.lastPromptTokens = 0
+	e.turnIndex = 0
+	e.metaEmitted = false
+	if state != nil {
+		e.messages = append([]llm.Message(nil), state.ActiveMessages...)
+		e.todos = append([]session.TodoItem(nil), state.Todos...)
+		e.checkpoints = append([]session.CheckpointPayload(nil), state.Checkpoints...)
+		e.trace = state.Trace
+		if state.Meta.Mode == "plan" || state.Meta.Mode == "build" {
+			e.mode = state.Meta.Mode
+			e.rebuildSystemPromptLocked()
+		}
+		if state.Meta.Model != "" {
+			e.model = state.Meta.Model
+		}
+	}
+	e.mu.Unlock()
+	e.gate.ResetSessionGrants()
+	if old != nil && old != sess {
+		_ = old.Close()
+	}
+}
+
 // RunTurn executes one full user turn through the synchronous ReAct loop.
 func (e *Engine) RunTurn(ctx context.Context, userContent string) (RunTurnResult, error) {
 	e.mu.Lock()
@@ -393,6 +452,9 @@ func (e *Engine) RunTurn(ctx context.Context, userContent string) (RunTurnResult
 		stopReason := "end_turn"
 		prov := e.getProvider()
 		assistantMsg, usage, err := prov.Stream(ctx, req, func(chunk llm.StreamChunk) error {
+			if chunk.ResetThinking {
+				emit(Event{Type: EventThinkingDelta, Step: step, Reset: true})
+			}
 			if chunk.ThinkingDelta != "" {
 				emit(Event{Type: EventThinkingDelta, Step: step, Text: chunk.ThinkingDelta})
 			}

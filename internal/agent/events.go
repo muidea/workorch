@@ -30,6 +30,7 @@ type Event struct {
 	TurnIndex  int
 	Step       int
 	Text       string // text_delta | thinking_delta
+	Reset      bool   // thinking_delta: reset buffered thinking before a retried attempt
 	ToolCallID string
 	ToolName   string
 	Arguments  string // raw JSON for tool_call

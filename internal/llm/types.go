@@ -80,6 +80,7 @@ func (u *Usage) Add(other Usage) {
 type StreamChunk struct {
 	TextDelta     string
 	ThinkingDelta string
+	ResetThinking bool          // Signals UI to clear buffered thinking before a retried attempt
 	ToolCallDelta *ContentBlock // complete or incremental tool_use
 	Usage         *Usage
 	StopReason    string // "end_turn" | "tool_use" | "max_tokens"

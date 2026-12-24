@@ -192,5 +192,12 @@ func runTUI(ctx context.Context, cwd string, cfg config.Config, resumeID string,
 	if err != nil {
 		return err
 	}
-	return tui.Run(rt.engine, rt.cwd, approver, sink, rt.Close)
+	return tui.Run(tui.RunOptions{
+		Engine:   rt.engine,
+		CWD:      rt.cwd,
+		Store:    rt.store,
+		Approver: approver,
+		Sink:     sink,
+		Cleanup:  rt.Close,
+	})
 }

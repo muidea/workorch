@@ -1,0 +1,308 @@
+package tui
+
+import (
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+type slashCommandDef struct {
+	Name string
+	Args string
+	Desc string
+}
+
+var slashCommands = []slashCommandDef{
+	{Name: "/plan", Desc: "Switch to read-only PLAN mode"},
+	{Name: "/build", Desc: "Switch to BUILD mode"},
+	{Name: "/mode", Args: "<read_only|ask|full_auto>", Desc: "Change permission policy"},
+	{Name: "/model", Args: "[id]", Desc: "View or switch active model"},
+	{Name: "/compact", Desc: "Summarize earlier conversation"},
+	{Name: "/undo", Desc: "Restore latest git checkpoint"},
+	{Name: "/diff", Desc: "Show current git diff summary"},
+	{Name: "/trace", Desc: "Show token, cache%, and timing stats"},
+	{Name: "/sessions", Args: "[id]", Desc: "Browse or resume saved sessions"},
+	{Name: "/clear", Desc: "Clear active conversation context"},
+	{Name: "/help", Desc: "Show commands and shortcuts"},
+	{Name: "/exit", Desc: "Exit WorkOrch"},
+}
+
+type completionKind int
+
+const (
+	completionNone completionKind = iota
+	completionSlash
+	completionFile
+)
+
+type completionItem struct {
+	Label  string
+	Detail string
+	Insert string
+}
+
+type completionState struct {
+	kind     completionKind
+	items    []completionItem
+	selected int
+	// tokenStart is the byte offset of the @ token in the input value when kind == completionFile.
+	tokenStart int
+}
+
+const (
+	maxCompletionItems = 8
+	maxIndexedFiles    = 2000
+)
+
+func (m *Model) updateCompletion() {
+	val := m.input.Value()
+	if val == "" || m.pending != nil || m.pickerOpen {
+		m.completion = completionState{}
+		return
+	}
+
+	// 1. Slash command completion (single line starting with '/').
+	if !strings.Contains(val, "\n") && strings.HasPrefix(val, "/") && !strings.Contains(val, " ") {
+		prefix := strings.ToLower(val)
+		var items []completionItem
+		for _, c := range slashCommands {
+			if strings.HasPrefix(c.Name, prefix) {
+				label := c.Name
+				if c.Args != "" {
+					label += " " + c.Args
+				}
+				insert := c.Name
+				if c.Args != "" {
+					insert += " "
+				}
+				items = append(items, completionItem{Label: label, Detail: c.Desc, Insert: insert})
+			}
+		}
+		if len(items) == 0 {
+			m.completion = completionState{}
+			return
+		}
+		sel := m.completion.selected
+		if m.completion.kind != completionSlash || sel >= len(items) {
+			sel = 0
+		}
+		m.completion = completionState{kind: completionSlash, items: items, selected: sel}
+		return
+	}
+
+	// 2. @ file path completion on the trailing token.
+	idx := lastAtTokenStart(val)
+	if idx >= 0 {
+		query := strings.ToLower(val[idx+1:])
+		if !strings.ContainsAny(query, " \t\n") {
+			m.ensureFileIndex()
+			items := matchFiles(m.fileIndex, query, maxCompletionItems)
+			if len(items) > 0 {
+				sel := m.completion.selected
+				if m.completion.kind != completionFile || sel >= len(items) {
+					sel = 0
+				}
+				m.completion = completionState{
+					kind:       completionFile,
+					items:      items,
+					selected:   sel,
+					tokenStart: idx,
+				}
+				return
+			}
+		}
+	}
+
+	m.completion = completionState{}
+}
+
+func (m *Model) applySelectedCompletion() bool {
+	if m.completion.kind == completionNone || len(m.completion.items) == 0 {
+		return false
+	}
+	item := m.completion.items[m.completion.selected]
+	switch m.completion.kind {
+	case completionSlash:
+		m.input.SetValue(item.Insert)
+		m.input.CursorEnd()
+	case completionFile:
+		val := m.input.Value()
+		start := min(m.completion.tokenStart, len(val))
+		next := val[:start] + item.Insert + " "
+		m.input.SetValue(next)
+		m.input.CursorEnd()
+	}
+	m.completion = completionState{}
+	return true
+}
+
+func lastAtTokenStart(s string) int {
+	for i := len(s) - 1; i >= 0; i-- {
+		ch := s[i]
+		if ch == '@' {
+			if i == 0 || s[i-1] == ' ' || s[i-1] == '\t' || s[i-1] == '\n' {
+				return i
+			}
+			return -1
+		}
+		if ch == ' ' || ch == '\t' || ch == '\n' {
+			return -1
+		}
+	}
+	return -1
+}
+
+func (m *Model) ensureFileIndex() {
+	if m.fileIndexLoaded || m.cwd == "" {
+		return
+	}
+	m.fileIndexLoaded = true
+	var files []string
+	_ = filepath.WalkDir(m.cwd, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "node_modules", ".workorch-data", ".workorch-workspaces":
+				if path != m.cwd {
+					return filepath.SkipDir
+				}
+			}
+			return nil
+		}
+		rel, rerr := filepath.Rel(m.cwd, path)
+		if rerr != nil {
+			return nil
+		}
+		files = append(files, filepath.ToSlash(rel))
+		if len(files) >= maxIndexedFiles {
+			return fs.SkipAll
+		}
+		return nil
+	})
+	sort.Strings(files)
+	m.fileIndex = files
+}
+
+func matchFiles(files []string, query string, limit int) []completionItem {
+	type scored struct {
+		path  string
+		score int
+	}
+	var matches []scored
+	for _, f := range files {
+		lf := strings.ToLower(f)
+		base := strings.ToLower(filepath.Base(f))
+		switch {
+		case query == "":
+			matches = append(matches, scored{f, 0})
+		case strings.HasPrefix(base, query):
+			matches = append(matches, scored{f, 0})
+		case strings.HasPrefix(lf, query):
+			matches = append(matches, scored{f, 1})
+		case strings.Contains(base, query):
+			matches = append(matches, scored{f, 2})
+		case strings.Contains(lf, query):
+			matches = append(matches, scored{f, 3})
+		}
+	}
+	sort.SliceStable(matches, func(i, j int) bool {
+		if matches[i].score != matches[j].score {
+			return matches[i].score < matches[j].score
+		}
+		if len(matches[i].path) != len(matches[j].path) {
+			return len(matches[i].path) < len(matches[j].path)
+		}
+		return matches[i].path < matches[j].path
+	})
+	if len(matches) > limit {
+		matches = matches[:limit]
+	}
+	items := make([]completionItem, 0, len(matches))
+	for _, sc := range matches {
+		items = append(items, completionItem{
+			Label:  sc.path,
+			Insert: "@" + sc.path,
+		})
+	}
+	return items
+}
+
+func (m *Model) renderCompletionPopup(width int) string {
+	if m.completion.kind == completionNone || len(m.completion.items) == 0 {
+		return ""
+	}
+	var lines []string
+	title := "Commands (Tab/Enter to complete, Esc to close)"
+	if m.completion.kind == completionFile {
+		title = "Files (Tab/Enter to insert, Esc to close)"
+	}
+	lines = append(lines, hintStyle.Render(title))
+	for i, it := range m.completion.items {
+		line := it.Label
+		if it.Detail != "" {
+			line = fmt.Sprintf("%-28s %s", it.Label, it.Detail)
+		}
+		if width > 6 && len(line) > width-6 {
+			line = line[:width-6] + "..."
+		}
+		if i == m.completion.selected {
+			lines = append(lines, popupSelectedStyle.Render("▸ "+line))
+		} else {
+			lines = append(lines, "  "+line)
+		}
+	}
+	return popupBoxStyle.Width(max(20, width-2)).Render(strings.Join(lines, "\n"))
+}
+
+func (m *Model) pushHistory(val string) {
+	if val == "" {
+		return
+	}
+	if len(m.history) > 0 && m.history[len(m.history)-1] == val {
+		m.historyIdx = -1
+		m.historyDraft = ""
+		return
+	}
+	m.history = append(m.history, val)
+	if len(m.history) > 100 {
+		m.history = m.history[len(m.history)-100:]
+	}
+	m.historyIdx = -1
+	m.historyDraft = ""
+}
+
+func (m *Model) historyPrev() bool {
+	if len(m.history) == 0 {
+		return false
+	}
+	if m.historyIdx == -1 {
+		m.historyDraft = m.input.Value()
+		m.historyIdx = len(m.history) - 1
+	} else if m.historyIdx > 0 {
+		m.historyIdx--
+	}
+	m.input.SetValue(m.history[m.historyIdx])
+	m.input.CursorEnd()
+	return true
+}
+
+func (m *Model) historyNext() bool {
+	if m.historyIdx == -1 {
+		return false
+	}
+	if m.historyIdx < len(m.history)-1 {
+		m.historyIdx++
+		m.input.SetValue(m.history[m.historyIdx])
+		m.input.CursorEnd()
+		return true
+	}
+	m.historyIdx = -1
+	m.input.SetValue(m.historyDraft)
+	m.historyDraft = ""
+	m.input.CursorEnd()
+	return true
+}
