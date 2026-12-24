@@ -387,6 +387,13 @@ func TestResponsiveLayoutAcrossResolutions(t *testing.T) {
 		assertViewFits(t, "picker", m.View(), w, h)
 		m.pickerOpen = false
 
+		// With permission picker open
+		m.permPickerOpen = true
+		m.permPickerIdx = 1
+		m.layoutViewport()
+		assertViewFits(t, "perm-picker", m.View(), w, h)
+		m.permPickerOpen = false
+
 		// With 30-line diff approval box open
 		m.pending = &pendingApproval{
 			req: permission.ApprovalRequest{
@@ -549,6 +556,12 @@ func TestNoHardcodedBackgroundColors(t *testing.T) {
 			checkView("picker")
 			m.pickerOpen = false
 
+			m.permPickerOpen = true
+			m.permPickerIdx = 1
+			m.layoutViewport()
+			checkView("perm-picker")
+			m.permPickerOpen = false
+
 			m.pending = &pendingApproval{
 				req: permission.ApprovalRequest{
 					ToolName:    "edit_file",
@@ -569,4 +582,107 @@ func TestNoHardcodedBackgroundColors(t *testing.T) {
 			m.pending = nil
 		}
 	}
+}
+
+func TestPermissionPickerAndSlashCompletion(t *testing.T) {
+	dir := t.TempDir()
+	gate := permission.NewGate(permission.ModeAsk, permission.AutoApprover{})
+	eng := agent.NewEngine(agent.Options{
+		CWD:      dir,
+		Model:    "deepseek-flash",
+		Provider: noopProvider{},
+		Gate:     gate,
+	})
+	m := NewModel(eng, dir, nil)
+	m.applyWindowSize(120, 36)
+
+	// 1. Ctrl+P opens picker pre-selected on current mode (ask = 1).
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
+	if !m.permPickerOpen || m.permPickerIdx != 1 {
+		t.Fatalf("expected perm picker open at idx 1 (ask), open=%v idx=%d", m.permPickerOpen, m.permPickerIdx)
+	}
+	// Down -> full_auto (idx 2), Enter applies and updates header badge.
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.permPickerOpen || eng.PermissionMode() != permission.ModeFullAuto {
+		t.Fatalf("expected full_auto after Down+Enter, open=%v mode=%s", m.permPickerOpen, eng.PermissionMode())
+	}
+	if !strings.Contains(m.renderHeader(), "[AUTO]") {
+		t.Fatalf("expected [AUTO] badge in header, got %q", m.renderHeader())
+	}
+
+	// 2. Quick keys 1/2/3 switch modes directly; Esc closes.
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'1'}})
+	if m.permPickerOpen || eng.PermissionMode() != permission.ModeReadOnly {
+		t.Fatalf("expected read_only via key 1, open=%v mode=%s", m.permPickerOpen, eng.PermissionMode())
+	}
+	if !strings.Contains(m.renderHeader(), "[RO]") {
+		t.Fatalf("expected [RO] badge in header, got %q", m.renderHeader())
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.permPickerOpen {
+		t.Fatalf("expected Esc to close perm picker")
+	}
+
+	// 3. Narrow header still displays active permission badge.
+	m.applyWindowSize(50, 16)
+	if !strings.Contains(m.renderHeader(), "[RO]") {
+		t.Fatalf("expected [RO] badge visible on narrow 50-col header, got %q", m.renderHeader())
+	}
+	m.applyWindowSize(120, 36)
+
+	// 4. Bare /perm and bare /mode open the picker.
+	if out := m.handleSlashCommand("/perm"); !out.handled || !m.permPickerOpen {
+		t.Fatalf("expected bare /perm to open picker, out=%+v open=%v", out, m.permPickerOpen)
+	}
+	m.permPickerOpen = false
+	if out := m.handleSlashCommand("/mode"); !out.handled || !m.permPickerOpen {
+		t.Fatalf("expected bare /mode to open picker, out=%+v open=%v", out, m.permPickerOpen)
+	}
+	m.permPickerOpen = false
+
+	// 5. Session grant inspection and /perm reset.
+	gate.SetMode(permission.ModeAsk)
+	gate.SetApprover(allowSessionApprover{})
+	_, _ = gate.CheckAndApprove(context.Background(), permission.ApprovalRequest{ToolName: "shell"}, false, false, dir)
+	m.openPermPicker()
+	if len(m.permPickerOptions()) != 4 {
+		t.Fatalf("expected 4 picker options including reset when grants exist, got %d", len(m.permPickerOptions()))
+	}
+	m.permPickerOpen = false
+	if out := m.handleSlashCommand("/perm reset"); !out.handled {
+		t.Fatalf("expected /perm reset handled, got %+v", out)
+	}
+	if tools, dirs := eng.SessionGrants(); len(tools) != 0 || len(dirs) != 0 {
+		t.Fatalf("expected grants cleared after /perm reset, got tools=%v dirs=%v", tools, dirs)
+	}
+
+	// 6. /perm and /mode argument completion executes immediately on Enter.
+	m.input.SetValue("/perm fu")
+	m.updateCompletion()
+	if m.completion.kind != completionPermArg || len(m.completion.items) != 1 || m.completion.items[0].Label != "full_auto" {
+		t.Fatalf("unexpected /perm arg completion: %+v", m.completion)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if eng.PermissionMode() != permission.ModeFullAuto {
+		t.Fatalf("expected Enter on /perm arg completion to set full_auto, got %s", eng.PermissionMode())
+	}
+
+	m.input.SetValue("/mode r")
+	m.updateCompletion()
+	if m.completion.kind != completionPermArg || len(m.completion.items) != 2 {
+		t.Fatalf("expected 2 matches (read_only, reset) for /mode r, got %+v", m.completion)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if eng.PermissionMode() != permission.ModeReadOnly {
+		t.Fatalf("expected Enter on /mode r completion to set read_only, got %s", eng.PermissionMode())
+	}
+}
+
+type allowSessionApprover struct{}
+
+func (allowSessionApprover) Approve(context.Context, permission.ApprovalRequest) (permission.ApprovalResponse, error) {
+	return permission.ApprovalResponse{Decision: permission.DecisionAllowSession}, nil
 }

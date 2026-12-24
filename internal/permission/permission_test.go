@@ -111,4 +111,18 @@ func TestGateModeMatrix(t *testing.T) {
 	if resp, _ := fa.CheckAndApprove(ctx, req, false, true, "/ext/a.txt"); resp.Decision != DecisionDeny || faRec.calls != 1 {
 		t.Fatalf("full_auto should prompt out-of-ws, got %+v calls=%d", resp, faRec.calls)
 	}
+
+	// SessionGrants returns sorted tool/dir grants and ResetSessionGrants clears them.
+	tools, dirs := ask.SessionGrants()
+	if len(tools) != 1 || tools[0] != "write_file" {
+		t.Fatalf("expected tool grant [write_file], got %v", tools)
+	}
+	if len(dirs) != 2 || dirs[0] != "/ext1" || dirs[1] != "/ext2" {
+		t.Fatalf("expected sorted dir grants [/ext1 /ext2], got %v", dirs)
+	}
+	ask.ResetSessionGrants()
+	tools, dirs = ask.SessionGrants()
+	if len(tools) != 0 || len(dirs) != 0 {
+		t.Fatalf("expected empty grants after reset, got tools=%v dirs=%v", tools, dirs)
+	}
 }

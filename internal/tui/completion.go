@@ -17,7 +17,8 @@ type slashCommandDef struct {
 var slashCommands = []slashCommandDef{
 	{Name: "/plan", Desc: "Switch to read-only PLAN mode"},
 	{Name: "/build", Desc: "Switch to BUILD mode"},
-	{Name: "/mode", Args: "<read_only|ask|full_auto>", Desc: "Change permission policy"},
+	{Name: "/perm", Args: "[read_only|ask|full_auto|reset]", Desc: "Adjust permission policy or grants"},
+	{Name: "/mode", Args: "[read_only|ask|full_auto|reset]", Desc: "Alias for /perm"},
 	{Name: "/model", Args: "[id]", Desc: "View or switch active model"},
 	{Name: "/compact", Desc: "Summarize earlier conversation"},
 	{Name: "/undo", Desc: "Restore latest git checkpoint"},
@@ -34,6 +35,7 @@ type completionKind int
 const (
 	completionNone completionKind = iota
 	completionSlash
+	completionPermArg
 	completionFile
 )
 
@@ -56,14 +58,56 @@ const (
 	maxIndexedFiles    = 2000
 )
 
+var permArgOptions = []struct {
+	name string
+	desc string
+}{
+	{name: "read_only", desc: "Read-only: block edits, shell & external paths"},
+	{name: "ask", desc: "Ask approval for edits, shell & external paths"},
+	{name: "full_auto", desc: "Auto-allow workspace edits & shell"},
+	{name: "reset", desc: "Clear cached allow_session grants"},
+}
+
 func (m *Model) updateCompletion() {
 	val := m.input.Value()
-	if val == "" || m.pending != nil || m.pickerOpen {
+	if val == "" || m.pending != nil || m.pickerOpen || m.permPickerOpen {
 		m.completion = completionState{}
 		return
 	}
 
-	// 1. Slash command completion (single line starting with '/').
+	// 1a. Argument completion for /perm, /permissions, and /mode.
+	if !strings.Contains(val, "\n") && strings.HasPrefix(val, "/") {
+		lower := strings.ToLower(val)
+		for _, pfx := range []string{"/perm ", "/permissions ", "/mode "} {
+			if strings.HasPrefix(lower, pfx) {
+				rest := lower[len(pfx):]
+				if !strings.Contains(rest, " ") {
+					var items []completionItem
+					for _, opt := range permArgOptions {
+						if strings.HasPrefix(opt.name, rest) {
+							items = append(items, completionItem{
+								Label:  opt.name,
+								Detail: opt.desc,
+								Insert: val[:len(pfx)] + opt.name,
+							})
+						}
+					}
+					if len(items) == 0 {
+						m.completion = completionState{}
+						return
+					}
+					sel := m.completion.selected
+					if m.completion.kind != completionPermArg || sel >= len(items) {
+						sel = 0
+					}
+					m.completion = completionState{kind: completionPermArg, items: items, selected: sel}
+					return
+				}
+			}
+		}
+	}
+
+	// 1b. Slash command completion (single line starting with '/').
 	if !strings.Contains(val, "\n") && strings.HasPrefix(val, "/") && !strings.Contains(val, " ") {
 		prefix := strings.ToLower(val)
 		var items []completionItem
@@ -124,7 +168,7 @@ func (m *Model) applySelectedCompletion() bool {
 	}
 	item := m.completion.items[m.completion.selected]
 	switch m.completion.kind {
-	case completionSlash:
+	case completionSlash, completionPermArg:
 		m.input.SetValue(item.Insert)
 		m.input.CursorEnd()
 	case completionFile:
@@ -246,7 +290,10 @@ func (m *Model) renderCompletionPopup(width int) string {
 
 	var lines []string
 	title := "Commands (Tab/Enter, Esc)"
-	if m.completion.kind == completionFile {
+	switch m.completion.kind {
+	case completionPermArg:
+		title = "Permission options (Tab/Enter, Esc)"
+	case completionFile:
 		title = "Files (Tab/Enter, Esc)"
 	}
 	lines = append(lines, hintStyle.Render(fitSingleLine(title, innerW)))

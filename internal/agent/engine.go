@@ -203,6 +203,16 @@ func (e *Engine) PermissionMode() permission.Mode {
 	return e.gate.Mode()
 }
 
+// SessionGrants returns sorted snapshots of session-scoped tool and external-directory grants.
+func (e *Engine) SessionGrants() (tools []string, dirs []string) {
+	return e.gate.SessionGrants()
+}
+
+// ResetPermissionGrants clears all cached allow_session grants.
+func (e *Engine) ResetPermissionGrants() {
+	e.gate.ResetSessionGrants()
+}
+
 // SetProvider replaces the active LLM provider safely.
 func (e *Engine) SetProvider(p llm.Provider) {
 	if p == nil {

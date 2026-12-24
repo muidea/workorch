@@ -137,6 +137,10 @@ type Model struct {
 	pickerOpen  bool
 	pickerItems []session.SessionInfo
 	pickerIdx   int
+
+	// Permission picker overlay
+	permPickerOpen bool
+	permPickerIdx  int
 }
 
 // NewModel constructs a TUI Model wired to engine.
@@ -518,6 +522,77 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	// 2b. Permission picker overlay.
+	if m.permPickerOpen {
+		opts := m.permPickerOptions()
+		switch msg.Type {
+		case tea.KeyEsc, tea.KeyCtrlC, tea.KeyCtrlP:
+			m.permPickerOpen = false
+			m.layoutViewport()
+			return m, nil
+		case tea.KeyUp:
+			if len(opts) > 0 {
+				if m.permPickerIdx > 0 {
+					m.permPickerIdx--
+				} else {
+					m.permPickerIdx = len(opts) - 1
+				}
+			}
+			return m, nil
+		case tea.KeyDown:
+			if len(opts) > 0 {
+				m.permPickerIdx = (m.permPickerIdx + 1) % len(opts)
+			}
+			return m, nil
+		case tea.KeyEnter:
+			if m.permPickerIdx >= 0 && m.permPickerIdx < len(opts) {
+				m.applyPermChoice(opts[m.permPickerIdx].key)
+			}
+			m.permPickerOpen = false
+			m.refreshViewport()
+			m.layoutViewport()
+			return m, nil
+		case tea.KeyRunes:
+			if len(msg.Runes) == 1 {
+				switch msg.Runes[0] {
+				case 'k', 'K':
+					if len(opts) > 0 {
+						if m.permPickerIdx > 0 {
+							m.permPickerIdx--
+						} else {
+							m.permPickerIdx = len(opts) - 1
+						}
+					}
+				case 'j', 'J':
+					if len(opts) > 0 {
+						m.permPickerIdx = (m.permPickerIdx + 1) % len(opts)
+					}
+				case '1':
+					m.applyPermChoice(string(permission.ModeReadOnly))
+					m.permPickerOpen = false
+					m.refreshViewport()
+					m.layoutViewport()
+				case '2':
+					m.applyPermChoice(string(permission.ModeAsk))
+					m.permPickerOpen = false
+					m.refreshViewport()
+					m.layoutViewport()
+				case '3':
+					m.applyPermChoice(string(permission.ModeFullAuto))
+					m.permPickerOpen = false
+					m.refreshViewport()
+					m.layoutViewport()
+				case 'r', 'R':
+					m.applyPermChoice("reset")
+					m.permPickerOpen = false
+					m.refreshViewport()
+					m.layoutViewport()
+				}
+			}
+		}
+		return m, nil
+	}
+
 	// 3. Global shortcuts.
 	switch msg.Type {
 	case tea.KeyCtrlC:
@@ -541,6 +616,10 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.entries = append(m.entries, entry{role: "system", content: "Switched to PLAN mode (read-only)."})
 		}
 		m.refreshViewport()
+		return m, nil
+
+	case tea.KeyCtrlP:
+		m.openPermPicker()
 		return m, nil
 
 	case tea.KeyCtrlO:
@@ -607,8 +686,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				kind := m.completion.kind
 				m.applySelectedCompletion()
 				m.layoutViewport()
-				// If it's a no-arg slash command, execute immediately for snappy UX.
-				if kind == completionSlash && !strings.HasSuffix(sel.Insert, " ") {
+				// If it's a no-arg slash command or permission argument, execute immediately for snappy UX.
+				if (kind == completionSlash || kind == completionPermArg) && !strings.HasSuffix(sel.Insert, " ") {
 					return m.submitInput()
 				}
 				return m, nil
@@ -951,12 +1030,12 @@ func (m *Model) renderHeader() string {
 	if m.engine.Mode() == "plan" {
 		modeBadge = planBadgeStyle.Render("[PLAN]")
 	}
-	permLabel := "ASK"
+	permBadge := permAskBadgeStyle.Render("[ASK]")
 	switch m.engine.PermissionMode() {
 	case permission.ModeFullAuto:
-		permLabel = "AUTO"
+		permBadge = permAutoBadgeStyle.Render("[AUTO]")
 	case permission.ModeReadOnly:
-		permLabel = "RO"
+		permBadge = permROBadgeStyle.Render("[RO]")
 	}
 	tr := m.engine.TraceSummary()
 	used, win := m.engine.ContextUsage()
@@ -973,22 +1052,24 @@ func (m *Model) renderHeader() string {
 			repo,
 			m.engine.Model(),
 			modeBadge,
-			permBadgeStyle.Render("["+permLabel+"]"),
+			permBadge,
 			ctxPart,
 			tr.CacheHitRate()*100,
 		)
 	case w >= 68:
-		text = fmt.Sprintf("%s %s %s %s %s",
+		text = fmt.Sprintf("%s %s %s %s %s %s",
 			brandStyle.Render("◆ WorkOrch"),
 			filepath.Base(m.cwd),
 			m.engine.Model(),
 			modeBadge,
+			permBadge,
 			ctxPart,
 		)
 	default:
-		text = fmt.Sprintf("%s %s %s",
+		text = fmt.Sprintf("%s %s %s %s",
 			brandStyle.Render("◆ WorkOrch"),
 			modeBadge,
+			permBadge,
 			m.engine.Model(),
 		)
 	}
@@ -1046,6 +1127,8 @@ func (m *Model) renderFooter() string {
 		} else {
 			left = "y once · a sess · n deny · r note · j/k"
 		}
+	case m.permPickerOpen:
+		left = "↑/↓ select · 1-3 quick pick · Enter apply · Esc close"
 	case m.pickerOpen:
 		left = "↑/↓ select · Enter resume · Esc close"
 	case m.running:
@@ -1056,9 +1139,9 @@ func (m *Model) renderFooter() string {
 		}
 	default:
 		if w >= 100 {
-			left = "Enter send · Alt+Enter newline · Shift+Tab mode · Ctrl+O details · / cmd · @ file · Ctrl+C quit"
+			left = "Enter send · Shift+Tab mode · Ctrl+P perm · Ctrl+O details · / cmd · @ file · Ctrl+C quit"
 		} else if w >= 68 {
-			left = "Enter send · Shift+Tab mode · Ctrl+O details · / cmd · Ctrl+C quit"
+			left = "Enter send · Shift+Tab mode · Ctrl+P perm · / cmd · Ctrl+C quit"
 		} else {
 			left = "Enter send · / cmd · Ctrl+C quit"
 		}
@@ -1086,7 +1169,9 @@ func (m *Model) renderBottomSections() string {
 	if st := m.renderStatusLine(); st != "" {
 		sections = append(sections, st)
 	}
-	if m.pickerOpen {
+	if m.permPickerOpen {
+		sections = append(sections, m.renderPermPicker(w))
+	} else if m.pickerOpen {
 		sections = append(sections, m.renderSessionPicker(w))
 	} else if popup := m.renderCompletionPopup(w); popup != "" {
 		sections = append(sections, popup)

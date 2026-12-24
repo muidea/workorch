@@ -68,21 +68,19 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 		m.engine.SetMode("build")
 		return slashOutcome{handled: true, notice: "Switched to BUILD mode."}
 
-	case "/mode":
-		switch argLower {
-		case "read_only", "read-only":
-			m.engine.SetPermissionMode(permission.ModeReadOnly)
-		case "ask":
-			m.engine.SetPermissionMode(permission.ModeAsk)
-		case "full_auto", "full-auto", "auto":
-			m.engine.SetPermissionMode(permission.ModeFullAuto)
-		default:
+	case "/mode", "/perm", "/permissions":
+		if argLower == "" {
+			m.openPermPicker()
+			return slashOutcome{handled: true}
+		}
+		notice, ok := m.setPermByArg(argLower)
+		if !ok {
 			return slashOutcome{
 				handled: true,
-				notice:  fmt.Sprintf("Current permission mode: %s (usage: /mode read_only|ask|full_auto)", m.engine.PermissionMode()),
+				notice:  fmt.Sprintf("Current permission mode: %s (usage: /perm [read_only|ask|full_auto|reset])", m.engine.PermissionMode()),
 			}
 		}
-		return slashOutcome{handled: true, notice: fmt.Sprintf("Permission mode set to %s.", m.engine.PermissionMode())}
+		return slashOutcome{handled: true, notice: notice}
 
 	case "/model":
 		if arg == "" {
@@ -206,24 +204,25 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 			handled: true,
 			notice: strings.Join([]string{
 				"Slash commands:",
-				"  /plan                          Switch to read-only PLAN mode",
-				"  /build                         Switch to BUILD mode",
-				"  /mode read_only|ask|full_auto  Change permission policy",
-				"  /model [id]                    View or switch active model",
-				"  /compact                       Summarize earlier conversation (async)",
-				"  /undo                          Restore latest git checkpoint (async)",
-				"  /diff                          Show current git diff summary",
-				"  /trace                         Show token, context%, cache%, and timing stats",
-				"  /sessions [id]                 Browse or switch saved sessions",
-				"  /clear                         Clear active conversation context",
-				"  /exit, /quit                   Exit WorkOrch",
+				"  /plan                              Switch to read-only PLAN mode",
+				"  /build                             Switch to BUILD mode",
+				"  /perm [read_only|ask|full_auto|reset]  Open permission picker or set policy",
+				"  /mode [read_only|ask|full_auto|reset]  Alias for /perm",
+				"  /model [id]                        View or switch active model",
+				"  /compact                           Summarize earlier conversation (async)",
+				"  /undo                              Restore latest git checkpoint (async)",
+				"  /diff                              Show current git diff summary",
+				"  /trace                             Show token, context%, cache%, and timing stats",
+				"  /sessions [id]                     Browse or switch saved sessions",
+				"  /clear                             Clear active conversation context",
+				"  /exit, /quit                       Exit WorkOrch",
 				"",
 				"Shortcuts:",
 				"  Enter       Send / accept completion    Alt+Enter   Insert newline",
-				"  Shift+Tab   Toggle BUILD <-> PLAN       Ctrl+O      Expand/collapse details",
-				"  Tab         Complete /cmd or @file      Up/Down     History / popup navigation",
-				"  PgUp/PgDn   Scroll transcript / diff    End         Jump to bottom & follow",
-				"  Ctrl+C      Cancel running op / exit",
+				"  Shift+Tab   Toggle BUILD <-> PLAN       Ctrl+P      Permission picker",
+				"  Ctrl+O      Expand/collapse details     Tab         Complete /cmd or @file",
+				"  Up/Down     History / popup navigation  PgUp/PgDn   Scroll transcript / diff",
+				"  End         Jump to bottom & follow     Ctrl+C      Cancel running op / exit",
 			}, "\n"),
 		}
 
@@ -283,6 +282,130 @@ func (m *Model) renderSessionPicker(width int) string {
 			} else {
 				lines = append(lines, rendered)
 			}
+		}
+	}
+	return popupBoxStyle.Width(boxW).Render(strings.Join(lines, "\n"))
+}
+
+type permPickerOption struct {
+	key   string
+	badge string
+	desc  string
+}
+
+func (m *Model) openPermPicker() {
+	m.pickerOpen = false
+	m.completion = completionState{}
+	m.permPickerOpen = true
+	switch m.engine.PermissionMode() {
+	case permission.ModeReadOnly:
+		m.permPickerIdx = 0
+	case permission.ModeFullAuto:
+		m.permPickerIdx = 2
+	default:
+		m.permPickerIdx = 1
+	}
+	m.layoutViewport()
+}
+
+func (m *Model) permPickerOptions() []permPickerOption {
+	opts := []permPickerOption{
+		{key: string(permission.ModeReadOnly), badge: "[RO]", desc: "Read-only: workspace reads only; writes, shell & external paths blocked"},
+		{key: string(permission.ModeAsk), badge: "[ASK]", desc: "Ask approval: edits, shell & external paths require approval"},
+		{key: string(permission.ModeFullAuto), badge: "[AUTO]", desc: "Full auto: workspace edits & shell auto-run; external paths still ask"},
+	}
+	tools, dirs := m.engine.SessionGrants()
+	if len(tools)+len(dirs) > 0 {
+		summary := formatSessionGrants(tools, dirs)
+		opts = append(opts, permPickerOption{
+			key:   "reset",
+			badge: "[r]",
+			desc:  "Clear session grants: " + summary,
+		})
+	}
+	return opts
+}
+
+func formatSessionGrants(tools, dirs []string) string {
+	var parts []string
+	if len(tools) > 0 {
+		parts = append(parts, fmt.Sprintf("tools=%s", strings.Join(tools, ",")))
+	}
+	if len(dirs) > 0 {
+		parts = append(parts, fmt.Sprintf("dirs=%d", len(dirs)))
+	}
+	return strings.Join(parts, " ")
+}
+
+func (m *Model) setPermByArg(argLower string) (string, bool) {
+	switch argLower {
+	case "read_only", "read-only", "ro":
+		m.engine.SetPermissionMode(permission.ModeReadOnly)
+		return fmt.Sprintf("Permission mode set to %s.", m.engine.PermissionMode()), true
+	case "ask":
+		m.engine.SetPermissionMode(permission.ModeAsk)
+		return fmt.Sprintf("Permission mode set to %s.", m.engine.PermissionMode()), true
+	case "full_auto", "full-auto", "auto":
+		m.engine.SetPermissionMode(permission.ModeFullAuto)
+		return fmt.Sprintf("Permission mode set to %s.", m.engine.PermissionMode()), true
+	case "reset", "clear-grants":
+		m.engine.ResetPermissionGrants()
+		return "Cleared session permission grants.", true
+	default:
+		return "", false
+	}
+}
+
+func (m *Model) applyPermChoice(choice string) {
+	if notice, ok := m.setPermByArg(choice); ok {
+		m.entries = append(m.entries, entry{role: "system", content: notice})
+	}
+}
+
+func (m *Model) renderPermPicker(width int) string {
+	if !m.permPickerOpen {
+		return ""
+	}
+	boxW := max(14, width-2) // +2 border = width
+	innerW := max(10, boxW-2)
+	maxShow := responsiveOverlayRows(m.height)
+	opts := m.permPickerOptions()
+	cur := string(m.engine.PermissionMode())
+	tools, dirs := m.engine.SessionGrants()
+
+	header := "Permissions (↑/↓, 1-3, Enter, Esc)"
+	if len(tools)+len(dirs) > 0 {
+		header = fmt.Sprintf("Permissions · grants: %s", formatSessionGrants(tools, dirs))
+	}
+	var lines []string
+	lines = append(lines, hintStyle.Render(fitSingleLine(header, innerW)))
+
+	start := 0
+	if m.permPickerIdx >= maxShow {
+		start = m.permPickerIdx - maxShow + 1
+	}
+	end := min(len(opts), start+maxShow)
+	for i := start; i < end; i++ {
+		it := opts[i]
+		prefix := "  "
+		if i == m.permPickerIdx {
+			prefix = "▸ "
+		}
+		active := ""
+		if it.key == cur {
+			active = " (active)"
+		}
+		var line string
+		if i < 3 {
+			line = fmt.Sprintf("%s%d %s%s  %s", prefix, i+1, it.badge, active, it.desc)
+		} else {
+			line = fmt.Sprintf("%s%s %s", prefix, it.badge, it.desc)
+		}
+		rendered := fitSingleLine(line, innerW)
+		if i == m.permPickerIdx {
+			lines = append(lines, popupSelectedStyle.Render(rendered))
+		} else {
+			lines = append(lines, rendered)
 		}
 	}
 	return popupBoxStyle.Width(boxW).Render(strings.Join(lines, "\n"))

@@ -3,6 +3,7 @@ package permission
 import (
 	"context"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -124,6 +125,27 @@ func (g *Gate) ResetSessionGrants() {
 	defer g.mu.Unlock()
 	g.allowSession = make(map[string]struct{})
 	g.allowDir = make(map[string]struct{})
+}
+
+// SessionGrants returns sorted snapshots of granted session tool names and external directories.
+func (g *Gate) SessionGrants() (tools []string, dirs []string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.allowSession) > 0 {
+		tools = make([]string, 0, len(g.allowSession))
+		for k := range g.allowSession {
+			tools = append(tools, k)
+		}
+		sort.Strings(tools)
+	}
+	if len(g.allowDir) > 0 {
+		dirs = make([]string, 0, len(g.allowDir))
+		for k := range g.allowDir {
+			dirs = append(dirs, k)
+		}
+		sort.Strings(dirs)
+	}
+	return tools, dirs
 }
 
 // CheckAndApprove evaluates whether a tool invocation is allowed and, when required,

@@ -37,8 +37,16 @@ var (
 			Bold(true).
 			Foreground(colorPlan)
 
-	permBadgeStyle = lipgloss.NewStyle().
-			Foreground(colorMuted)
+	permROBadgeStyle = lipgloss.NewStyle().
+				Bold(true).
+				Foreground(colorTodo)
+
+	permAskBadgeStyle = lipgloss.NewStyle().
+				Foreground(colorMuted)
+
+	permAutoBadgeStyle = lipgloss.NewStyle().
+				Bold(true).
+				Foreground(colorWarn)
 
 	userBlockStyle = lipgloss.NewStyle().
 			Border(lipgloss.NormalBorder(), false, false, false, true).
