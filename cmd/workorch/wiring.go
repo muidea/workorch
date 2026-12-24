@@ -65,6 +65,9 @@ func (w *wiredRuntime) Close() {
 	if w.mcpMgr != nil {
 		_ = w.mcpMgr.Close()
 	}
+	if w.engine != nil {
+		_ = w.engine.CloseSession()
+	}
 	if w.sess != nil {
 		_ = w.sess.Close()
 	}
@@ -102,7 +105,7 @@ func wireRuntime(
 	var state *session.ReplayedState
 	switch resumeID {
 	case "":
-		sess, err = store.Create(session.MetaPayload{
+		sess = store.NewLazy(session.MetaPayload{
 			CWD:      fence.Root(),
 			Model:    cfg.Provider.Model,
 			Provider: cfg.Provider.Name,

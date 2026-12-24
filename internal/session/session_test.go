@@ -125,3 +125,65 @@ func TestGitCheckpointAndUndo(t *testing.T) {
 		t.Fatalf("expected HEAD unchanged: before=%s after=%s", headBefore, headAfter)
 	}
 }
+
+func TestStoreNewLazyDefersDiskCreationUntilFirstAppend(t *testing.T) {
+	base := t.TempDir()
+	store := NewStore(base)
+	cwd := "/tmp/lazy-repo"
+
+	// 1. NewLazy + Close without any append must touch zero files or dirs on disk.
+	idle := store.NewLazy(MetaPayload{CWD: cwd, Model: "m0", Mode: "build"})
+	if idle.ID == "" || idle.Persisted() {
+		t.Fatalf("expected unpersisted lazy session with ID, got %+v persisted=%v", idle, idle.Persisted())
+	}
+	if _, err := os.Stat(idle.Path); !os.IsNotExist(err) {
+		t.Fatalf("expected no session file on NewLazy, stat err=%v", err)
+	}
+	if list, err := store.List(cwd); err != nil || len(list) != 0 {
+		t.Fatalf("expected empty store list before append, got len=%d err=%v", len(list), err)
+	}
+	if err := idle.Close(); err != nil {
+		t.Fatalf("close idle lazy session failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(idle.Path)); !os.IsNotExist(err) {
+		t.Fatalf("expected workspace session dir not created on idle close, stat err=%v", err)
+	}
+	if err := idle.Append(RecordMessage, llm.TextMessage(llm.RoleUser, "too late")); err == nil {
+		t.Fatal("expected append after Close to fail")
+	}
+
+	// 2. UpdatePendingMeta + first Append creates 0600 file with updated meta and message.
+	active := store.NewLazy(MetaPayload{CWD: cwd, Model: "m1", Provider: "openai", Mode: "build"})
+	active.UpdatePendingMeta(func(m *MetaPayload) {
+		m.SessionID = "ignored-override"
+		m.CWD = "/tmp/other"
+		m.Model = "m2"
+		m.Mode = "plan"
+	})
+	if err := active.Append(RecordMessage, llm.TextMessage(llm.RoleUser, "hello lazy")); err != nil {
+		t.Fatalf("first append failed: %v", err)
+	}
+	if !active.Persisted() {
+		t.Fatal("expected Persisted() == true after first append")
+	}
+	info, err := os.Stat(active.Path)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("expected 0600 session file after first append, info=%v err=%v", info, err)
+	}
+	_ = active.Close()
+
+	reopened, state, err := store.Open(cwd, active.ID)
+	if err != nil {
+		t.Fatalf("open persisted lazy session failed: %v", err)
+	}
+	defer reopened.Close()
+	if !reopened.Persisted() {
+		t.Fatal("expected reopened session Persisted() == true")
+	}
+	if state.Meta.SessionID != active.ID || state.Meta.CWD != cwd || state.Meta.Model != "m2" || state.Meta.Mode != "plan" {
+		t.Fatalf("unexpected persisted lazy meta: %+v", state.Meta)
+	}
+	if len(state.AllMessages) != 1 || state.AllMessages[0].PlainText() != "hello lazy" {
+		t.Fatalf("unexpected replayed messages: %+v", state.AllMessages)
+	}
+}

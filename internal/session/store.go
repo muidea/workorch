@@ -68,9 +68,52 @@ type Session struct {
 	CWD  string
 	Path string
 
-	mu   sync.Mutex
-	file *os.File
-	seq  int64
+	mu        sync.Mutex
+	file      *os.File
+	seq       int64
+	pending   bool
+	persisted bool
+	closed    bool
+	meta      MetaPayload
+}
+
+// NewLazy returns an in-memory Session handle whose JSONL file is created on disk
+// only when the first record is appended. No directory or file is touched eagerly.
+func (s *Store) NewLazy(meta MetaPayload) *Session {
+	if strings.TrimSpace(meta.SessionID) == "" {
+		meta.SessionID = uuid.NewString()
+	}
+	path := s.sessionPath(meta.CWD, meta.SessionID)
+	return &Session{
+		ID:      meta.SessionID,
+		CWD:     meta.CWD,
+		Path:    path,
+		pending: true,
+		meta:    meta,
+	}
+}
+
+// Persisted reports whether the session's JSONL file has been created on disk.
+func (s *Session) Persisted() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.persisted
+}
+
+// UpdatePendingMeta mutates the deferred initial meta payload while the session
+// has not yet been written to disk. ID and CWD remain pinned to the session handle.
+func (s *Session) UpdatePendingMeta(fn func(*MetaPayload)) {
+	if fn == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.pending || s.closed {
+		return
+	}
+	fn(&s.meta)
+	s.meta.SessionID = s.ID
+	s.meta.CWD = s.CWD
 }
 
 // Create initializes a new session file (0600 under 0700 dir) and writes the initial meta record.
@@ -87,9 +130,10 @@ func (s *Store) Create(meta MetaPayload) (*Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open session file: %w", err)
 	}
-	sess := &Session{ID: meta.SessionID, CWD: meta.CWD, Path: path, file: f}
+	sess := &Session{ID: meta.SessionID, CWD: meta.CWD, Path: path, file: f, persisted: true, meta: meta}
 	if err := sess.Append(RecordMeta, meta); err != nil {
 		_ = f.Close()
+		_ = os.Remove(path)
 		return nil, err
 	}
 	return sess, nil
@@ -125,11 +169,13 @@ func (s *Store) Open(cwd, sessionID string) (*Session, *ReplayedState, error) {
 		resolvedCWD = state.Meta.CWD
 	}
 	return &Session{
-		ID:   state.Meta.SessionID,
-		CWD:  resolvedCWD,
-		Path: path,
-		file: f,
-		seq:  maxSeq,
+		ID:        state.Meta.SessionID,
+		CWD:       resolvedCWD,
+		Path:      path,
+		file:      f,
+		seq:       maxSeq,
+		persisted: true,
+		meta:      state.Meta,
 	}, state, nil
 }
 
@@ -219,6 +265,7 @@ func (s *Store) Delete(cwd, sessionID string) error {
 }
 
 // Append writes a typed JSONL record with monotonic Seq.
+// For lazy sessions, the first Append creates the 0600 file and writes RecordMeta first.
 func (s *Session) Append(typ RecordType, payload any) error {
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -226,9 +273,43 @@ func (s *Session) Append(typ RecordType, payload any) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return fmt.Errorf("session is closed")
+	}
+	if s.pending {
+		dir := filepath.Dir(s.Path)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return fmt.Errorf("create session dir: %w", err)
+		}
+		f, err := os.OpenFile(s.Path, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o600)
+		if err != nil {
+			return fmt.Errorf("open session file: %w", err)
+		}
+		s.file = f
+		metaRaw, merr := json.Marshal(s.meta)
+		if merr != nil {
+			_ = f.Close()
+			s.file = nil
+			_ = os.Remove(s.Path)
+			return merr
+		}
+		if werr := s.writeRecordLocked(RecordMeta, metaRaw); werr != nil {
+			_ = f.Close()
+			s.file = nil
+			s.seq = 0
+			_ = os.Remove(s.Path)
+			return werr
+		}
+		s.pending = false
+		s.persisted = true
+	}
 	if s.file == nil {
 		return fmt.Errorf("session is closed")
 	}
+	return s.writeRecordLocked(typ, raw)
+}
+
+func (s *Session) writeRecordLocked(typ RecordType, raw []byte) error {
 	s.seq++
 	rec := Record{
 		Seq:       s.seq,
@@ -249,6 +330,7 @@ func (s *Session) Append(typ RecordType, payload any) error {
 func (s *Session) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.closed = true
 	if s.file == nil {
 		return nil
 	}

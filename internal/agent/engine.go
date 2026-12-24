@@ -163,14 +163,34 @@ func (e *Engine) SessionID() string {
 	return e.sessionID
 }
 
-// SessionPath returns the JSONL file path of the attached session (if any).
+// SessionPersisted reports whether the attached session has been persisted to disk.
+func (e *Engine) SessionPersisted() bool {
+	e.mu.Lock()
+	sess := e.sess
+	e.mu.Unlock()
+	return sess != nil && sess.Persisted()
+}
+
+// SessionPath returns the JSONL file path of the attached session (if persisted).
 func (e *Engine) SessionPath() string {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.sess == nil {
+	sess := e.sess
+	e.mu.Unlock()
+	if sess == nil || !sess.Persisted() {
 		return ""
 	}
-	return e.sess.Path
+	return sess.Path
+}
+
+// CloseSession closes the currently attached session handle (if any).
+func (e *Engine) CloseSession() error {
+	e.mu.Lock()
+	sess := e.sess
+	e.mu.Unlock()
+	if sess == nil {
+		return nil
+	}
+	return sess.Close()
 }
 
 // ReasoningEffort returns the configured reasoning effort level.
@@ -738,9 +758,23 @@ func (e *Engine) RunTurn(ctx context.Context, userContent string) (RunTurnResult
 func (e *Engine) appendMessage(msg llm.Message) {
 	e.mu.Lock()
 	e.messages = append(e.messages, msg)
+	sess := e.sess
+	model := e.model
+	mode := e.mode
+	provName := ""
+	if e.provider != nil {
+		provName = e.provider.Name()
+	}
 	e.mu.Unlock()
-	if e.sess != nil {
-		_ = e.sess.Append(session.RecordMessage, msg)
+	if sess != nil {
+		sess.UpdatePendingMeta(func(m *session.MetaPayload) {
+			m.Model = model
+			m.Mode = mode
+			if provName != "" {
+				m.Provider = provName
+			}
+		})
+		_ = sess.Append(session.RecordMessage, msg)
 	}
 }
 

@@ -492,7 +492,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.clearSelection()
 		m.loadHistoryEntries(m.engine.Messages())
 		if msg.state == nil {
-			m.entries = append(m.entries, entry{role: "system", content: fmt.Sprintf("Started new session %s.", msg.sess.ID)})
+			if msg.sess != nil && !msg.sess.Persisted() {
+				m.entries = append(m.entries, entry{role: "system", content: "Started new session (will save on first message)."})
+			} else {
+				m.entries = append(m.entries, entry{role: "system", content: fmt.Sprintf("Started new session %s.", msg.sess.ID)})
+			}
 		} else {
 			m.entries = append(m.entries, entry{role: "system", content: fmt.Sprintf("Resumed session %s.", msg.sess.ID)})
 		}

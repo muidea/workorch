@@ -291,15 +291,12 @@ func (s *Server) handleSessionNew(ctx context.Context, params json.RawMessage) (
 	if mode != "plan" {
 		mode = "build"
 	}
-	sess, err := s.cfg.SessionStore.Create(session.MetaPayload{
+	sess := s.cfg.SessionStore.NewLazy(session.MetaPayload{
 		CWD:      p.CWD,
 		Model:    s.cfg.Config.Provider.Model,
 		Provider: s.cfg.Config.Provider.Name,
 		Mode:     mode,
 	})
-	if err != nil {
-		return nil, &RPCError{Code: ErrCodeInternalError, Message: err.Error()}
-	}
 	as, err := s.buildSession(ctx, p.CWD, mode, sess, nil, p.MCPServers)
 	if err != nil {
 		_ = sess.Close()
@@ -829,9 +826,13 @@ func (s *Server) tryHandleSlashCommand(ctx context.Context, as *acpSession, trim
 		if effort == "" {
 			effort = "default"
 		}
+		sessLine := as.id
+		if !as.engine.SessionPersisted() {
+			sessLine += " (unsaved)"
+		}
 		return fmt.Sprintf(
 			"session: %s\ncwd: %s\nmode: %s\npermission: %s\nprovider: %s\nmodel: %s\neffort: %s\ncontext: %s\nsteps: %d · tool_calls: %d · cache_hit: %.1f%%",
-			as.id,
+			sessLine,
 			as.cwd,
 			as.engine.Mode(),
 			as.engine.PermissionMode(),

@@ -200,3 +200,28 @@ func TestSessionsListAndDeleteSubcommands(t *testing.T) {
 		t.Fatalf("expected empty list after delete, got:\n%s", got)
 	}
 }
+
+func TestWireRuntimeStartupWithoutTurnCreatesNoSessionFile(t *testing.T) {
+	ws := t.TempDir()
+	sessDir := t.TempDir()
+	cfg := config.Default()
+	cfg.SessionDir = sessDir
+
+	rt, err := wireRuntime(context.Background(), ws, cfg, "", nil, nil, nil, io.Discard)
+	if err != nil {
+		t.Fatalf("wireRuntime failed: %v", err)
+	}
+	if rt.engine.SessionPersisted() {
+		t.Fatal("expected lazy unpersisted session on startup")
+	}
+	rt.Close()
+
+	list, err := rt.store.List(ws)
+	if err != nil || len(list) != 0 {
+		t.Fatalf("expected 0 sessions on disk after idle startup+exit, got len=%d err=%v", len(list), err)
+	}
+	matches, _ := filepath.Glob(filepath.Join(sessDir, "*", "*.jsonl"))
+	if len(matches) != 0 {
+		t.Fatalf("expected zero .jsonl files after idle startup, found %v", matches)
+	}
+}

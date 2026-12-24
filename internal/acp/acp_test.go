@@ -844,6 +844,63 @@ func TestSessionLoadRestoresPersistedModel(t *testing.T) {
 	<-done
 }
 
+func TestACPSessionNewWithoutPromptDoesNotPersistEmptySession(t *testing.T) {
+	ws := t.TempDir()
+	sessDir := t.TempDir()
+	store := session.NewStore(sessDir)
+
+	cfg := config.Default()
+	cfg.SessionDir = sessDir
+
+	c2sR, c2sW := io.Pipe()
+	s2cR, s2cW := io.Pipe()
+	srv := NewServer(ServerConfig{
+		Version:      "test-1.0",
+		Config:       cfg,
+		Provider:     &acpScriptProvider{},
+		SessionStore: store,
+		LogWriter:    io.Discard,
+	}, c2sR, s2cW)
+
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(context.Background()) }()
+
+	respCh := make(chan RPCMessage, 8)
+	go func() {
+		sc := bufio.NewScanner(s2cR)
+		for sc.Scan() {
+			var msg RPCMessage
+			if json.Unmarshal(sc.Bytes(), &msg) == nil && msg.Method == "" {
+				respCh <- msg
+			}
+		}
+	}()
+
+	write := func(s string) { _, _ = c2sW.Write([]byte(s + "\n")) }
+	write(`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":` + mustJSONString(ws) + `}}`)
+	var sr SessionResult
+	if err := json.Unmarshal((<-respCh).Result, &sr); err != nil || sr.SessionID == "" {
+		t.Fatalf("session/new failed: err=%v sr=%+v", err, sr)
+	}
+	write(`{"jsonrpc":"2.0","id":2,"method":"session/set_mode","params":{"sessionId":` + mustJSONString(sr.SessionID) + `,"modeId":"plan"}}`)
+	<-respCh
+	write(`{"jsonrpc":"2.0","id":3,"method":"session/list","params":{"cwd":` + mustJSONString(ws) + `}}`)
+	listResp := <-respCh
+	if !strings.Contains(string(listResp.Result), `"sessions":[]`) {
+		t.Fatalf("expected empty session/list before any prompt, got %s", string(listResp.Result))
+	}
+	write(`{"jsonrpc":"2.0","id":4,"method":"session/close","params":{"sessionId":` + mustJSONString(sr.SessionID) + `}}`)
+	<-respCh
+
+	_ = c2sW.Close()
+	<-done
+
+	matches, _ := filepath.Glob(filepath.Join(sessDir, "*", "*.jsonl"))
+	if len(matches) != 0 {
+		t.Fatalf("expected zero .jsonl files after idle ACP session, found %v", matches)
+	}
+}
+
 func TestACPMaxTurnRequestsStopReasonAndMCPConversion(t *testing.T) {
 	if got := mapACPStopReason("paused_max_loop"); got != "max_turn_requests" {
 		t.Fatalf("expected max_turn_requests, got %q", got)

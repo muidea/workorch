@@ -1364,7 +1364,7 @@ func TestTUINewStatusAndLocalShell(t *testing.T) {
 		}
 	}
 
-	// 2. /new creates a fresh persisted session and preserves the old one.
+	// 2. /new switches to a fresh lazy session without creating an empty file on disk.
 	newOut := m.handleSlashCommand("/new")
 	if !newOut.handled || newOut.cmd == nil {
 		t.Fatalf("expected /new async cmd, got %+v", newOut)
@@ -1374,15 +1374,21 @@ func TestTUINewStatusAndLocalShell(t *testing.T) {
 	if s2ID == "" || s2ID == s1.ID {
 		t.Fatalf("expected new distinct session ID, old=%q new=%q", s1.ID, s2ID)
 	}
+	if eng.SessionPersisted() {
+		t.Fatal("expected new session to remain unpersisted until first message")
+	}
 	if m.sel.active {
 		t.Fatal("expected selection cleared on /new")
 	}
 	list, err := store.List(dir)
-	if err != nil || len(list) != 2 {
-		t.Fatalf("expected 2 persisted sessions after /new, got len=%d err=%v", len(list), err)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("expected only original session on disk before first message, got len=%d err=%v", len(list), err)
 	}
 	if last := m.entries[len(m.entries)-1]; !strings.Contains(last.content, "Started new session") {
 		t.Fatalf("expected 'Started new session' notice, got %q", last.content)
+	}
+	if stNew := m.handleSlashCommand("/status"); !strings.Contains(stNew.notice, "unsaved") {
+		t.Fatalf("expected /status to mark lazy session unsaved, got:\n%s", stNew.notice)
 	}
 
 	// 3. ! alone prints usage.
@@ -1392,7 +1398,7 @@ func TestTUINewStatusAndLocalShell(t *testing.T) {
 		t.Fatalf("expected ! usage notice, got %q", last.content)
 	}
 
-	// 4. ! echo local-ok executes locally without calling LLM or polluting eng.Messages().
+	// 4. ! echo local-ok executes locally without calling LLM, polluting eng.Messages(), or persisting session.
 	m.input.SetValue("! echo local-ok")
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd == nil || !m.running {
@@ -1413,8 +1419,23 @@ func TestTUINewStatusAndLocalShell(t *testing.T) {
 	if len(eng.Messages()) != 0 {
 		t.Fatalf("local !<cmd> must not pollute LLM messages, got %+v", eng.Messages())
 	}
+	if eng.SessionPersisted() {
+		t.Fatal("local !<cmd> must not persist an otherwise empty lazy session")
+	}
 	if last := m.entries[len(m.entries)-1]; !strings.Contains(last.content, "local-ok") {
 		t.Fatalf("expected local shell output 'local-ok', got %q", last.content)
+	}
+
+	// First LLM turn persists the lazy session as a second file on disk.
+	if _, rerr := eng.RunTurn(context.Background(), "persist me"); rerr != nil {
+		t.Fatalf("RunTurn failed: %v", rerr)
+	}
+	if !eng.SessionPersisted() {
+		t.Fatal("expected session persisted after first turn")
+	}
+	list, err = store.List(dir)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("expected 2 persisted sessions after first turn, got len=%d err=%v", len(list), err)
 	}
 
 	// 5. !<cmd> while running does NOT enqueue into LLM queuedInputs.

@@ -203,8 +203,7 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 		return slashOutcome{
 			handled: true,
 			cmd: func() tea.Msg {
-				sess, err := store.Create(meta)
-				return sessionSwitchedMsg{sess: sess, state: nil, err: err}
+				return sessionSwitchedMsg{sess: store.NewLazy(meta), state: nil}
 			},
 		}
 
@@ -216,11 +215,13 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 			ctxInfo = fmt.Sprintf("%d/%d (%.0f%%)", used, win, float64(used)*100/float64(win))
 		}
 		sessLine := "(ephemeral)"
-		if sid := m.engine.SessionID(); sid != "" {
-			sessLine = sid
+		if m.engine.SessionPersisted() {
+			sessLine = m.engine.SessionID()
 			if p := m.engine.SessionPath(); p != "" {
 				sessLine += " (" + p + ")"
 			}
+		} else if m.engine.SessionID() != "" {
+			sessLine = "(unsaved — created on first message)"
 		}
 		wsLine := m.cwd
 		if m.gitBranch != "" {
@@ -640,8 +641,8 @@ func (m *Model) renderPermPicker(width int) string {
 func (m *Model) formatTranscriptMarkdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# WorkOrch Session Export\n\n")
-	if sid := m.engine.SessionID(); sid != "" {
-		fmt.Fprintf(&b, "- **Session**: `%s`\n", sid)
+	if m.engine.SessionPersisted() {
+		fmt.Fprintf(&b, "- **Session**: `%s`\n", m.engine.SessionID())
 	}
 	fmt.Fprintf(&b, "- **Workspace**: `%s`\n", m.cwd)
 	fmt.Fprintf(&b, "- **Model**: `%s`\n", m.engine.Model())
