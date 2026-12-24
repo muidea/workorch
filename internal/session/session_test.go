@@ -63,6 +63,7 @@ func TestStoreAppendReplayCompactAndPerms(t *testing.T) {
 	if err := store.Delete("/tmp/other-repo", sess.ID); err == nil {
 		t.Fatal("expected Delete scoped to a different cwd to fail")
 	}
+	_ = reopened.Close()
 	if err := store.Delete(cwd, sess.ID); err != nil {
 		t.Fatalf("Delete failed: %v", err)
 	}
@@ -90,6 +91,7 @@ func TestGitCheckpointAndUndo(t *testing.T) {
 		return strings.TrimSpace(string(out))
 	}
 	run("init")
+	run("config", "core.autocrlf", "false")
 	fileA := filepath.Join(repo, "a.txt")
 	if err := os.WriteFile(fileA, []byte("original\n"), 0o644); err != nil {
 		t.Fatal(err)

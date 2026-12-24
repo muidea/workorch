@@ -121,8 +121,9 @@ func TestGateModeMatrix(t *testing.T) {
 	if len(tools) != 1 || tools[0] != "write_file" {
 		t.Fatalf("expected tool grant [write_file], got %v", tools)
 	}
-	if len(dirs) != 2 || dirs[0] != "/ext1" || dirs[1] != "/ext2" {
-		t.Fatalf("expected sorted dir grants [/ext1 /ext2], got %v", dirs)
+	wantExt1, wantExt2 := filepath.FromSlash("/ext1"), filepath.FromSlash("/ext2")
+	if len(dirs) != 2 || dirs[0] != wantExt1 || dirs[1] != wantExt2 {
+		t.Fatalf("expected sorted dir grants [%s %s], got %v", wantExt1, wantExt2, dirs)
 	}
 	ask.ResetSessionGrants()
 	tools, dirs = ask.SessionGrants()

@@ -276,6 +276,7 @@ func TestAsyncCompactAndSessionsSwitch(t *testing.T) {
 	_ = s1.Close()
 
 	eng := agent.NewEngine(agent.Options{CWD: dir, Model: "m1", Provider: noopProvider{}})
+	t.Cleanup(func() { _ = eng.CloseSession() })
 	m := NewModelWithStore(eng, dir, store, nil)
 	m.Update(tea.WindowSizeMsg{Width: 90, Height: 24})
 
@@ -1349,6 +1350,7 @@ func TestTUINewStatusAndLocalShell(t *testing.T) {
 		Provider: noopProvider{},
 		Session:  s1,
 	})
+	t.Cleanup(func() { _ = eng.CloseSession() })
 	m := NewModelWithStore(eng, dir, store, nil)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	m.entries = []entry{{role: "user", content: "old message"}}
