@@ -1,0 +1,29 @@
+# WorkOrch configuration (~/.workorch/config.toml)
+# Precedence: CLI flags > environment variables > --config > ~/.workorch/config.toml > defaults
+#
+# Supported environment variables:
+#   WORKORCH_PROVIDER, WORKORCH_BASE_URL, WORKORCH_API_KEY, WORKORCH_MODEL
+#   WORKORCH_PERMISSION_MODE, WORKORCH_REASONING_EFFORT, WORKORCH_SESSION_DIR
+#   OPENAI_API_KEY, ANTHROPIC_API_KEY, DEEPSEEK_API_KEY, GEMINI_API_KEY
+
+defaultMode = "build"      # "build" | "plan"
+permissionMode = "ask"     # "read_only" | "ask" | "full_auto"
+maxLoopCount = 40
+# sessionDir = "~/.workorch/sessions"
+
+[provider]
+name = "openai"            # "openai" | "openai-responses" | "deepseek" | "ai-proxy" | "anthropic" | "gemini"
+baseURL = "https://api.openai.com/v1"
+apiKey = ""
+model = "gpt-4o"
+contextWindow = 128000
+maxTokens = 16384
+timeoutSeconds = 180
+# reasoningEffort = "medium"
+
+# Optional static MCP servers
+# [[mcpServers]]
+# name = "example"
+# transport = "stdio"
+# command = "npx"
+# args = ["-y", "@modelcontextprotocol/server-filesystem", "."]

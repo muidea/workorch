@@ -1,8 +1,13 @@
 .git
 .github
 .workorch-data
+.workorch-workspaces
+.claude
+.agents
+.codex
 bin
+dist
 docs
-workorchd
+config/application.toml
 README.md
 Makefile

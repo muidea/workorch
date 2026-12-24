@@ -1,34 +1,12 @@
-FROM golang:1.26.7 AS builder
-
+FROM golang:1.26-alpine AS builder
 WORKDIR /src
-
-COPY go.mod ./
-COPY go.sum ./
-
-ARG GOPROXY=https://proxy.golang.org,direct
-RUN GOPROXY="$GOPROXY" go mod download
-
-COPY application ./application
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
 COPY internal ./internal
-COPY web/consoleassets ./web/consoleassets
+RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /out/workorch ./cmd/workorch
 
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/workorch ./application/workorch
-
-FROM alpine:3.22
-
-RUN addgroup -S workorch && adduser -S -G workorch -h /srv/workorch workorch
-
-WORKDIR /srv/workorch
-
+FROM alpine:3.21
+RUN apk add --no-cache bash ca-certificates git
 COPY --from=builder /out/workorch /usr/local/bin/workorch
-COPY config/container-file/application.toml /etc/workorch/application.toml
-
-RUN mkdir -p /var/lib/workorch && chown -R workorch:workorch /srv/workorch /var/lib/workorch /etc/workorch
-
-USER workorch
-
-ENV CONFIG_PATH=/etc/workorch
-
-EXPOSE 8080
-
-ENTRYPOINT ["/usr/local/bin/workorch", "--server", "-config-dir", "/etc/workorch"]
+ENTRYPOINT ["workorch"]

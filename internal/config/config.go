@@ -1,0 +1,362 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/pelletier/go-toml/v2"
+)
+
+const (
+	DefaultMaxLoopCount  = 40
+	DefaultContextWindow = 128000
+	DefaultMaxTokens     = 16384
+	DefaultPermission    = "ask"
+	DefaultMode          = "build"
+	DefaultShellTimeout  = 120
+	DefaultHTTPTimeout   = 180
+)
+
+// Config holds the single current runtime configuration for WorkOrch.
+type Config struct {
+	Provider       ProviderConfig    `toml:"provider" json:"provider"`
+	DefaultMode    string            `toml:"defaultMode" json:"defaultMode"`       // "build" | "plan"
+	PermissionMode string            `toml:"permissionMode" json:"permissionMode"` // "read_only" | "ask" | "full_auto"
+	MaxLoopCount   int               `toml:"maxLoopCount" json:"maxLoopCount"`
+	SessionDir     string            `toml:"sessionDir" json:"sessionDir"`
+	MCPServers     []MCPServerConfig `toml:"mcpServers" json:"mcpServers"`
+	// LoadedFrom records configuration files actually read (for diagnostics only).
+	LoadedFrom []string `toml:"-" json:"loadedFrom,omitempty"`
+}
+
+// ProviderConfig describes an LLM provider endpoint and model.
+type ProviderConfig struct {
+	Name            string `toml:"name" json:"name"` // "openai" | "openai-responses" | "deepseek" | "ai-proxy" | "anthropic" | "gemini"
+	BaseURL         string `toml:"baseURL" json:"baseURL"`
+	APIKey          string `toml:"apiKey" json:"-"`
+	Model           string `toml:"model" json:"model"`
+	ContextWindow   int    `toml:"contextWindow" json:"contextWindow"`
+	MaxTokens       int    `toml:"maxTokens" json:"maxTokens"`
+	TimeoutSeconds  int    `toml:"timeoutSeconds" json:"timeoutSeconds"`
+	ReasoningEffort string `toml:"reasoningEffort" json:"reasoningEffort,omitempty"`
+}
+
+// MCPServerConfig describes a statically configured MCP server.
+type MCPServerConfig struct {
+	Name      string            `toml:"name" json:"name"`
+	Transport string            `toml:"transport" json:"transport"` // "stdio" | "http" | "sse"
+	Command   string            `toml:"command,omitempty" json:"command,omitempty"`
+	Args      []string          `toml:"args,omitempty" json:"args,omitempty"`
+	Env       map[string]string `toml:"env,omitempty" json:"env,omitempty"`
+	URL       string            `toml:"url,omitempty" json:"url,omitempty"`
+	Headers   map[string]string `toml:"headers,omitempty" json:"headers,omitempty"`
+}
+
+// Overrides carries explicit CLI flag overrides applied with highest priority.
+type Overrides struct {
+	ConfigPath     string
+	Provider       string
+	BaseURL        string
+	APIKey         string
+	Model          string
+	PermissionMode string
+	Mode           string
+	MaxLoopCount   int
+}
+
+// DefaultHomeDir returns ~/.workorch (or empty string if home cannot be determined).
+func DefaultHomeDir() string {
+	if v := strings.TrimSpace(os.Getenv("WORKORCH_HOME")); v != "" {
+		return v
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return ""
+	}
+	return filepath.Join(home, ".workorch")
+}
+
+// Default returns baseline defaults without reading files or environment.
+func Default() Config {
+	sessionDir := ""
+	if home := DefaultHomeDir(); home != "" {
+		sessionDir = filepath.Join(home, "sessions")
+	}
+	return Config{
+		Provider: ProviderConfig{
+			Name:           "openai",
+			BaseURL:        "https://api.openai.com/v1",
+			Model:          "gpt-4o",
+			ContextWindow:  DefaultContextWindow,
+			MaxTokens:      DefaultMaxTokens,
+			TimeoutSeconds: DefaultHTTPTimeout,
+		},
+		DefaultMode:    DefaultMode,
+		PermissionMode: DefaultPermission,
+		MaxLoopCount:   DefaultMaxLoopCount,
+		SessionDir:     sessionDir,
+	}
+}
+
+// Load resolves configuration with precedence:
+// CLI Overrides > Env vars > explicit --config > ~/.workorch/config.toml > defaults.
+func Load(_ string, ov Overrides) (Config, error) {
+	cfg := Default()
+
+	// 1. User config: ~/.workorch/config.toml.
+	if home := DefaultHomeDir(); home != "" {
+		userCfg := filepath.Join(home, "config.toml")
+		ok, err := applyConfigTOML(userCfg, &cfg)
+		if err != nil {
+			return Config{}, fmt.Errorf("load config %s: %w", userCfg, err)
+		}
+		if ok {
+			cfg.LoadedFrom = append(cfg.LoadedFrom, userCfg)
+		}
+	}
+
+	// 2. Explicit --config path.
+	if p := strings.TrimSpace(ov.ConfigPath); p != "" {
+		ok, err := applyConfigTOML(p, &cfg)
+		if err != nil {
+			return Config{}, fmt.Errorf("load config %s: %w", p, err)
+		}
+		if !ok {
+			return Config{}, fmt.Errorf("config file not found: %s", p)
+		}
+		cfg.LoadedFrom = append(cfg.LoadedFrom, p)
+	}
+
+	// 3. Environment variables.
+	applyEnv(&cfg)
+
+	// 4. CLI overrides.
+	applyOverrides(&cfg, ov)
+
+	cfg.normalize()
+	return cfg, nil
+}
+
+func (c *Config) normalize() {
+	c.Provider.Name = normalizeProviderName(c.Provider.Name)
+	c.Provider.BaseURL = strings.TrimRight(strings.TrimSpace(c.Provider.BaseURL), "/")
+	if c.Provider.ContextWindow <= 0 {
+		c.Provider.ContextWindow = DefaultContextWindow
+	}
+	if c.Provider.MaxTokens <= 0 {
+		c.Provider.MaxTokens = DefaultMaxTokens
+	}
+	if c.Provider.TimeoutSeconds <= 0 {
+		c.Provider.TimeoutSeconds = DefaultHTTPTimeout
+	}
+	if c.MaxLoopCount <= 0 {
+		c.MaxLoopCount = DefaultMaxLoopCount
+	}
+	switch strings.ToLower(strings.TrimSpace(c.DefaultMode)) {
+	case "plan":
+		c.DefaultMode = "plan"
+	default:
+		c.DefaultMode = "build"
+	}
+	switch strings.ToLower(strings.TrimSpace(c.PermissionMode)) {
+	case "read_only", "read-only":
+		c.PermissionMode = "read_only"
+	case "full_auto", "full-auto", "auto":
+		c.PermissionMode = "full_auto"
+	default:
+		c.PermissionMode = "ask"
+	}
+}
+
+func normalizeProviderName(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "openai-responses", "responses":
+		return "openai-responses"
+	case "deepseek":
+		return "deepseek"
+	case "ai-proxy", "aiproxy":
+		return "ai-proxy"
+	case "anthropic", "claude":
+		return "anthropic"
+	case "gemini", "google":
+		return "gemini"
+	case "openai", "openai-chat", "chat", "":
+		return "openai"
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+}
+
+func applyConfigTOML(path string, cfg *Config) (bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	var parsed Config
+	if err := toml.Unmarshal(data, &parsed); err != nil {
+		return false, err
+	}
+	if parsed.Provider.Name != "" {
+		cfg.Provider.Name = parsed.Provider.Name
+	}
+	if parsed.Provider.BaseURL != "" {
+		cfg.Provider.BaseURL = parsed.Provider.BaseURL
+	}
+	if parsed.Provider.APIKey != "" {
+		cfg.Provider.APIKey = parsed.Provider.APIKey
+	}
+	if parsed.Provider.Model != "" {
+		cfg.Provider.Model = parsed.Provider.Model
+	}
+	if parsed.Provider.ContextWindow > 0 {
+		cfg.Provider.ContextWindow = parsed.Provider.ContextWindow
+	}
+	if parsed.Provider.MaxTokens > 0 {
+		cfg.Provider.MaxTokens = parsed.Provider.MaxTokens
+	}
+	if parsed.Provider.TimeoutSeconds > 0 {
+		cfg.Provider.TimeoutSeconds = parsed.Provider.TimeoutSeconds
+	}
+	if parsed.Provider.ReasoningEffort != "" {
+		cfg.Provider.ReasoningEffort = parsed.Provider.ReasoningEffort
+	}
+	if parsed.DefaultMode != "" {
+		cfg.DefaultMode = parsed.DefaultMode
+	}
+	if parsed.PermissionMode != "" {
+		cfg.PermissionMode = parsed.PermissionMode
+	}
+	if parsed.MaxLoopCount > 0 {
+		cfg.MaxLoopCount = parsed.MaxLoopCount
+	}
+	if parsed.SessionDir != "" {
+		cfg.SessionDir = parsed.SessionDir
+	}
+	if len(parsed.MCPServers) > 0 {
+		cfg.MCPServers = mergeMCPServers(cfg.MCPServers, parsed.MCPServers)
+	}
+	return true, nil
+}
+
+func applyEnv(cfg *Config) {
+	if v := strings.TrimSpace(os.Getenv("WORKORCH_PROVIDER")); v != "" {
+		cfg.Provider.Name = v
+	}
+	if v := strings.TrimSpace(os.Getenv("WORKORCH_BASE_URL")); v != "" {
+		cfg.Provider.BaseURL = v
+	}
+	if v := strings.TrimSpace(os.Getenv("WORKORCH_MODEL")); v != "" {
+		cfg.Provider.Model = v
+	}
+	if v := strings.TrimSpace(os.Getenv("WORKORCH_SESSION_DIR")); v != "" {
+		cfg.SessionDir = v
+	}
+	if v := strings.TrimSpace(os.Getenv("WORKORCH_PERMISSION_MODE")); v != "" {
+		cfg.PermissionMode = v
+	}
+	if v := strings.TrimSpace(os.Getenv("WORKORCH_REASONING_EFFORT")); v != "" {
+		cfg.Provider.ReasoningEffort = v
+	}
+
+	if v := strings.TrimSpace(os.Getenv("WORKORCH_API_KEY")); v != "" {
+		cfg.Provider.APIKey = v
+		return
+	}
+	if cfg.Provider.APIKey == "" {
+		switch normalizeProviderName(cfg.Provider.Name) {
+		case "anthropic":
+			if v := strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")); v != "" {
+				cfg.Provider.APIKey = v
+			}
+		case "gemini":
+			if v := strings.TrimSpace(os.Getenv("GEMINI_API_KEY")); v != "" {
+				cfg.Provider.APIKey = v
+			}
+		case "deepseek":
+			if v := strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")); v != "" {
+				cfg.Provider.APIKey = v
+			}
+		default:
+			if v := strings.TrimSpace(os.Getenv("OPENAI_API_KEY")); v != "" {
+				cfg.Provider.APIKey = v
+			}
+		}
+	}
+	if cfg.Provider.APIKey == "" {
+		for _, env := range []struct {
+			key      string
+			provider string
+			baseURL  string
+		}{
+			{"OPENAI_API_KEY", "openai", "https://api.openai.com/v1"},
+			{"ANTHROPIC_API_KEY", "anthropic", "https://api.anthropic.com"},
+			{"DEEPSEEK_API_KEY", "deepseek", "https://api.deepseek.com/v1"},
+			{"GEMINI_API_KEY", "gemini", "https://generativelanguage.googleapis.com"},
+		} {
+			if v := strings.TrimSpace(os.Getenv(env.key)); v != "" {
+				cfg.Provider.APIKey = v
+				if os.Getenv("WORKORCH_PROVIDER") == "" && len(cfg.LoadedFrom) == 0 {
+					cfg.Provider.Name = env.provider
+					if os.Getenv("WORKORCH_BASE_URL") == "" {
+						cfg.Provider.BaseURL = env.baseURL
+					}
+				}
+				break
+			}
+		}
+	}
+}
+
+func applyOverrides(cfg *Config, ov Overrides) {
+	if v := strings.TrimSpace(ov.Provider); v != "" {
+		cfg.Provider.Name = v
+	}
+	if v := strings.TrimSpace(ov.BaseURL); v != "" {
+		cfg.Provider.BaseURL = v
+	}
+	if v := strings.TrimSpace(ov.APIKey); v != "" {
+		cfg.Provider.APIKey = v
+	}
+	if v := strings.TrimSpace(ov.Model); v != "" {
+		cfg.Provider.Model = v
+	}
+	if v := strings.TrimSpace(ov.PermissionMode); v != "" {
+		cfg.PermissionMode = v
+	}
+	if v := strings.TrimSpace(ov.Mode); v != "" {
+		cfg.DefaultMode = v
+	}
+	if ov.MaxLoopCount > 0 {
+		cfg.MaxLoopCount = ov.MaxLoopCount
+	}
+}
+
+func mergeMCPServers(base, extra []MCPServerConfig) []MCPServerConfig {
+	out := make([]MCPServerConfig, 0, len(base)+len(extra))
+	idx := make(map[string]int, len(base)+len(extra))
+	for _, s := range base {
+		if s.Name == "" {
+			continue
+		}
+		idx[s.Name] = len(out)
+		out = append(out, s)
+	}
+	for _, s := range extra {
+		if s.Name == "" {
+			continue
+		}
+		if i, exists := idx[s.Name]; exists {
+			out[i] = s
+		} else {
+			idx[s.Name] = len(out)
+			out = append(out, s)
+		}
+	}
+	return out
+}

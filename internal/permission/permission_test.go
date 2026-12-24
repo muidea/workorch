@@ -1,0 +1,114 @@
+package permission
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+type recordingApprover struct {
+	calls int
+	resp  ApprovalResponse
+}
+
+func (r *recordingApprover) Approve(context.Context, ApprovalRequest) (ApprovalResponse, error) {
+	r.calls++
+	return r.resp, nil
+}
+
+func TestPathFencePreventsSymlinkEscape(t *testing.T) {
+	tmp := t.TempDir()
+	ws := filepath.Join(tmp, "ws")
+	outside := filepath.Join(tmp, "outside")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	escapeLink := filepath.Join(ws, "escape")
+	if err := os.Symlink(outside, escapeLink); err != nil {
+		t.Fatal(err)
+	}
+
+	fence, err := NewPathFence(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Normal relative path
+	got, inWS, err := fence.Resolve("a/b/new.txt")
+	if err != nil || !inWS {
+		t.Fatalf("expected new relative path inside ws, got %s inWS=%v err=%v", got, inWS, err)
+	}
+
+	// Dot-dot escape
+	_, inWS, err = fence.Resolve("../outside/secret.txt")
+	if err != nil || inWS {
+		t.Fatalf("expected ../ escape to be outside ws, inWS=%v err=%v", inWS, err)
+	}
+
+	// Symlink escape to existing directory
+	_, inWS, err = fence.Resolve("escape")
+	if err != nil || inWS {
+		t.Fatalf("expected symlink escape to be outside ws, inWS=%v err=%v", inWS, err)
+	}
+
+	// Symlink escape with non-existent leaf file (write_file target)
+	got, inWS, err = fence.Resolve("escape/sub/new.txt")
+	if err != nil || inWS {
+		t.Fatalf("expected symlink+missing leaf escape to be outside ws, got=%s inWS=%v err=%v", got, inWS, err)
+	}
+}
+
+func TestGateModeMatrix(t *testing.T) {
+	ctx := context.Background()
+	req := ApprovalRequest{ToolName: "write_file", Summary: "write a.txt"}
+
+	// read_only denies writes and out-of-workspace reads
+	ro := NewGate(ModeReadOnly, &recordingApprover{resp: ApprovalResponse{Decision: DecisionAllowOnce}})
+	if resp, _ := ro.CheckAndApprove(ctx, req, true, false, "/ws/a.txt"); resp.Decision != DecisionAllowOnce {
+		t.Fatalf("read_only should allow in-ws read, got %+v", resp)
+	}
+	if resp, _ := ro.CheckAndApprove(ctx, req, false, false, "/ws/a.txt"); resp.Decision != DecisionDeny {
+		t.Fatalf("read_only should deny write, got %+v", resp)
+	}
+	if resp, _ := ro.CheckAndApprove(ctx, req, true, true, "/etc/passwd"); resp.Decision != DecisionDeny {
+		t.Fatalf("read_only should deny out-of-ws read, got %+v", resp)
+	}
+
+	// ask caches allow_session for in-ws tool, but not across external directories
+	rec := &recordingApprover{resp: ApprovalResponse{Decision: DecisionAllowSession}}
+	ask := NewGate(ModeAsk, rec)
+	if resp, _ := ask.CheckAndApprove(ctx, req, false, false, "/ws/a.txt"); resp.Decision != DecisionAllowSession {
+		t.Fatalf("ask first write failed: %+v", resp)
+	}
+	if resp, _ := ask.CheckAndApprove(ctx, req, false, false, "/ws/b.txt"); resp.Decision != DecisionAllowSession {
+		t.Fatalf("ask second write failed: %+v", resp)
+	}
+	if rec.calls != 1 {
+		t.Fatalf("expected 1 approver call due to allow_session, got %d", rec.calls)
+	}
+
+	// Out-of-workspace still triggers approver for new external dir
+	if _, _ = ask.CheckAndApprove(ctx, req, false, true, "/ext1/a.txt"); rec.calls != 2 {
+		t.Fatalf("expected approver call for ext1, got %d", rec.calls)
+	}
+	if _, _ = ask.CheckAndApprove(ctx, req, false, true, "/ext1/b.txt"); rec.calls != 2 {
+		t.Fatalf("expected cached grant for ext1, got %d", rec.calls)
+	}
+	if _, _ = ask.CheckAndApprove(ctx, req, false, true, "/ext2/c.txt"); rec.calls != 3 {
+		t.Fatalf("expected fresh approver call for ext2, got %d", rec.calls)
+	}
+
+	// full_auto allows in-ws writes without prompt, still asks for out-of-ws
+	faRec := &recordingApprover{resp: ApprovalResponse{Decision: DecisionDeny, Reason: "no external"}}
+	fa := NewGate(ModeFullAuto, faRec)
+	if resp, _ := fa.CheckAndApprove(ctx, req, false, false, "/ws/a.txt"); resp.Decision != DecisionAllowOnce || faRec.calls != 0 {
+		t.Fatalf("full_auto should auto-allow in-ws write, got %+v calls=%d", resp, faRec.calls)
+	}
+	if resp, _ := fa.CheckAndApprove(ctx, req, false, true, "/ext/a.txt"); resp.Decision != DecisionDeny || faRec.calls != 1 {
+		t.Fatalf("full_auto should prompt out-of-ws, got %+v calls=%d", resp, faRec.calls)
+	}
+}

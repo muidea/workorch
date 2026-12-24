@@ -1,24 +1,12 @@
-/workorchd
-.workorch-data/
-/workspaces/
 /bin/
-/web/workorch-console/node_modules/
-/config/application.toml
-/dist
+/dist/
 /workorch
-/.workorch-data
-/.workorch-workspaces
-/.ci-artifacts
+/config/application.toml
+/.workorch-data/
+/.workorch-workspaces/
+/.ci-artifacts/
 /.validation-tmp-*/
-
-# Runtime/test data must not live under source packages.
-internal/modules/application/**/.workorch-data/
-internal/modules/application/**/.workorch-workspaces/
-internal/modules/application/**/workspaces/
-
-.workorch-e2e/
-scripts/__pycache__/
-scripts/**/__pycache__/
+/.claude/
 
 # Local validation reports and evidence indexes (normative docs and plans under docs/ are tracked).
 /docs/validation-reports/

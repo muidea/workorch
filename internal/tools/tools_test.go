@@ -1,0 +1,255 @@
+package tools
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/muidea/workorch/internal/permission"
+	"github.com/muidea/workorch/internal/session"
+)
+
+func TestRegistryUnknownToolSelfHeal(t *testing.T) {
+	reg := NewRegistry()
+	fence, _ := permission.NewPathFence(t.TempDir())
+	RegisterBuiltins(reg, fence, nil, nil, 10, nil, nil)
+	if len(reg.Names()) != 10 {
+		t.Fatalf("expected 10 builtin tools, got %d: %v", len(reg.Names()), reg.Names())
+	}
+	res := reg.Execute(context.Background(), "nonexistent", json.RawMessage(`{}`))
+	if !res.IsError || !strings.Contains(res.Output, "availableTools") || !strings.Contains(res.Output, "read_file") {
+		t.Fatalf("expected self-heal error with availableTools, got %+v", res)
+	}
+}
+
+func TestFileGlobGrepEditWriteAndDiff(t *testing.T) {
+	dir := t.TempDir()
+	fence, err := permission.NewPathFence(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	wf := NewWriteFileTool(fence, nil)
+	res, err := wf.Execute(ctx, json.RawMessage(`{"path":"sub/hello.txt","content":"line1\nhello world\nline3\n"}`))
+	if err != nil || res.IsError {
+		t.Fatalf("write_file failed: %+v err=%v", res, err)
+	}
+
+	rf := NewReadFileTool(fence, nil)
+	res, err = rf.Execute(ctx, json.RawMessage(`{"path":"sub/hello.txt","start_line":2,"end_line":2}`))
+	if err != nil || res.IsError || !strings.Contains(res.Output, "2: hello world") {
+		t.Fatalf("read_file failed: %+v err=%v", res, err)
+	}
+
+	gl := NewGlobTool(fence)
+	res, err = gl.Execute(ctx, json.RawMessage(`{"pattern":"**/*.txt"}`))
+	if err != nil || res.IsError || strings.TrimSpace(res.Output) != "sub/hello.txt" {
+		t.Fatalf("glob failed: %+v err=%v", res, err)
+	}
+
+	gr := NewGrepTool(fence)
+	res, err = gr.Execute(ctx, json.RawMessage(`{"pattern":"hello world","literal":true}`))
+	if err != nil || res.IsError || !strings.Contains(res.Output, "sub/hello.txt:2:hello world") {
+		t.Fatalf("grep failed: %+v err=%v", res, err)
+	}
+
+	ef := NewEditFileTool(fence, nil)
+	prev, err := ef.Preview(ctx, json.RawMessage(`{"path":"sub/hello.txt","old_string":"hello world","new_string":"hi workorch"}`))
+	if err != nil || !strings.Contains(prev.Diff, "-hello world") || !strings.Contains(prev.Diff, "+hi workorch") {
+		t.Fatalf("edit preview diff missing: %+v err=%v", prev, err)
+	}
+	res, err = ef.Execute(ctx, json.RawMessage(`{"path":"sub/hello.txt","old_string":"hello world","new_string":"hi workorch"}`))
+	if err != nil || res.IsError {
+		t.Fatalf("edit_file failed: %+v err=%v", res, err)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "sub/hello.txt"))
+	if !strings.Contains(string(data), "hi workorch") {
+		t.Fatalf("unexpected file content: %q", string(data))
+	}
+}
+
+func TestShellProcessGroupKillAndLogBuffer(t *testing.T) {
+	// LogBuffer head/tail truncation
+	lb := NewLogBuffer(100)
+	_, _ = lb.Write([]byte(strings.Repeat("A", 80)))
+	_, _ = lb.Write([]byte(strings.Repeat("B", 200)))
+	got := lb.String()
+	if !strings.Contains(got, "truncated") || !strings.HasPrefix(got, "AAAA") || !strings.HasSuffix(got, "BBBB") {
+		t.Fatalf("unexpected LogBuffer output: %q", got)
+	}
+
+	// Process group kill on cancel
+	dir := t.TempDir()
+	fence, _ := permission.NewPathFence(dir)
+	sh := NewShellTool(fence, nil, 30*time.Second)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	marker := filepath.Join(dir, "after_kill")
+	start := time.Now()
+	res, _ := sh.Execute(ctx, json.RawMessage(`{"command":"sleep 30 & sleep 30 && touch `+marker+`"}`))
+	elapsed := time.Since(start)
+	if !res.IsError || elapsed > 5*time.Second {
+		t.Fatalf("expected quick cancel error, got %+v in %v", res, elapsed)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("child process should have been killed")
+	}
+}
+
+func TestGitReadOnlyAndWebFetchSSRF(t *testing.T) {
+	dir := t.TempDir()
+	cmd := exec.Command("git", "init")
+	cmd.Dir = dir
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("git init failed: %v", err)
+	}
+	fence, _ := permission.NewPathFence(dir)
+	gt := NewGitTool(fence)
+	if !gt.IsReadOnly(json.RawMessage(`{"args":["status","-s"]}`)) {
+		t.Fatal("git status must be read-only")
+	}
+	if gt.IsReadOnly(json.RawMessage(`{"args":["commit","-m","x"]}`)) {
+		t.Fatal("git commit must not be read-only")
+	}
+	res, _ := gt.Execute(context.Background(), json.RawMessage(`{"args":["status"]}`))
+	if res.IsError {
+		t.Fatalf("git status failed: %+v", res)
+	}
+
+	wf := NewWebFetchTool()
+	for _, blocked := range []string{
+		"http://127.0.0.1:8080/secret",
+		"http://localhost/admin",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://10.0.0.1/",
+		"file:///etc/passwd",
+	} {
+		r, _ := wf.Execute(context.Background(), json.RawMessage(`{"url":"`+blocked+`"}`))
+		if !r.IsError {
+			t.Fatalf("expected SSRF block for %s, got %+v", blocked, r)
+		}
+	}
+}
+
+func TestTodoAndSubagentTools(t *testing.T) {
+	var saved []session.TodoItem
+	td := NewTodoTool(func(items []session.TodoItem) { saved = items })
+	res, _ := td.Execute(context.Background(), json.RawMessage(`{"todos":[{"id":"1","content":"a","status":"completed"}]}`))
+	if res.IsError || len(saved) != 1 || saved[0].Status != "completed" {
+		t.Fatalf("todo failed: res=%+v saved=%+v", res, saved)
+	}
+
+	sa := NewSubagentTool(func(_ context.Context, prompt string) (string, error) {
+		return "summary for: " + prompt, nil
+	})
+	res, _ = sa.Execute(context.Background(), json.RawMessage(`{"prompt":"find main"}`))
+	if res.IsError || res.Output != "summary for: find main" {
+		t.Fatalf("subagent failed: %+v", res)
+	}
+}
+
+type fakeFSDelegate struct {
+	files map[string]string
+	reads int
+}
+
+func (f *fakeFSDelegate) ReadTextFile(_ context.Context, absPath string, _, _ int) (string, bool, error) {
+	f.reads++
+	c, ok := f.files[absPath]
+	return c, ok, nil
+}
+
+func (f *fakeFSDelegate) WriteTextFile(_ context.Context, absPath string, content string) (bool, error) {
+	f.files[absPath] = content
+	return true, nil
+}
+
+func TestEditFilePrefersFSDelegateRead(t *testing.T) {
+	dir := t.TempDir()
+	fence, err := permission.NewPathFence(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	abs, _, err := fence.Resolve("buf.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Disk has stale content; editor delegate has unsaved buffer content.
+	if err := os.WriteFile(abs, []byte("disk stale\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	del := &fakeFSDelegate{files: map[string]string{abs: "editor unsaved\n"}}
+	ef := NewEditFileTool(fence, del)
+	prev, err := ef.Preview(context.Background(), json.RawMessage(`{"path":"buf.txt","old_string":"unsaved","new_string":"updated"}`))
+	if err != nil || !strings.Contains(prev.Diff, "-editor unsaved") || !strings.Contains(prev.Diff, "+editor updated") {
+		t.Fatalf("expected preview diff from FSDelegate buffer, got %+v err=%v", prev, err)
+	}
+	res, err := ef.Execute(context.Background(), json.RawMessage(`{"path":"buf.txt","old_string":"unsaved","new_string":"updated"}`))
+	if err != nil || res.IsError || del.files[abs] != "editor updated\n" || del.reads < 2 {
+		t.Fatalf("expected edit via FSDelegate read+write, got res=%+v files=%v reads=%d", res, del.files, del.reads)
+	}
+}
+
+func TestLogBufferIOCopyContract(t *testing.T) {
+	// Single write spanning headLimit must report full original length (no io.ErrShortWrite).
+	lb := NewLogBuffer(16 * 1024)
+	payload := bytes.Repeat([]byte("X"), 64*1024)
+	n, err := io.Copy(lb, bytes.NewReader(payload))
+	if err != nil || n != int64(len(payload)) {
+		t.Fatalf("io.Copy failed: n=%d want=%d err=%v", n, len(payload), err)
+	}
+	// Also test direct Write spanning headLimit exactly.
+	lb2 := NewLogBuffer(100)
+	chunk := bytes.Repeat([]byte("Y"), 120)
+	wn, werr := lb2.Write(chunk)
+	if werr != nil || wn != len(chunk) {
+		t.Fatalf("Write short count: n=%d want=%d err=%v", wn, len(chunk), werr)
+	}
+}
+
+func TestWebFetchBlocksRedirectToLoopback(t *testing.T) {
+	// Even if a redirect response points to 127.0.0.1, CheckRedirect must block it.
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte("secret"))
+	}))
+	defer target.Close()
+
+	wf := NewWebFetchTool()
+	req, err := http.NewRequest(http.MethodGet, target.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wf.client.CheckRedirect(req, []*http.Request{req}); err == nil {
+		t.Fatal("expected CheckRedirect to block redirect to loopback")
+	}
+}
+
+func TestReadFileFSDelegateSlicedLines(t *testing.T) {
+	dir := t.TempDir()
+	fence, err := permission.NewPathFence(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	abs, _, _ := fence.Resolve("big.go")
+	del := &fakeFSDelegate{files: map[string]string{abs: "line fifty\nline fifty-one\nline fifty-two"}}
+	rf := NewReadFileTool(fence, del)
+	res, err := rf.Execute(context.Background(), json.RawMessage(`{"path":"big.go","start_line":50,"end_line":52}`))
+	if err != nil || res.IsError {
+		t.Fatalf("read_file failed: %+v err=%v", res, err)
+	}
+	if !strings.Contains(res.Output, "50: line fifty") || !strings.Contains(res.Output, "52: line fifty-two") {
+		t.Fatalf("expected sliced lines numbered 50..52, got %q", res.Output)
+	}
+}

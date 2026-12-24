@@ -1,0 +1,126 @@
+package llm
+
+import (
+	"context"
+	"encoding/json"
+)
+
+// Role identifies the speaker of a Message.
+type Role string
+
+const (
+	RoleSystem    Role = "system"
+	RoleUser      Role = "user"
+	RoleAssistant Role = "assistant"
+	RoleTool      Role = "tool"
+)
+
+// ContentBlock represents one structured unit within a Message.
+type ContentBlock struct {
+	Type       string `json:"type"` // "text" | "thinking" | "tool_use" | "tool_result"
+	Text       string `json:"text,omitempty"`
+	Signature  string `json:"signature,omitempty"` // Anthropic thinking signature
+	ToolCallID string `json:"tool_call_id,omitempty"`
+	ToolName   string `json:"tool_name,omitempty"`
+	Arguments  string `json:"arguments,omitempty"` // raw JSON
+	IsError    bool   `json:"is_error,omitempty"`
+}
+
+// Message is the provider-agnostic conversation message.
+type Message struct {
+	Role    Role           `json:"role"`
+	Content []ContentBlock `json:"content"`
+}
+
+// TextMessage constructs a simple single-text-block Message.
+func TextMessage(role Role, text string) Message {
+	return Message{
+		Role:    role,
+		Content: []ContentBlock{{Type: "text", Text: text}},
+	}
+}
+
+// PlainText concatenates all text blocks in a Message.
+func (m Message) PlainText() string {
+	var out string
+	for _, b := range m.Content {
+		if b.Type == "text" {
+			out += b.Text
+		}
+	}
+	return out
+}
+
+// ToolUses returns all tool_use blocks in order.
+func (m Message) ToolUses() []ContentBlock {
+	var out []ContentBlock
+	for _, b := range m.Content {
+		if b.Type == "tool_use" {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// Usage tracks token counts including provider-reported prompt cache hits.
+type Usage struct {
+	InputTokens       int `json:"input_tokens"`
+	CachedInputTokens int `json:"cached_input_tokens"`
+	OutputTokens      int `json:"output_tokens"`
+}
+
+// Add accumulates another Usage into u.
+func (u *Usage) Add(other Usage) {
+	u.InputTokens += other.InputTokens
+	u.CachedInputTokens += other.CachedInputTokens
+	u.OutputTokens += other.OutputTokens
+}
+
+// StreamChunk delivers incremental streaming deltas from a Provider.
+type StreamChunk struct {
+	TextDelta     string
+	ThinkingDelta string
+	ToolCallDelta *ContentBlock // complete or incremental tool_use
+	Usage         *Usage
+	StopReason    string // "end_turn" | "tool_use" | "max_tokens"
+}
+
+// ToolSpec describes a tool schema sent to the LLM.
+type ToolSpec struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Parameters  map[string]any `json:"parameters"`
+}
+
+// ChatRequest is the normalized streaming request payload.
+type ChatRequest struct {
+	Model           string
+	SystemPrompt    string
+	Messages        []Message
+	Tools           []ToolSpec
+	MaxTokens       int
+	Temperature     *float64
+	ReasoningEffort string
+	PromptCacheKey  string
+}
+
+// Provider streams assistant completions from a single LLM backend.
+type Provider interface {
+	Name() string
+	ContextWindow() int
+	// Stream handles 429/5xx/SSE-drop exponential backoff retries (<=3 retries, 1s->3s->8s, <=60s budget).
+	Stream(ctx context.Context, req ChatRequest, onChunk func(StreamChunk) error) (*Message, Usage, error)
+}
+
+// MarshalJSONRaw returns raw JSON string or "{}" when empty.
+func marshalRawOrEmpty(s string) json.RawMessage {
+	if s == "" {
+		return json.RawMessage("{}")
+	}
+	raw := json.RawMessage(s)
+	if json.Valid(raw) {
+		return raw
+	}
+	b, _ := json.Marshal(map[string]string{"_raw": s})
+	return b
+}

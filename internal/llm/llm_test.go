@@ -1,0 +1,312 @@
+package llm
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestOpenAIChatStreamToolCallsAndCacheUsage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"plan \"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hi \"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\"}}]}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"a.go\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":42,\"prompt_tokens_details\":{\"cached_tokens\":800}}}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	p := NewOpenAIChatProvider("openai", srv.URL, "k", "m", 128000, 1024, 5*time.Second)
+	var text, think strings.Builder
+	msg, usage, err := p.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "go")}}, func(c StreamChunk) error {
+		text.WriteString(c.TextDelta)
+		think.WriteString(c.ThinkingDelta)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if think.String() != "plan " || text.String() != "hi " {
+		t.Fatalf("unexpected deltas think=%q text=%q", think.String(), text.String())
+	}
+	if usage.InputTokens != 1000 || usage.CachedInputTokens != 800 || usage.OutputTokens != 42 {
+		t.Fatalf("unexpected usage: %+v", usage)
+	}
+	uses := msg.ToolUses()
+	if len(uses) != 1 || uses[0].ToolCallID != "call_1" || uses[0].ToolName != "read_file" || uses[0].Arguments != `{"path":"a.go"}` {
+		t.Fatalf("unexpected tool uses: %+v", uses)
+	}
+}
+
+func TestOpenAIResponsesStream(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"think\"}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"response.output_item.added\",\"item\":{\"id\":\"fc1\",\"type\":\"function_call\",\"call_id\":\"c1\",\"name\":\"glob\"}}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc1\",\"delta\":\"{\\\"pattern\\\":\\\"*.go\\\"}\"}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":500,\"output_tokens\":20,\"input_tokens_details\":{\"cached_tokens\":300}}}}\n\n")
+	}))
+	defer srv.Close()
+
+	p := NewOpenAIResponsesProvider("openai-responses", srv.URL, "k", "m", 128000, 1024, 5*time.Second)
+	msg, usage, err := p.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "go")}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if usage.CachedInputTokens != 300 || msg.PlainText() != "ok" || len(msg.ToolUses()) != 1 {
+		t.Fatalf("unexpected responses result: msg=%+v usage=%+v", msg, usage)
+	}
+}
+
+func TestAnthropicStreamAndCache(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":100,\"cache_read_input_tokens\":900,\"output_tokens\":1}}}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\"}}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hello\"}}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"tu_1\",\"name\":\"grep\"}}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"pattern\\\":\\\"foo\\\"}\"}}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":55}}\n\n")
+	}))
+	defer srv.Close()
+
+	p := NewAnthropicProvider("anthropic", srv.URL, "k", "claude", 200000, 1024, 5*time.Second)
+	msg, usage, err := p.Stream(context.Background(), ChatRequest{SystemPrompt: "sys", Messages: []Message{TextMessage(RoleUser, "go")}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if usage.InputTokens != 1000 || usage.CachedInputTokens != 900 || usage.OutputTokens != 55 {
+		t.Fatalf("unexpected usage: %+v", usage)
+	}
+	if msg.PlainText() != "hello" || len(msg.ToolUses()) != 1 {
+		t.Fatalf("unexpected message: %+v", msg)
+	}
+}
+
+func TestGeminiStream(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"done\"},{\"functionCall\":{\"name\":\"glob\",\"args\":{\"pattern\":\"*\"}}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":400,\"cachedContentTokenCount\":200,\"candidatesTokenCount\":10}}\n\n")
+	}))
+	defer srv.Close()
+
+	p := NewGeminiProvider("gemini", srv.URL, "k", "gemini-2.5", 1000000, 1024, 5*time.Second)
+	msg, usage, err := p.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "go")}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if usage.CachedInputTokens != 200 || msg.PlainText() != "done" || len(msg.ToolUses()) != 1 {
+		t.Fatalf("unexpected gemini result: msg=%+v usage=%+v", msg, usage)
+	}
+}
+
+func TestRetryAndDiagnosticStore(t *testing.T) {
+	diagDir := t.TempDir()
+	orig := DiagnosticDir
+	DiagnosticDir = func() string { return diagDir }
+	defer func() { DiagnosticDir = orig }()
+
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := attempts.Add(1)
+		if n <= 2 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			fmt.Fprint(w, `{"error":{"message":"rate limited"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"recovered\"},\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	p := NewOpenAIChatProvider("openai", srv.URL, "k", "m", 128000, 1024, 5*time.Second)
+	p.retry = RetryPolicy{Backoffs: []time.Duration{5 * time.Millisecond, 5 * time.Millisecond, 5 * time.Millisecond}, Budget: time.Second}
+	msg, _, err := p.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "go")}}, nil)
+	if err != nil {
+		t.Fatalf("expected retry recovery, got %v", err)
+	}
+	if msg.PlainText() != "recovered" || attempts.Load() != 3 {
+		t.Fatalf("unexpected retry outcome: text=%q attempts=%d", msg.PlainText(), attempts.Load())
+	}
+
+	// Non-retryable 400 returns immediately and writes 0600 diagnostic file.
+	srv400 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprint(w, `{"error":{"message":"bad request payload"}}`)
+	}))
+	defer srv400.Close()
+	p400 := NewOpenAIChatProvider("openai", srv400.URL, "k", "m", 128000, 1024, 5*time.Second)
+	p400.retry = RetryPolicy{Backoffs: []time.Duration{5 * time.Millisecond}, Budget: time.Second}
+	_, _, err = p400.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "go")}}, nil)
+	var httpErr *HTTPStatusError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != 400 || httpErr.DiagnosticPath == "" {
+		t.Fatalf("expected HTTPStatusError 400 with diagnostic path, got %v", err)
+	}
+	info, statErr := os.Stat(httpErr.DiagnosticPath)
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("expected diagnostic perm 0600, got %o", perm)
+	}
+}
+
+func TestStreamIdleTimeoutAndActiveHeartbeat(t *testing.T) {
+	// Active stream sending chunks every 40ms with a 120ms idle timeout must complete
+	// even though total duration (>160ms) exceeds idleTimeout.
+	slowOK := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fl, _ := w.(http.Flusher)
+		w.Header().Set("Content-Type", "text/event-stream")
+		for i := 0; i < 4; i++ {
+			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":\"%d\"}}]}\n\n", i)
+			if fl != nil {
+				fl.Flush()
+			}
+			time.Sleep(45 * time.Millisecond)
+		}
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer slowOK.Close()
+
+	pOK := NewOpenAIChatProvider("openai", slowOK.URL, "k", "m", 128000, 1024, 120*time.Millisecond)
+	pOK.retry = RetryPolicy{Backoffs: []time.Duration{5 * time.Millisecond}, Budget: time.Second}
+	msg, _, err := pOK.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "go")}}, nil)
+	if err != nil || msg.PlainText() != "0123" {
+		t.Fatalf("active stream should not idle-timeout: msg=%+v err=%v", msg, err)
+	}
+
+	// Stalled stream must trigger StreamDropError with idle timeout.
+	stalled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fl, _ := w.(http.Flusher)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"part\"}}]}\n\n")
+		if fl != nil {
+			fl.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	defer stalled.Close()
+
+	pStall := NewOpenAIChatProvider("openai", stalled.URL, "k", "m", 128000, 1024, 80*time.Millisecond)
+	pStall.retry = RetryPolicy{Backoffs: []time.Duration{5 * time.Millisecond}, Budget: 500 * time.Millisecond}
+	_, _, err = pStall.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "go")}}, nil)
+	var dropErr *StreamDropError
+	if !errors.As(err, &dropErr) || !errors.Is(dropErr, errStreamIdleTimeout) {
+		t.Fatalf("expected StreamDropError(errStreamIdleTimeout), got %v", err)
+	}
+}
+
+func TestAnthropicThinkingSignatureRoundTrip(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\"}}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"hmm\"}}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig_abc\"}}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\"}}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":5}}\n\n")
+	}))
+	defer srv.Close()
+
+	p := NewAnthropicProvider("anthropic", srv.URL, "k", "claude", 200000, 1024, 5*time.Second)
+	msg, _, err := p.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "hi")}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.Content) != 2 || msg.Content[0].Type != "thinking" || msg.Content[0].Signature != "sig_abc" {
+		t.Fatalf("expected thinking signature captured, got %+v", msg.Content)
+	}
+
+	// Verify buildPayload keeps signed thinking and drops unsigned thinking.
+	raw, _, err := p.buildPayload(ChatRequest{
+		Messages: []Message{
+			{Role: RoleAssistant, Content: []ContentBlock{
+				{Type: "thinking", Text: "unsigned"},
+				{Type: "thinking", Text: "signed", Signature: "sig_xyz"},
+				{Type: "text", Text: "done"},
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(raw)
+	if strings.Contains(body, `"unsigned"`) || !strings.Contains(body, `"sig_xyz"`) {
+		t.Fatalf("unexpected anthropic payload: %s", body)
+	}
+}
+
+func TestNoRetryAfterPartialDeltaAndEmptyEOFRetries(t *testing.T) {
+	// 1. After emitting a text delta, a stream error must NOT retry.
+	var partialAttempts atomic.Int32
+	srvPartial := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		partialAttempts.Add(1)
+		fl, _ := w.(http.Flusher)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"half \"}}]}\n\n")
+		if fl != nil {
+			fl.Flush()
+		}
+		fmt.Fprint(w, "data: {bad json\n\n")
+	}))
+	defer srvPartial.Close()
+
+	p := NewOpenAIChatProvider("openai", srvPartial.URL, "k", "m", 128000, 1024, 5*time.Second)
+	p.retry = RetryPolicy{Backoffs: []time.Duration{5 * time.Millisecond, 5 * time.Millisecond}, Budget: time.Second}
+	_, _, err := p.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "go")}}, func(StreamChunk) error { return nil })
+	if err == nil || partialAttempts.Load() != 1 {
+		t.Fatalf("expected single attempt when drop happens after delta, attempts=%d err=%v", partialAttempts.Load(), err)
+	}
+
+	// 2. Empty 200 EOF on Anthropic retries and recovers.
+	var emptyAnthropicAttempts atomic.Int32
+	srvAnt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		if emptyAnthropicAttempts.Add(1) == 1 {
+			return
+		}
+		fmt.Fprint(w, "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\"}}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n")
+	}))
+	defer srvAnt.Close()
+
+	pa := NewAnthropicProvider("anthropic", srvAnt.URL, "k", "claude", 200000, 1024, 5*time.Second)
+	pa.retry = RetryPolicy{Backoffs: []time.Duration{5 * time.Millisecond}, Budget: time.Second}
+	msg, _, err := pa.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "go")}}, nil)
+	if err != nil || msg.PlainText() != "ok" || emptyAnthropicAttempts.Load() != 2 {
+		t.Fatalf("expected anthropic empty EOF retry recovery, attempts=%d msg=%+v err=%v", emptyAnthropicAttempts.Load(), msg, err)
+	}
+
+	// 3. Empty 200 EOF on Gemini retries and recovers.
+	var emptyGemAttempts atomic.Int32
+	srvGem := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		if emptyGemAttempts.Add(1) == 1 {
+			return
+		}
+		fmt.Fprint(w, "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"gem-ok\"}]},\"finishReason\":\"STOP\"}]}\n\n")
+	}))
+	defer srvGem.Close()
+
+	pg := NewGeminiProvider("gemini", srvGem.URL, "k", "gemini", 1000000, 1024, 5*time.Second)
+	pg.retry = RetryPolicy{Backoffs: []time.Duration{5 * time.Millisecond}, Budget: time.Second}
+	msg, _, err = pg.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "go")}}, nil)
+	if err != nil || msg.PlainText() != "gem-ok" || emptyGemAttempts.Load() != 2 {
+		t.Fatalf("expected gemini empty EOF retry recovery, attempts=%d msg=%+v err=%v", emptyGemAttempts.Load(), msg, err)
+	}
+}
