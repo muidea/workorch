@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -24,8 +25,10 @@ func TestStoreAppendReplayCompactAndPerms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("expected 0600 session file, got %o", perm)
+	if runtime.GOOS != "windows" {
+		if perm := info.Mode().Perm(); perm != 0o600 {
+			t.Fatalf("expected 0600 session file, got %o", perm)
+		}
 	}
 	_ = sess.Append(RecordMessage, llm.TextMessage(llm.RoleUser, "first"))
 	_ = sess.Append(RecordMessage, llm.TextMessage(llm.RoleAssistant, "second"))
@@ -167,7 +170,7 @@ func TestStoreNewLazyDefersDiskCreationUntilFirstAppend(t *testing.T) {
 		t.Fatal("expected Persisted() == true after first append")
 	}
 	info, err := os.Stat(active.Path)
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Fatalf("expected 0600 session file after first append, info=%v err=%v", info, err)
 	}
 	_ = active.Close()

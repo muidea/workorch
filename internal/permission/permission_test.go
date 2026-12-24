@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -29,6 +30,9 @@ func TestPathFencePreventsSymlinkEscape(t *testing.T) {
 	}
 	escapeLink := filepath.Join(ws, "escape")
 	if err := os.Symlink(outside, escapeLink); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink creation requires elevated privilege on Windows: %v", err)
+		}
 		t.Fatal(err)
 	}
 

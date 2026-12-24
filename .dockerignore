@@ -9,5 +9,6 @@ bin
 dist
 docs
 config/application.toml
+workorch-export-*.md
 README.md
 Makefile

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -52,9 +53,11 @@ func newDoctorCmd(f *cliFlags) *cobra.Command {
 				fmt.Fprintf(out, "[OK]   config: defaults (no config.toml found)\n")
 			} else {
 				fmt.Fprintf(out, "[OK]   config: %s\n", strings.Join(cfg.LoadedFrom, ", "))
-				for _, p := range cfg.LoadedFrom {
-					if st, serr := os.Stat(p); serr == nil && st.Mode().Perm()&0o077 != 0 {
-						fmt.Fprintf(out, "[WARN] config permissions: %s is %04o (recommend 0600)\n", p, st.Mode().Perm())
+				if runtime.GOOS != "windows" {
+					for _, p := range cfg.LoadedFrom {
+						if st, serr := os.Stat(p); serr == nil && st.Mode().Perm()&0o077 != 0 {
+							fmt.Fprintf(out, "[WARN] config permissions: %s is %04o (recommend 0600)\n", p, st.Mode().Perm())
+						}
 					}
 				}
 			}
@@ -126,13 +129,17 @@ func newDoctorCmd(f *cliFlags) *cobra.Command {
 			display := os.Getenv("DISPLAY")
 			wayland := os.Getenv("WAYLAND_DISPLAY")
 			var foundTools []string
-			for _, bin := range []string{"wl-copy", "wl-paste", "xclip", "xsel", "pbcopy", "pbpaste"} {
+			probeTools := []string{"wl-copy", "wl-paste", "xclip", "xsel", "pbcopy", "pbpaste"}
+			if runtime.GOOS == "windows" {
+				probeTools = []string{"pwsh", "powershell"}
+			}
+			for _, bin := range probeTools {
 				if _, lErr := exec.LookPath(bin); lErr == nil {
 					foundTools = append(foundTools, bin)
 				}
 			}
 			gtkOK := false
-			if display != "" || wayland != "" {
+			if runtime.GOOS != "windows" && (display != "" || wayland != "") {
 				py := "/usr/bin/python3"
 				if _, sErr := os.Stat(py); sErr != nil {
 					py, _ = exec.LookPath("python3")
@@ -147,11 +154,20 @@ func newDoctorCmd(f *cliFlags) *cobra.Command {
 				}
 			}
 			clipTag := "[OK]  "
-			clipDetail := fmt.Sprintf("tools=[%s] DISPLAY=%q WAYLAND_DISPLAY=%q gtk3Fallback=%v osc52=enabled",
-				strings.Join(foundTools, ","), display, wayland, gtkOK)
+			var clipDetail string
+			if runtime.GOOS == "windows" {
+				clipDetail = fmt.Sprintf("tools=[%s] osc52=enabled", strings.Join(foundTools, ","))
+			} else {
+				clipDetail = fmt.Sprintf("tools=[%s] DISPLAY=%q WAYLAND_DISPLAY=%q gtk3Fallback=%v osc52=enabled",
+					strings.Join(foundTools, ","), display, wayland, gtkOK)
+			}
 			if len(foundTools) == 0 && !gtkOK {
 				clipTag = "[WARN]"
-				clipDetail += " (install wl-clipboard/xclip/xsel for local paste)"
+				if runtime.GOOS == "windows" {
+					clipDetail += " (PowerShell not found in PATH)"
+				} else {
+					clipDetail += " (install wl-clipboard/xclip/xsel for local paste)"
+				}
 			}
 			fmt.Fprintf(out, "%s clipboard: %s\n", clipTag, clipDetail)
 			return nil

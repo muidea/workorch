@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"runtime"
 	"time"
 
 	"github.com/muidea/workorch/internal/agent"
@@ -273,17 +274,25 @@ func NewClientTerminalDelegate(tr *Transport, sessionID string, caps ClientCapab
 	return &ClientTerminalDelegate{transport: tr, sessionID: sessionID, enabled: true}
 }
 
+func acpTerminalShell(command string) (string, []string) {
+	if runtime.GOOS == "windows" {
+		return "powershell", []string{"-NoProfile", "-Command", command}
+	}
+	return "bash", []string{"-c", command}
+}
+
 func (d *ClientTerminalDelegate) RunCommand(ctx context.Context, command, cwd string) (string, int, bool, error) {
 	if d == nil || !d.enabled {
 		return "", 0, false, nil
 	}
+	shName, shArgs := acpTerminalShell(command)
 	var createRes struct {
 		TerminalID string `json:"terminalId"`
 	}
 	err := d.transport.Call(ctx, "terminal/create", map[string]any{
 		"sessionId":       d.sessionID,
-		"command":         "bash",
-		"args":            []string{"-c", command},
+		"command":         shName,
+		"args":            shArgs,
 		"cwd":             cwd,
 		"outputByteLimit": tools.MaxOutputBytes,
 	}, &createRes)

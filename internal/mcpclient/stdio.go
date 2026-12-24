@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 )
 
 type stdioClient struct {
@@ -31,7 +30,7 @@ func dialStdio(ctx context.Context, cfg ServerConfig) (*stdioClient, error) {
 		return nil, fmt.Errorf("mcp stdio server %q missing command", cfg.Name)
 	}
 	cmd := exec.Command(cfg.Command, cfg.Args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	configureMCPProcess(cmd)
 	if len(cfg.Env) > 0 {
 		env := os.Environ()
 		for k, v := range cfg.Env {
@@ -182,7 +181,7 @@ func (c *stdioClient) CloseLocked() error {
 	}
 	_ = c.stdin.Close()
 	if c.cmd != nil && c.cmd.Process != nil {
-		_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
+		killMCPProcess(c.cmd)
 		_ = c.cmd.Wait()
 	}
 	return nil

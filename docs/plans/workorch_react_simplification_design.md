@@ -178,7 +178,7 @@ type Approver interface {
 
 ### 4.4 `internal/session`：Append-Only JSONL 与 Git Checkpoint
 
-落盘路径 `~/.workorch/sessions/<workspace_hash>/<session_id>.jsonl`（权限 `0600`），每行一个带类型标签的 JSON 记录：
+落盘路径 `~/.workorch/sessions/<workspace_hash>/<session_id>.jsonl`（权限 `0600`），通过 `Store.NewLazy` **惰性创建**——启动、`session/new` 或 `/new` 未写入任何对话记录前不创建目录与空文件，首次 `Append` 时才落盘并先写入 `meta` 记录。每行一个带类型标签的 JSON 记录：
 
 ```go
 type RecordType string // "meta" | "message" | "todo" | "checkpoint" | "trace" | "compact"

@@ -20,7 +20,18 @@ import (
 	"github.com/muidea/workorch/internal/tui"
 )
 
-var version = "2.0.0-react"
+var (
+	version   = "0.1.0"
+	commit    = "none"
+	buildDate = "unknown"
+)
+
+func formatVersionString() string {
+	if commit == "" || commit == "none" {
+		return fmt.Sprintf("workorch %s", version)
+	}
+	return fmt.Sprintf("workorch %s (%s, %s)", version, commit, buildDate)
+}
 
 type cliFlags struct {
 	prompt     string
@@ -53,7 +64,7 @@ func newRootCmd() *cobra.Command {
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if f.showVer {
-				fmt.Fprintf(cmd.OutOrStdout(), "workorch %s\n", version)
+				fmt.Fprintf(cmd.OutOrStdout(), "%s\n", formatVersionString())
 				return nil
 			}
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/muidea/workorch/internal/permission"
@@ -30,7 +29,7 @@ func NewShellTool(fence *permission.PathFence, delegate TerminalDelegate, timeou
 
 func (t *ShellTool) Name() string { return "shell" }
 func (t *ShellTool) Description() string {
-	return "Execute a shell command in the workspace using bash -c with process-group termination on timeout/cancel."
+	return "Execute a shell command in the workspace (bash -c on Unix, PowerShell/cmd on Windows) with process-tree termination on timeout/cancel."
 }
 func (t *ShellTool) JSONSchema() map[string]any {
 	return map[string]any{
@@ -96,7 +95,8 @@ func (t *ShellTool) Execute(ctx context.Context, args json.RawMessage) (ToolResu
 		}
 	}
 
-	output, exitCode, timedOut, err := runProcessGroup(runCtx, t.fence.Root(), "bash", "-c", a.Command)
+	shName, shArgs := defaultShellCommand(a.Command)
+	output, exitCode, timedOut, err := runProcessGroup(runCtx, t.fence.Root(), shName, shArgs...)
 	if timedOut {
 		return errorResult("command timed out or cancelled\n%s", output), nil
 	}
@@ -109,7 +109,7 @@ func (t *ShellTool) Execute(ctx context.Context, args json.RawMessage) (ToolResu
 	return ToolResult{Output: output}, nil
 }
 
-// RunShellCommand executes command via bash -c in its own process group with a timeout.
+// RunShellCommand executes command in its own process group/tree with a timeout.
 // It is shared by the LLM shell tool and TUI local !<cmd> execution.
 func RunShellCommand(ctx context.Context, dir, command string, timeout time.Duration) (output string, exitCode int, cancelled bool, err error) {
 	if timeout <= 0 {
@@ -117,15 +117,16 @@ func RunShellCommand(ctx context.Context, dir, command string, timeout time.Dura
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return runProcessGroup(runCtx, dir, "bash", "-c", command)
+	shName, shArgs := defaultShellCommand(command)
+	return runProcessGroup(runCtx, dir, shName, shArgs...)
 }
 
-// runProcessGroup launches name args... in its own process group (Setpgid: true)
-// and kills the entire group with SIGKILL if ctx is cancelled.
+// runProcessGroup launches name args... in its own process group/tree
+// and terminates the entire tree if ctx is cancelled.
 func runProcessGroup(ctx context.Context, dir, name string, args ...string) (output string, exitCode int, cancelled bool, err error) {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	configureProcessGroup(cmd)
 	buf := NewLogBuffer(MaxOutputBytes)
 	cmd.Stdout = buf
 	cmd.Stderr = buf
@@ -133,7 +134,6 @@ func runProcessGroup(ctx context.Context, dir, name string, args ...string) (out
 	if err := cmd.Start(); err != nil {
 		return err.Error(), -1, false, err
 	}
-	pgid := cmd.Process.Pid
 	waitCh := make(chan error, 1)
 	go func() {
 		waitCh <- cmd.Wait()
@@ -150,7 +150,7 @@ func runProcessGroup(ctx context.Context, dir, name string, args ...string) (out
 		}
 		return buf.String(), 0, false, nil
 	case <-ctx.Done():
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		killProcessGroup(cmd)
 		<-waitCh
 		return buf.String(), -1, true, ctx.Err()
 	}

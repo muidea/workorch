@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes to WorkOrch are documented in this file.
+
+## [v0.1.0] - 2026-12-24
+
+First public preview release of the pure-Go single-binary ReAct coding agent.
+
+### Added
+- **Single-binary pure-Go core** (`Go 1.26.x`, `CGO_ENABLED=0`, zero Node/frontend) with three shared entry modes: interactive TUI (`workorch`), headless single-turn (`workorch -p`), and standard ACP v1 stdio server (`workorch --acp`).
+- **Synchronous ReAct engine** (`internal/agent`): `Plan`/`Build` modes, `errgroup`-parallel read-only tool calls preserving order, serial write/shell calls through the Permission Gate, 80% auto-compaction preserving KV-cache prefix, read-only `subagent`, and KV-cache-stable system prompts.
+- **Streaming LLM providers** (`internal/llm`): OpenAI Chat, OpenAI Responses, Anthropic, and Gemini with bounded exponential backoff retries and `0600` HTTP error diagnostics.
+- **Tools & MCP** (`internal/tools`, `internal/mcpclient`): 10 builtin atomic tools (`read_file`, `glob`, `grep`, `edit_file`, `write_file`, `shell` with `Setpgid` + `LogBuffer`, `git`, SSRF-safe `web_fetch`, `update_todo_list`, `subagent`), dynamic `mcp_<server>_<tool>` bridge over stdio/HTTP/SSE, and optional ACP client FS/Terminal delegation.
+- **Permission & Session safety** (`internal/permission`, `internal/session`): `read_only`/`ask`/`full_auto` Gate with symlink-safe `PathFence`, `0600` append-only JSONL sessions lazily persisted via `NewLazy` on first record (no empty files on idle startup), and non-invasive Git `write-tree` checkpoints for `/undo`.
+- **Interactive TUI & CLI** (`internal/tui`, `cmd/workorch`): responsive transparent-theme TUI, inline `y/a/n/r` approval overlay, `Ctrl+P` permission picker, non-blocking queued input while running, mouse drag selection / `Ctrl+Y` copy / `Ctrl+V` & right-click paste (native tools + GTK3 read fallback + OSC 52), slash commands (`/plan`, `/build`, `/perm`, `/model`, `/effort`, `/compact`, `/undo`, `/diff`, `/trace`, `/status`, `/skills`, `/mcp`, `/export`, `/init`, `/new`, `/sessions`, `/clear`, `/help`, `/exit`), local `!<cmd>`, plus `workorch doctor` and `workorch sessions [list|delete <id>]`.
+- **Standard ACP v1 server** (`internal/acp`): `initialize` (`authMethods: []`, object-typed `sessionCapabilities`), `session/{new,load,resume,list,close,set_mode,set_config_option,prompt,cancel}`, `available_commands_update` (ordered after session response), full `session/load` history replay, `text`/`resource`/`resource_link` prompt blocks, structured `oldText`/`newText` diffs, `fs/*` & `terminal/*` delegation without silent fallback on client errors, and cancel-safe tool batching.
+- **Cross-platform & Windows support**: split Unix (`Setpgid`/`SIGKILL`) and Windows (`CREATE_NEW_PROCESS_GROUP`/`taskkill /T /F`) process-tree management in `internal/tools` and `internal/mcpclient`, Windows PowerShell/`cmd` shell execution, UTF-8 PowerShell clipboard commands, Windows-aware `workorch doctor`, and ACP `terminal/create` shell selection.
+- **Release & install tooling**: ldflags version injection (`--version`), multi-platform `make release` (`linux/darwin/windows × amd64/arm64` + `SHA256SUMS`), GitHub Actions `release.yml` & `windows-ci`, MIT `LICENSE`, and one-click install/upgrade scripts (`scripts/install.sh` & `scripts/install.ps1`).

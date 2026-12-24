@@ -21,9 +21,16 @@ maxTokens = 16384
 timeoutSeconds = 180
 # reasoningEffort = "medium"
 
-# Optional static MCP servers
+# Optional static MCP servers (stdio / http / sse)
 # [[mcpServers]]
-# name = "example"
+# name = "filesystem"
 # transport = "stdio"
 # command = "npx"
 # args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
+#
+# [[mcpServers]]
+# name = "remote"
+# transport = "http"
+# url = "https://mcp.example.com/mcp"
+# [mcpServers.headers]
+# Authorization = "Bearer <token>"

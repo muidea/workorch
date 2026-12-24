@@ -16,6 +16,15 @@ jobs:
           go-version: '1.26.x'
           cache: true
 
+      - name: Verify go.mod tidiness
+        run: go mod tidy -diff
+
+      - name: Verify validation-reports not tracked
+        run: test -z "$(git ls-files -- docs/validation-reports)"
+
+      - name: Verify install script syntax
+        run: bash -n scripts/install.sh
+
       - name: Format check
         run: make fmt-check
 
@@ -30,3 +39,27 @@ jobs:
 
       - name: Smoke check
         run: ./bin/workorch --version
+
+      - name: Verify Windows cross-compilation
+        run: |
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./...
+          CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build ./...
+
+  windows-ci:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: true
+
+      - name: Test on Windows
+        run: go test -count=1 ./...
+
+      - name: Build Windows binary
+        run: |
+          $env:CGO_ENABLED = "0"
+          go build -o workorch.exe ./cmd/workorch
+          .\workorch.exe --version

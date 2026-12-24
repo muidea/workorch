@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -1568,7 +1569,7 @@ func TestTUIBatch2Commands(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read exported file failed: %v", err)
 	}
-	if st, serr := os.Stat(exportPath); serr != nil || st.Mode().Perm() != 0o600 {
+	if st, serr := os.Stat(exportPath); serr != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0o600) {
 		t.Fatalf("expected 0600 export file, stat=%v err=%v", st, serr)
 	}
 	for _, want := range []string{"# WorkOrch Session Export", "export question", "export answer", "### Tool: `read_file`", "package a"} {

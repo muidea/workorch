@@ -9,29 +9,82 @@ WorkOrch 是一个轻量、通用、纯 Go 单二进制（零 CGo、零前端构
 ## 架构概览
 
 ```text
-cmd/workorch/          # 单二进制入口（默认 TUI / -p 无头 / --acp）
+cmd/workorch/          # 单二进制入口（默认 TUI / -p 无头 / --acp / doctor / sessions）
 internal/
 ├── agent/             # 同步 ReAct Loop、Plan/Build、并发只读工具、上下文压缩、Subagent、9 种 EventSink 事件
 ├── llm/               # OpenAI Chat/Responses、Anthropic、Gemini 流式 Provider + 退避重试 + 0600 错误诊断
 ├── tools/             # ToolRegistry + 10 个内置原子工具 + 动态 MCP 工具桥接
 ├── permission/        # read_only / ask / full_auto + symlink 安全的 cwd 路径围栏 + Approver 接口
-├── session/           # Append-Only JSONL (~/.workorch/sessions/<ws_hash>/<id>.jsonl) + Git Checkpoint (/undo)
+├── session/           # 惰性创建 Append-Only JSONL (~/.workorch/sessions/<ws_hash>/<id>.jsonl) + Git Checkpoint (/undo)
 ├── config/            # 唯一当前 config.toml / 环境变量配置加载、AGENTS.md/CLAUDE.md 与 Skills 发现（rules.go）
 ├── mcpclient/         # 会话级 stdio / HTTP / SSE MCP Client Manager
 ├── tui/               # Charm TUI（行内 y/a/n 审批、Diff 预览、Todo、斜杠命令、视图复制与剪贴板粘贴）
 └── acp/               # ACP v1（newline-delimited JSON-RPC 2.0 over stdio）
+scripts/
+├── install.sh         # Linux / macOS / Git Bash 一键安装、检查更新与版本升级脚本
+└── install.ps1        # Windows PowerShell 一键安装、检查更新与版本升级脚本
 ```
 
 ## 快速开始
 
-### 构建与检查
+### 一键安装与版本升级
+
+支持 **Linux / macOS / Windows**（`amd64` / `arm64`），安装过程强制校验 `SHA256SUMS` 并采用原子替换：
+
+**Linux / macOS / Git Bash：**
 
 ```bash
-make build       # CGO_ENABLED=0 静态编译至 ./bin/workorch
+# 安装最新版本（默认安装到 ~/.local/bin/workorch）
+curl -fsSL https://raw.githubusercontent.com/muidea/workorch/master/scripts/install.sh | bash
+
+# 安装或升级/降级到指定版本
+curl -fsSL https://raw.githubusercontent.com/muidea/workorch/master/scripts/install.sh | bash -s -- --version v0.1.0
+
+# 仅检查是否存在新版本
+curl -fsSL https://raw.githubusercontent.com/muidea/workorch/master/scripts/install.sh | bash -s -- --check
+
+# 指定安装目录（例如系统级目录）或卸载
+curl -fsSL https://raw.githubusercontent.com/muidea/workorch/master/scripts/install.sh | bash -s -- --install-dir /usr/local/bin
+curl -fsSL https://raw.githubusercontent.com/muidea/workorch/master/scripts/install.sh | bash -s -- --uninstall
+
+# 离线环境从本地发布包目录安装（目录需包含对应平台归档与 SHA256SUMS）
+bash scripts/install.sh --from-dir ./dist --version v0.1.0
+```
+
+**Windows（PowerShell 5.1 / 7+）：**
+
+```powershell
+# 安装最新版本（默认安装到 %LOCALAPPDATA%\Programs\workorch 并自动加入用户 PATH）
+irm https://raw.githubusercontent.com/muidea/workorch/master/scripts/install.ps1 | iex
+
+# 安装或升级/降级到指定版本
+$env:WORKORCH_VERSION = "v0.1.0"; irm https://raw.githubusercontent.com/muidea/workorch/master/scripts/install.ps1 | iex
+
+# 使用本地脚本检查更新、离线安装或卸载
+.\scripts\install.ps1 -Check
+.\scripts\install.ps1 -FromDir .\dist -Version v0.1.0
+.\scripts\install.ps1 -Uninstall
+```
+
+> 安装脚本自动遵循 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 代理环境变量；如遇 GitHub API 限流，可设置 `GITHUB_TOKEN`。
+
+### 从源码构建与检查
+
+```bash
+make build       # CGO_ENABLED=0 静态编译至 ./bin/workorch（自动注入 version/commit/buildDate）
+make install     # 安装至 $GOBIN / $GOPATH/bin
+make release     # 交叉编译 linux/darwin/windows × amd64/arm64 并生成 dist/SHA256SUMS
 make fmt-check   # 检查 gofmt
 make vet         # go vet ./...
 make test-race   # go test -race -count=1 ./...
 make ci          # fmt-check + vet + test-race + build
+```
+
+也可以通过 Docker 构建运行：
+
+```bash
+docker build --build-arg VERSION=v0.1.0 -t workorch:v0.1.0 .
+docker run --rm -it -v "$PWD:/work" -w /work -e WORKORCH_API_KEY=... workorch:v0.1.0
 ```
 
 ### 配置
@@ -50,20 +103,41 @@ export WORKORCH_MODEL=gpt-4o
 ### 使用示例
 
 ```bash
-# 交互式 TUI
-./bin/workorch
+# 交互式 TUI（启动后未发起任何对话前不会落盘创建空 session 文件）
+workorch
 
-# 无头单次执行（未指定 --mode 时，审批器为 DenyApprover：写操作与命令会被拒绝）
-./bin/workorch -p "Run tests and fix any failure" --mode full_auto
+# 无头单次执行（未指定 --mode 时审批器为 DenyApprover，写操作与命令需显式传入 --mode full_auto）
+workorch -p "Run tests and fix any failure" --mode full_auto
 
 # 恢复最近会话
-./bin/workorch --resume
+workorch --resume
 
-# 启动 ACP v1 stdio 服务端（stdout 仅输出 JSON-RPC 2.0，日志走 stderr）
-./bin/workorch --acp
+# 环境与配置体检（自动脱敏 API Key）
+workorch doctor
+
+# 管理已保存会话
+workorch sessions list
+workorch sessions delete <session_id>
+
+# 启动标准 ACP v1 stdio 服务端（stdout 仅输出 JSON-RPC 2.0，日志走 stderr）
+workorch --acp
 ```
 
-TUI 内置斜杠命令：`/plan`、`/build`、`/perm`（支持 `read_only|ask|full_auto|reset`）、`/model`、`/effort [low|medium|high|off]`、`/compact`、`/undo`、`/diff`、`/trace`、`/status`、`/skills`、`/mcp [reload]`、`/export [path]`、`/init`、`/new`、`/sessions`、`/clear`、`/help`、`/exit`（`/quit`），以及 `!<cmd>` 本地直跑命令。CLI 子命令支持 `workorch doctor`（环境与配置体检）和 `workorch sessions [list|delete <id>]`。执行中按 `Enter` 可继续追加/排队输入，会在下一个 ReAct 步骤（或当前轮次/异步操作完成后）自动注入，不中断活跃 KV 缓存。
+### TUI 斜杠命令与快捷键
+
+内置斜杠命令：`/plan`、`/build`、`/perm`（支持 `read_only|ask|full_auto|reset`）、`/model`、`/effort [low|medium|high|off]`、`/compact`、`/undo`、`/diff`、`/trace`、`/status`、`/skills`、`/mcp [reload]`、`/export [path]`、`/init`、`/new`、`/sessions`、`/clear`、`/help`、`/exit`（`/quit`），以及 `!<cmd>` 本地直跑命令。
+
+| 快捷键 | 功能 |
+| --- | --- |
+| `Enter` | 发送消息（运行中则追加/排队，下一步自动注入，不中断活跃 KV 缓存）或接受补全 |
+| `Alt+Enter` | 输入框换行 |
+| `Shift+Tab` | 切换 `BUILD` ↔ `PLAN`（只读规划）模式 |
+| `Ctrl+P` | 打开交互式权限模式选择器 |
+| `Ctrl+O` | 展开 / 折叠工具详情与思考过程 |
+| `Tab` | 补全 `/命令`、子参数或 `@文件` |
+| `PgUp` / `PgDn` / `End` | 滚动对话区并回到底部恢复自动跟随 |
+| `y` / `a` / `n` / `r` | 审批浮层：本次放行 / 会话放行 / 拒绝 / 附带反馈拒绝 |
+| `Ctrl+C` | 取消运行中任务（同时清空排队输入），空闲时退出 |
 
 ### 复制与粘贴
 
@@ -73,8 +147,30 @@ TUI 内置斜杠命令：`/plan`、`/build`、`/perm`（支持 `read_only|ask|fu
 | 复制可见视图 | `Ctrl+Y` | 复制当前屏幕上渲染后的对话文本（已去除 ANSI 样式），审批浮层中会复制完整审批详情与 Diff |
 | 粘贴剪贴板 | `Ctrl+V` 或鼠标右键 | 读取系统剪贴板并插入输入框光标处（末尾换行会被去掉；审批反馈单行输入框中的换行折成空格） |
 
-复制优先调用本机剪贴板工具（`wl-copy`、`xclip`、`xsel`、`pbcopy`、`Set-Clipboard`，带 `WAYLAND_DISPLAY`/`DISPLAY` 可用性判断与 3s 超时），找不到时回退到 OSC 52 转义序列（写入 `/dev/tty`，适配 SSH / 容器 / tmux / screen），超过 64KB 的选区会明确报错而不静默丢弃。粘贴优先走本机工具，在未安装 `wl-clipboard`/`xclip`/`xsel` 的 Linux 桌面环境下会自动回退到系统 `python3` + GTK3（`Gtk.Clipboard`）；若无可用后端（OSC 52 读需终端握手应答，因此不采用）则会提示安装工具，此时仍可用终端自带的 `Shift+Insert` / `Ctrl+Shift+V` 与括号粘贴（bracketed paste）。
+复制优先调用本机剪贴板工具（`wl-copy`、`xclip`、`xsel`、`pbcopy`、`pwsh`/`powershell` UTF-8 `Set-Clipboard`，带 `WAYLAND_DISPLAY`/`DISPLAY` 可用性判断与 3s 超时），找不到时回退到 OSC 52 转义序列（写入 `/dev/tty`，适配 SSH / 容器 / tmux / screen），超过 64KB 的选区会明确报错而不静默丢弃。粘贴优先走本机工具，在未安装 `wl-clipboard`/`xclip`/`xsel` 的 Linux 桌面环境下会自动回退到系统 `python3` + GTK3（`Gtk.Clipboard`）；若无可用后端（OSC 52 读需终端握手应答，因此不采用）则会提示安装工具，此时仍可用终端自带的 `Shift+Insert` / `Ctrl+Shift+V` 与括号粘贴（bracketed paste）。
+
+## ACP v1 IDE 集成
+
+`workorch --acp` 实现标准 Agent Client Protocol v1（newline-delimited JSON-RPC 2.0 over `stdio`），支持 `initialize`、`session/{new,load,resume,list,close,set_mode,set_config_option,prompt,cancel}`、`session/update`（含 `plan`、`tool_call`/`tool_call_update`、结构化 `oldText`/`newText` diff、`available_commands_update`）、`session/request_permission` 以及可选的 `fs/*` / `terminal/*` 客户端委派。
+
+以 Zed（`settings.json`）为例：
+
+```json
+{
+  "agent_servers": {
+    "WorkOrch": {
+      "command": "workorch",
+      "args": ["--acp"],
+      "env": {}
+    }
+  }
+}
+```
 
 ## 历史架构归档
 
 重构前的多模块 EventHub + Web Console 版本已完整归档于 Git 分支 `archive/pre-react-20261224`。
+
+## 许可证
+
+本项目基于 [MIT License](LICENSE) 开源。

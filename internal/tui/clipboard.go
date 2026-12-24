@@ -36,14 +36,16 @@ var (
 		{"xclip", "-selection", "clipboard"},
 		{"xsel", "--clipboard", "--input"},
 		{"pbcopy"},
-		{"powershell", "-NoProfile", "-Command", "Set-Clipboard"},
+		{"pwsh", "-NoProfile", "-Command", "[Console]::InputEncoding = [Text.Encoding]::UTF8; [Console]::In.ReadToEnd() | Set-Clipboard"},
+		{"powershell", "-NoProfile", "-Command", "[Console]::InputEncoding = [Text.Encoding]::UTF8; [Console]::In.ReadToEnd() | Set-Clipboard"},
 	}
 	clipboardReadCommands = [][]string{
 		{"wl-paste", "--no-newline"},
 		{"xclip", "-selection", "clipboard", "-o"},
 		{"xsel", "--clipboard", "--output"},
 		{"pbpaste"},
-		{"powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"},
+		{"pwsh", "-NoProfile", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Clipboard -Raw"},
+		{"powershell", "-NoProfile", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Clipboard -Raw"},
 		{"/usr/bin/python3", "-c", gtk3ClipboardReadScript},
 		{"python3", "-c", gtk3ClipboardReadScript},
 	}

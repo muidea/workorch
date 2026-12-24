@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -119,6 +120,9 @@ func TestDiscoverRulesDeduplicatesSymlinkAndSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(agentsPath, filepath.Join(repo, "CLAUDE.md")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink creation requires elevated privilege on Windows: %v", err)
+		}
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(sub, "AGENTS.md"), []byte("Sub rules"), 0o644); err != nil {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -96,8 +97,13 @@ func TestShellProcessGroupKillAndLogBuffer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	marker := filepath.Join(dir, "after_kill")
+	cmdStr := "sleep 30 & sleep 30 && touch '" + marker + "'"
+	if runtime.GOOS == "windows" {
+		cmdStr = "Start-Sleep -Seconds 30; New-Item -ItemType File -Path '" + marker + "' | Out-Null"
+	}
+	rawArgs, _ := json.Marshal(map[string]any{"command": cmdStr})
 	start := time.Now()
-	res, _ := sh.Execute(ctx, json.RawMessage(`{"command":"sleep 30 & sleep 30 && touch `+marker+`"}`))
+	res, _ := sh.Execute(ctx, rawArgs)
 	elapsed := time.Since(start)
 	if !res.IsError || elapsed > 5*time.Second {
 		t.Fatalf("expected quick cancel error, got %+v in %v", res, elapsed)

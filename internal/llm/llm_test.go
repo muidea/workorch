@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -158,8 +159,10 @@ func TestRetryAndDiagnosticStore(t *testing.T) {
 	if statErr != nil {
 		t.Fatal(statErr)
 	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("expected diagnostic perm 0600, got %o", perm)
+	if runtime.GOOS != "windows" {
+		if perm := info.Mode().Perm(); perm != 0o600 {
+			t.Fatalf("expected diagnostic perm 0600, got %o", perm)
+		}
 	}
 }
 

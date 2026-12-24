@@ -592,12 +592,18 @@ func TestACPDelegatesTerminalFSResourceAndMCPParam(t *testing.T) {
 	if !fr {
 		t.Fatal("expected fs/read_text_file delegation")
 	}
-	if tc == nil || tc["command"] != "bash" || !tr {
-		t.Fatalf("expected terminal/create command=bash and release, got create=%v release=%v", tc, tr)
+	wantCmd, wantArgs := acpTerminalShell("echo hi | cat")
+	if tc == nil || tc["command"] != wantCmd || !tr {
+		t.Fatalf("expected terminal/create command=%q and release, got create=%v release=%v", wantCmd, tc, tr)
 	}
 	args, _ := tc["args"].([]any)
-	if len(args) != 2 || args[0] != "-c" || args[1] != "echo hi | cat" {
-		t.Fatalf("unexpected terminal/create args: %#v", tc["args"])
+	if len(args) != len(wantArgs) {
+		t.Fatalf("unexpected terminal/create args: got %#v want %#v", tc["args"], wantArgs)
+	}
+	for i := range wantArgs {
+		if args[i] != wantArgs[i] {
+			t.Fatalf("unexpected terminal/create args[%d]: got %#v want %#v", i, args[i], wantArgs[i])
+		}
 	}
 	if _, ok := tc["outputByteLimit"]; !ok {
 		t.Fatalf("expected outputByteLimit in terminal/create: %v", tc)

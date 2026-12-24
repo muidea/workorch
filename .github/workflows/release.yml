@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version tag (e.g. v0.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: true
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.version }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          case "$TAG" in
+            v*) ;;
+            *) TAG="v${TAG}" ;;
+          esac
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Run CI checks
+        run: make ci VERSION="${{ steps.meta.outputs.tag }}"
+
+      - name: Build multi-platform release artifacts
+        run: make release VERSION="${{ steps.meta.outputs.tag }}"
+
+      - name: Smoke-test one-click install script
+        run: |
+          bash -n scripts/install.sh
+          TMPBIN="$(mktemp -d)"
+          bash scripts/install.sh --from-dir ./dist --version "${{ steps.meta.outputs.tag }}" --install-dir "$TMPBIN"
+          "$TMPBIN/workorch" --version
+          rm -rf "$TMPBIN"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            dist/workorch_*.tar.gz
+            dist/workorch_*.zip
+            dist/SHA256SUMS
