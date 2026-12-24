@@ -57,6 +57,18 @@ func TestStoreAppendReplayCompactAndPerms(t *testing.T) {
 	if err != nil || latest.SessionID != sess.ID {
 		t.Fatalf("Latest failed: %+v err=%v", latest, err)
 	}
+	if err := store.Delete("/tmp/other-repo", sess.ID); err == nil {
+		t.Fatal("expected Delete scoped to a different cwd to fail")
+	}
+	if err := store.Delete(cwd, sess.ID); err != nil {
+		t.Fatalf("Delete failed: %v", err)
+	}
+	if list, err := store.List(cwd); err != nil || len(list) != 0 {
+		t.Fatalf("expected 0 sessions after Delete, got len=%d err=%v", len(list), err)
+	}
+	if err := store.Delete(cwd, sess.ID); err == nil {
+		t.Fatal("expected error deleting missing session")
+	}
 }
 
 func TestGitCheckpointAndUndo(t *testing.T) {

@@ -253,3 +253,28 @@ func TestReadFileFSDelegateSlicedLines(t *testing.T) {
 		t.Fatalf("expected sliced lines numbered 50..52, got %q", res.Output)
 	}
 }
+
+type stubTool struct{ name string }
+
+func (s stubTool) Name() string                    { return s.name }
+func (s stubTool) Description() string             { return s.name }
+func (s stubTool) JSONSchema() map[string]any      { return map[string]any{"type": "object"} }
+func (s stubTool) IsReadOnly(json.RawMessage) bool { return true }
+func (s stubTool) Preview(context.Context, json.RawMessage) (PreviewInfo, error) {
+	return PreviewInfo{Summary: s.name}, nil
+}
+func (s stubTool) Execute(context.Context, json.RawMessage) (ToolResult, error) {
+	return ToolResult{Output: "ok"}, nil
+}
+
+func TestUnregisterMCPTools(t *testing.T) {
+	reg := NewRegistry()
+	reg.Register(stubTool{name: "read_file"})
+	reg.Register(stubTool{name: "mcp_srv_a"})
+	reg.Register(stubTool{name: "mcp_srv_b"})
+	UnregisterMCPTools(reg)
+	names := reg.Names()
+	if len(names) != 1 || names[0] != "read_file" {
+		t.Fatalf("expected only builtin read_file remaining, got %v", names)
+	}
+}

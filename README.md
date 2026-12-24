@@ -63,7 +63,7 @@ export WORKORCH_MODEL=gpt-4o
 ./bin/workorch --acp
 ```
 
-TUI 内置斜杠命令：`/plan`、`/build`、`/perm`（支持 `read_only|ask|full_auto|reset`）、`/model`、`/compact`、`/undo`、`/diff`、`/trace`、`/sessions`、`/clear`、`/help`、`/exit`（`/quit`）。执行中按 `Enter` 可继续追加/排队输入，会在下一个 ReAct 步骤（或当前轮次/异步操作完成后）自动注入，不中断活跃 KV 缓存。
+TUI 内置斜杠命令：`/plan`、`/build`、`/perm`（支持 `read_only|ask|full_auto|reset`）、`/model`、`/reasoning [low|medium|high|off]`、`/compact`、`/undo`、`/diff`、`/trace`、`/status`、`/skills`、`/mcp [reload]`、`/export [path]`、`/init`、`/new`、`/sessions`、`/clear`、`/help`、`/exit`（`/quit`），以及 `!<cmd>` 本地直跑命令。CLI 子命令支持 `workorch doctor`（环境与配置体检）和 `workorch sessions [list|delete <id>]`。执行中按 `Enter` 可继续追加/排队输入，会在下一个 ReAct 步骤（或当前轮次/异步操作完成后）自动注入，不中断活跃 KV 缓存。
 
 ### 复制与粘贴
 

@@ -192,6 +192,32 @@ func (s *Store) Latest(cwd string) (SessionInfo, error) {
 	return list[0], nil
 }
 
+// Delete removes the JSONL session file identified by sessionID (strictly scoped to cwd when non-empty).
+func (s *Store) Delete(cwd, sessionID string) error {
+	id := sanitizeID(sessionID)
+	if id == "" {
+		return fmt.Errorf("session ID is required")
+	}
+	var path string
+	if cwd != "" {
+		cand := s.sessionPath(cwd, id)
+		if _, err := os.Stat(cand); err != nil {
+			return fmt.Errorf("session %q not found in workspace %s", sessionID, cwd)
+		}
+		path = cand
+	} else {
+		matches, _ := filepath.Glob(filepath.Join(s.baseDir, "*", id+".jsonl"))
+		if len(matches) == 0 {
+			return fmt.Errorf("session %q not found", sessionID)
+		}
+		path = matches[0]
+	}
+	if err := os.Remove(path); err != nil {
+		return fmt.Errorf("delete session %q: %w", sessionID, err)
+	}
+	return nil
+}
+
 // Append writes a typed JSONL record with monotonic Seq.
 func (s *Session) Append(typ RecordType, payload any) error {
 	raw, err := json.Marshal(payload)

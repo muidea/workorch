@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"strings"
 
 	"github.com/muidea/workorch/internal/mcpclient"
 )
@@ -60,4 +61,16 @@ func RegisterMCPTools(ctx context.Context, reg *ToolRegistry, mgr *mcpclient.Man
 		})
 	}
 	return len(infos), nil
+}
+
+// UnregisterMCPTools removes all dynamic mcp_* tools from reg.
+func UnregisterMCPTools(reg *ToolRegistry) {
+	if reg == nil {
+		return
+	}
+	for _, name := range reg.Names() {
+		if strings.HasPrefix(name, "mcp_") {
+			reg.Unregister(name)
+		}
+	}
 }

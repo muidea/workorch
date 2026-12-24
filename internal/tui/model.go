@@ -23,6 +23,7 @@ import (
 	"github.com/muidea/workorch/internal/llm"
 	"github.com/muidea/workorch/internal/permission"
 	"github.com/muidea/workorch/internal/session"
+	"github.com/muidea/workorch/internal/tools"
 )
 
 type entry struct {
@@ -81,20 +82,22 @@ func (s *ProgramSink) Emit(_ context.Context, ev agent.Event) error {
 
 // RunOptions configures the interactive Charm TUI program.
 type RunOptions struct {
-	Engine   *agent.Engine
-	CWD      string
-	Store    *session.Store
-	Approver *TerminalApprover
-	Sink     *ProgramSink
-	Cleanup  func()
+	Engine    *agent.Engine
+	CWD       string
+	Store     *session.Store
+	Approver  *TerminalApprover
+	Sink      *ProgramSink
+	ReloadMCP func(ctx context.Context) (string, error)
+	Cleanup   func()
 }
 
 // Model is the root Bubbletea model for interactive CLI/TUI mode.
 type Model struct {
-	engine  *agent.Engine
-	store   *session.Store
-	cwd     string
-	cleanup func()
+	engine    *agent.Engine
+	store     *session.Store
+	cwd       string
+	reloadMCP func(ctx context.Context) (string, error)
+	cleanup   func()
 
 	viewport      viewport.Model
 	input         textarea.Model
@@ -367,7 +370,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, detectGitBranchCmd(m.cwd)
 
 	case asyncOpDoneMsg:
-		if msg.kind == "compact" || msg.kind == "undo" {
+		if msg.kind == "compact" || msg.kind == "undo" || msg.kind == "shell" || msg.kind == "mcp" {
 			m.stopRunning()
 		}
 		switch msg.kind {
@@ -384,6 +387,26 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			} else {
 				m.entries = append(m.entries, entry{role: "system", content: fmt.Sprintf("Restored workspace to checkpoint %s.", msg.output)})
 			}
+		case "mcp":
+			if msg.err != nil {
+				m.entries = append(m.entries, entry{role: "error", content: "MCP reload failed: " + msg.err.Error(), isError: true})
+			} else {
+				m.entries = append(m.entries, entry{role: "system", content: msg.output})
+			}
+		case "shell":
+			out := strings.TrimSpace(msg.output)
+			if msg.err != nil {
+				content := msg.err.Error()
+				if out != "" {
+					content += "\n" + out
+				}
+				m.entries = append(m.entries, entry{role: "error", content: content, isError: true})
+			} else {
+				if out == "" {
+					out = "(no output)"
+				}
+				m.entries = append(m.entries, entry{role: "system", content: out})
+			}
 		case "diff":
 			if msg.err != nil {
 				m.entries = append(m.entries, entry{role: "error", content: msg.err.Error(), isError: true})
@@ -391,12 +414,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.entries = append(m.entries, entry{role: "system", content: msg.output, diff: msg.diff})
 			}
 		}
-		if msg.kind == "compact" || msg.kind == "undo" {
+		if msg.kind == "compact" || msg.kind == "undo" || msg.kind == "shell" || msg.kind == "mcp" {
 			if msg.err != nil {
 				m.restoreQueuedInputs()
 			} else if queued := m.engine.DrainQueuedInputs(); len(queued) > 0 {
 				turnCmd := m.startTurn(strings.Join(queued, "\n\n"))
-				if msg.kind == "undo" {
+				if msg.kind == "undo" || msg.kind == "shell" {
 					return m, tea.Batch(detectGitBranchCmd(m.cwd), turnCmd)
 				}
 				return m, turnCmd
@@ -404,7 +427,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.layoutViewport()
 		m.refreshViewport()
-		if msg.kind == "undo" {
+		if msg.kind == "undo" || msg.kind == "shell" {
 			return m, detectGitBranchCmd(m.cwd)
 		}
 		return m, nil
@@ -468,7 +491,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.todos = m.engine.Todos()
 		m.clearSelection()
 		m.loadHistoryEntries(m.engine.Messages())
-		m.entries = append(m.entries, entry{role: "system", content: fmt.Sprintf("Resumed session %s.", msg.sess.ID)})
+		if msg.state == nil {
+			m.entries = append(m.entries, entry{role: "system", content: fmt.Sprintf("Started new session %s.", msg.sess.ID)})
+		} else {
+			m.entries = append(m.entries, entry{role: "system", content: fmt.Sprintf("Resumed session %s.", msg.sess.ID)})
+		}
 		m.autoFollow = true
 		m.hasNewOutput = false
 		m.layoutViewport()
@@ -813,7 +840,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.applySelectedCompletion()
 				m.layoutViewport()
 				// If it's a no-arg slash command or argument completion, execute immediately for snappy UX.
-				if (kind == completionSlash || kind == completionPermArg) && !strings.HasSuffix(sel.Insert, " ") {
+				if (kind == completionSlash || kind == completionPermArg || kind == completionReasoningArg || kind == completionMCPArg) && !strings.HasSuffix(sel.Insert, " ") {
 					return m.submitInput()
 				}
 				return m, nil
@@ -877,7 +904,42 @@ func (m *Model) submitInput() (tea.Model, tea.Cmd) {
 			}
 			return m, tea.Quit
 		}
+		if out.startPrompt != "" {
+			return m, m.startTurn(out.startPrompt)
+		}
 		return m, out.cmd
+	}
+
+	if strings.HasPrefix(val, "!") {
+		cmdStr := strings.TrimSpace(val[1:])
+		if cmdStr == "" {
+			m.entries = append(m.entries, entry{role: "system", content: "Usage: !<shell command> (runs locally without calling the LLM)"})
+			m.refreshViewport()
+			return m, nil
+		}
+		if m.running {
+			m.entries = append(m.entries, entry{role: "system", content: "Busy — press Ctrl+C to cancel the active operation before running !<cmd>."})
+			m.refreshViewport()
+			return m, nil
+		}
+		m.entries = append(m.entries, entry{role: "system", content: "$ " + cmdStr})
+		m.autoFollow = true
+		m.hasNewOutput = false
+		ctx, cancel := context.WithCancel(context.Background())
+		m.startRunning(cancel, "Running !"+fitSingleLine(cmdStr, 32)+"…")
+		m.layoutViewport()
+		m.refreshViewport()
+		cwd := m.cwd
+		return m, tea.Batch(m.spinner.Tick, func() tea.Msg {
+			out, code, cancelled, err := tools.RunShellCommand(ctx, cwd, cmdStr, 60*time.Second)
+			if cancelled {
+				return asyncOpDoneMsg{kind: "shell", output: out, err: fmt.Errorf("command cancelled or timed out")}
+			}
+			if err != nil {
+				return asyncOpDoneMsg{kind: "shell", output: out, err: fmt.Errorf("exit code %d", code)}
+			}
+			return asyncOpDoneMsg{kind: "shell", output: out}
+		})
 	}
 
 	if m.running {
@@ -1383,6 +1445,7 @@ func (m *Model) View() string {
 // Run starts the interactive Charm TUI until the user quits.
 func Run(opts RunOptions) error {
 	m := NewModelWithStore(opts.Engine, opts.CWD, opts.Store, opts.Cleanup)
+	m.reloadMCP = opts.ReloadMCP
 	// Pre-populate terminal size before entering alt screen so the very first frame fills the window.
 	if w, h, err := term.GetSize(os.Stdout.Fd()); err == nil && w > 0 && h > 0 {
 		m.applyWindowSize(w, h)

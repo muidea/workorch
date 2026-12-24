@@ -104,6 +104,18 @@ func (m *Manager) CallTool(ctx context.Context, server, tool string, args json.R
 	return c.CallTool(ctx, tool, args)
 }
 
+// ConnectedServers returns the sorted names of currently connected MCP servers.
+func (m *Manager) ConnectedServers() []string {
+	m.mu.Lock()
+	names := make([]string, 0, len(m.clients))
+	for k := range m.clients {
+		names = append(names, k)
+	}
+	m.mu.Unlock()
+	sort.Strings(names)
+	return names
+}
+
 // Close closes all active MCP connections idempotently.
 func (m *Manager) Close() error {
 	m.mu.Lock()

@@ -90,15 +90,15 @@ func newRootCmd() *cobra.Command {
 			case f.prompt != "":
 				return runHeadless(ctx, cwd, cfg, f.prompt, f.resume, os.Stdout, os.Stderr, nil)
 			default:
-				return runTUI(ctx, cwd, cfg, f.resume, os.Stderr)
+				return runTUI(ctx, cwd, f.configPath, cfg, f.resume, os.Stderr)
 			}
 		},
 	}
 
 	cmd.Flags().StringVarP(&f.prompt, "prompt", "p", "", "Run a single headless prompt and exit")
 	cmd.Flags().BoolVar(&f.acpMode, "acp", false, "Run as an ACP v1 stdio JSON-RPC 2.0 server")
-	cmd.Flags().StringVar(&f.cwd, "cwd", "", "Workspace directory (defaults to current working directory)")
-	cmd.Flags().StringVar(&f.configPath, "config", "", "Path to config.toml")
+	cmd.PersistentFlags().StringVar(&f.cwd, "cwd", "", "Workspace directory (defaults to current working directory)")
+	cmd.PersistentFlags().StringVar(&f.configPath, "config", "", "Path to config.toml")
 	cmd.Flags().StringVar(&f.provider, "provider", "", "LLM provider name (openai, openai-responses, deepseek, ai-proxy, anthropic, gemini)")
 	cmd.Flags().StringVar(&f.baseURL, "base-url", "", "LLM provider base URL override")
 	cmd.Flags().StringVar(&f.model, "model", "", "Model ID override")
@@ -108,6 +108,8 @@ func newRootCmd() *cobra.Command {
 	cmd.Flags().Lookup("resume").NoOptDefVal = "latest"
 	cmd.Flags().IntVar(&f.maxLoops, "max-loops", 0, "Maximum ReAct loop steps per turn (default 40)")
 	cmd.Flags().BoolVar(&f.showVer, "version", false, "Print version and exit")
+	cmd.AddCommand(newDoctorCmd(&f))
+	cmd.AddCommand(newSessionsCmd(&f))
 	return cmd
 }
 
@@ -182,7 +184,7 @@ func runACP(
 	return srv.Serve(ctx)
 }
 
-func runTUI(ctx context.Context, cwd string, cfg config.Config, resumeID string, stderr io.Writer) error {
+func runTUI(ctx context.Context, cwd, configPath string, cfg config.Config, resumeID string, stderr io.Writer) error {
 	if strings.TrimSpace(cfg.Provider.APIKey) == "" {
 		fmt.Fprintf(stderr, "[workorch] warning: no API key configured (set WORKORCH_API_KEY or ~/.workorch/config.toml)\n")
 	}
@@ -192,12 +194,14 @@ func runTUI(ctx context.Context, cwd string, cfg config.Config, resumeID string,
 	if err != nil {
 		return err
 	}
+	rt.configPath = configPath
 	return tui.Run(tui.RunOptions{
-		Engine:   rt.engine,
-		CWD:      rt.cwd,
-		Store:    rt.store,
-		Approver: approver,
-		Sink:     sink,
-		Cleanup:  rt.Close,
+		Engine:    rt.engine,
+		CWD:       rt.cwd,
+		Store:     rt.store,
+		Approver:  approver,
+		Sink:      sink,
+		ReloadMCP: rt.ReloadMCP,
+		Cleanup:   rt.Close,
 	})
 }

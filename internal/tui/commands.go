@@ -3,8 +3,11 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -12,16 +15,19 @@ import (
 	"github.com/muidea/workorch/internal/session"
 )
 
+const initAgentsPrompt = `Inspect this repository's structure, primary languages, build/test commands, and key conventions using read-only tools. Then create or update AGENTS.md at the workspace root so it concisely guides coding agents working here (architecture table, core rules, and exact verification commands).`
+
 // slashOutcome describes the effect of executing a slash command.
 type slashOutcome struct {
-	handled bool
-	quit    bool
-	notice  string
-	cmd     tea.Cmd
+	handled     bool
+	quit        bool
+	notice      string
+	startPrompt string
+	cmd         tea.Cmd
 }
 
 type asyncOpDoneMsg struct {
-	kind   string // "compact" | "undo" | "diff"
+	kind   string // "compact" | "undo" | "diff" | "shell" | "mcp"
 	output string
 	diff   string
 	err    error
@@ -170,6 +176,112 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 			},
 		}
 
+	case "/new":
+		if m.running {
+			return slashOutcome{handled: true, notice: "Busy — press Ctrl+C to cancel the active operation first."}
+		}
+		if m.store == nil {
+			m.engine.ResetMessages()
+			m.entries = nil
+			m.toolIndex = make(map[string]int)
+			m.streamText = ""
+			m.streamThink = ""
+			m.todos = nil
+			m.autoFollow = true
+			m.hasNewOutput = false
+			m.clearSelection()
+			m.refreshViewport()
+			return slashOutcome{handled: true, notice: "Started new conversation."}
+		}
+		store := m.store
+		meta := session.MetaPayload{
+			CWD:      m.cwd,
+			Model:    m.engine.Model(),
+			Provider: m.engine.ProviderName(),
+			Mode:     m.engine.Mode(),
+		}
+		return slashOutcome{
+			handled: true,
+			cmd: func() tea.Msg {
+				sess, err := store.Create(meta)
+				return sessionSwitchedMsg{sess: sess, state: nil, err: err}
+			},
+		}
+
+	case "/status":
+		tr := m.engine.TraceSummary()
+		used, win := m.engine.ContextUsage()
+		ctxInfo := fmt.Sprintf("%d", used)
+		if win > 0 {
+			ctxInfo = fmt.Sprintf("%d/%d (%.0f%%)", used, win, float64(used)*100/float64(win))
+		}
+		sessLine := "(ephemeral)"
+		if sid := m.engine.SessionID(); sid != "" {
+			sessLine = sid
+			if p := m.engine.SessionPath(); p != "" {
+				sessLine += " (" + p + ")"
+			}
+		}
+		wsLine := m.cwd
+		if m.gitBranch != "" {
+			wsLine += " (" + m.gitBranch + ")"
+		}
+		reasoning := m.engine.ReasoningEffort()
+		if reasoning == "" {
+			reasoning = "default"
+		}
+		gTools, gDirs := m.engine.SessionGrants()
+		grantsLine := "none"
+		if len(gTools)+len(gDirs) > 0 {
+			grantsLine = formatSessionGrants(gTools, gDirs)
+		}
+		rules := m.engine.Rules()
+		rulePaths := make([]string, 0, len(rules))
+		for _, r := range rules {
+			if rel, err := filepath.Rel(m.cwd, r.Path); err == nil && !strings.HasPrefix(rel, "..") {
+				rulePaths = append(rulePaths, filepath.ToSlash(rel))
+			} else {
+				rulePaths = append(rulePaths, r.Path)
+			}
+		}
+		rulesLine := "none"
+		if len(rulePaths) > 0 {
+			rulesLine = fmt.Sprintf("%d (%s)", len(rulePaths), strings.Join(rulePaths, ", "))
+		}
+		skills := m.engine.Skills()
+		skillNames := make([]string, 0, len(skills))
+		for _, sk := range skills {
+			skillNames = append(skillNames, sk.Name)
+		}
+		skillsLine := "none"
+		if len(skillNames) > 0 {
+			skillsLine = fmt.Sprintf("%d (%s)", len(skillNames), strings.Join(skillNames, ", "))
+		}
+		allTools := m.engine.ToolNames()
+		mcpCount := 0
+		for _, tn := range allTools {
+			if strings.HasPrefix(tn, "mcp_") {
+				mcpCount++
+			}
+		}
+		toolsLine := fmt.Sprintf("%d (%d builtin, %d mcp)", len(allTools), len(allTools)-mcpCount, mcpCount)
+		return slashOutcome{
+			handled: true,
+			notice: strings.Join([]string{
+				"Status:",
+				"  Session:   " + sessLine,
+				"  Workspace: " + wsLine,
+				fmt.Sprintf("  Runtime:   provider=%s  model=%s  reasoning=%s  mode=%s  perm=%s",
+					m.engine.ProviderName(), m.engine.Model(), reasoning, strings.ToUpper(m.engine.Mode()), m.engine.PermissionMode()),
+				"  Grants:    " + grantsLine,
+				fmt.Sprintf("  Context:   %s  steps=%d  tools=%d  cache=%.1f%%",
+					ctxInfo, tr.Steps, tr.ToolCalls, tr.CacheHitRate()*100),
+				"  Rules:     " + rulesLine,
+				"  Skills:    " + skillsLine,
+				"  Tools:     " + toolsLine,
+			}, "\n"),
+		}
+
 	case "/trace":
 		tr := m.engine.TraceSummary()
 		used, win := m.engine.ContextUsage()
@@ -185,6 +297,108 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 				tr.CacheHitRate()*100, tr.OutputTokens, float64(tr.TotalDurationMs)/1000,
 			),
 		}
+
+	case "/reasoning":
+		if argLower == "" {
+			cur := m.engine.ReasoningEffort()
+			if cur == "" {
+				cur = "default"
+			}
+			return slashOutcome{
+				handled: true,
+				notice:  fmt.Sprintf("Current reasoning effort: %s (usage: /reasoning low|medium|high|off)", cur),
+			}
+		}
+		if !m.engine.SetReasoningEffort(argLower) {
+			return slashOutcome{
+				handled: true,
+				notice:  fmt.Sprintf("Invalid reasoning effort %q (usage: /reasoning low|medium|high|off)", arg),
+			}
+		}
+		cur := m.engine.ReasoningEffort()
+		if cur == "" {
+			cur = "default (off)"
+		}
+		return slashOutcome{handled: true, notice: fmt.Sprintf("Reasoning effort set to %s.", cur)}
+
+	case "/skills":
+		skills := m.engine.Skills()
+		if len(skills) == 0 {
+			return slashOutcome{handled: true, notice: "No skills discovered."}
+		}
+		lines := make([]string, 0, len(skills)+1)
+		lines = append(lines, fmt.Sprintf("Skills (%d):", len(skills)))
+		for _, sk := range skills {
+			p := sk.Path
+			if rel, err := filepath.Rel(m.cwd, p); err == nil && !strings.HasPrefix(rel, "..") {
+				p = filepath.ToSlash(rel)
+			}
+			if sk.Description != "" {
+				lines = append(lines, fmt.Sprintf("  %s (%s): %s", sk.Name, p, sk.Description))
+			} else {
+				lines = append(lines, fmt.Sprintf("  %s (%s)", sk.Name, p))
+			}
+		}
+		return slashOutcome{handled: true, notice: strings.Join(lines, "\n")}
+
+	case "/mcp":
+		switch argLower {
+		case "":
+			var mcpTools []string
+			for _, tn := range m.engine.ToolNames() {
+				if strings.HasPrefix(tn, "mcp_") {
+					mcpTools = append(mcpTools, tn)
+				}
+			}
+			if len(mcpTools) == 0 {
+				return slashOutcome{handled: true, notice: "No MCP tools registered. Configure mcpServers in config.toml and run /mcp reload."}
+			}
+			return slashOutcome{handled: true, notice: fmt.Sprintf("MCP tools (%d):\n  %s", len(mcpTools), strings.Join(mcpTools, "\n  "))}
+		case "reload":
+			if m.running {
+				return slashOutcome{handled: true, notice: "Busy — press Ctrl+C to cancel the active operation first."}
+			}
+			if m.reloadMCP == nil {
+				return slashOutcome{handled: true, notice: "MCP reload is not configured."}
+			}
+			reload := m.reloadMCP
+			ctx, cancel := context.WithCancel(context.Background())
+			m.startRunning(cancel, "Reloading MCP servers…")
+			return slashOutcome{
+				handled: true,
+				cmd: tea.Batch(m.spinner.Tick, func() tea.Msg {
+					summary, err := reload(ctx)
+					return asyncOpDoneMsg{kind: "mcp", output: summary, err: err}
+				}),
+			}
+		default:
+			return slashOutcome{handled: true, notice: fmt.Sprintf("Unknown /mcp subcommand %q (usage: /mcp [reload])", arg)}
+		}
+
+	case "/export":
+		md := m.formatTranscriptMarkdown()
+		target := strings.TrimSpace(strings.TrimPrefix(trimmed, fields[0]))
+		if target == "" {
+			target = filepath.Join(m.cwd, fmt.Sprintf("workorch-export-%s.md", time.Now().Format("20060102-150405")))
+		} else if !filepath.IsAbs(target) {
+			target = filepath.Join(m.cwd, target)
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			return slashOutcome{handled: true, notice: "Export failed: " + err.Error()}
+		}
+		if err := os.WriteFile(target, []byte(md), 0o600); err != nil {
+			return slashOutcome{handled: true, notice: "Export failed: " + err.Error()}
+		}
+		return slashOutcome{handled: true, notice: fmt.Sprintf("Exported conversation (%d bytes) to %s", len(md), target)}
+
+	case "/init":
+		if m.running {
+			return slashOutcome{handled: true, notice: "Busy — press Ctrl+C to cancel the active operation first."}
+		}
+		if m.engine.Mode() == "plan" {
+			return slashOutcome{handled: true, notice: "Switch to BUILD mode (Shift+Tab or /build) before running /init."}
+		}
+		return slashOutcome{handled: true, startPrompt: initAgentsPrompt}
 
 	case "/clear":
 		m.cancelActiveTurn()
@@ -209,10 +423,18 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 				"  /build                             Switch to BUILD mode",
 				"  /perm [read_only|ask|full_auto|reset]  Open permission picker or set policy",
 				"  /model [id]                        View or switch active model",
+				"  /reasoning [low|medium|high|off]   View or set reasoning effort",
 				"  /compact                           Summarize earlier conversation (async)",
 				"  /undo                              Restore latest git checkpoint (async)",
 				"  /diff                              Show current git diff summary",
 				"  /trace                             Show token, context%, cache%, and timing stats",
+				"  /status                            Show session, rules, skills, tools, and cache status",
+				"  /skills                            List discovered workspace skills",
+				"  /mcp [reload]                      List MCP tools or reload MCP connections",
+				"  /export [path]                     Export conversation as Markdown",
+				"  /init                              Scan repository and generate/update AGENTS.md",
+				"  /new                               Start a fresh persisted session",
+				"  !<cmd>                             Run local shell command directly (no LLM tokens)",
 				"  /sessions [id]                     Browse or switch saved sessions",
 				"  /clear                             Clear active conversation context",
 				"  /exit, /quit                       Exit WorkOrch",
@@ -413,4 +635,43 @@ func (m *Model) renderPermPicker(width int) string {
 		}
 	}
 	return popupBoxStyle.Width(boxW).Render(strings.Join(lines, "\n"))
+}
+
+func (m *Model) formatTranscriptMarkdown() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# WorkOrch Session Export\n\n")
+	if sid := m.engine.SessionID(); sid != "" {
+		fmt.Fprintf(&b, "- **Session**: `%s`\n", sid)
+	}
+	fmt.Fprintf(&b, "- **Workspace**: `%s`\n", m.cwd)
+	fmt.Fprintf(&b, "- **Model**: `%s`\n", m.engine.Model())
+	fmt.Fprintf(&b, "- **Exported**: %s\n\n", time.Now().Format(time.RFC3339))
+
+	for i := range m.entries {
+		e := m.entries[i]
+		switch e.role {
+		case "user":
+			fmt.Fprintf(&b, "## You\n\n%s\n\n", e.content)
+		case "assistant":
+			fmt.Fprintf(&b, "## Assistant\n\n%s\n\n", e.content)
+		case "thinking":
+			fmt.Fprintf(&b, "<details><summary>Thinking</summary>\n\n%s\n\n</details>\n\n", e.content)
+		case "tool":
+			fmt.Fprintf(&b, "### Tool: `%s` — %s\n\n", e.toolName, e.summary)
+			if e.diff != "" {
+				fmt.Fprintf(&b, "```diff\n%s\n```\n\n", strings.TrimSuffix(e.diff, "\n"))
+			}
+			if strings.TrimSpace(e.output) != "" {
+				fmt.Fprintf(&b, "```\n%s\n```\n\n", strings.TrimSuffix(e.output, "\n"))
+			}
+		case "error":
+			fmt.Fprintf(&b, "## Error\n\n%s\n\n", e.content)
+		case "system":
+			fmt.Fprintf(&b, "## System\n\n%s\n\n", e.content)
+		}
+	}
+	if st := strings.TrimSpace(m.streamText); st != "" {
+		fmt.Fprintf(&b, "## Assistant\n\n%s\n\n", st)
+	}
+	return b.String()
 }

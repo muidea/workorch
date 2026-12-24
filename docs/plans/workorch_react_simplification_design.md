@@ -233,7 +233,7 @@ type RunTurnResult struct {
 
 ### 4.7 `internal/tui`：交互契约（斜杠命令 / 快捷键 / 复制粘贴）
 
-* **斜杠命令**：`/plan`、`/build`、`/perm [read_only|ask|full_auto|reset]`（无参数时打开权限选择器）、`/model [id]`、`/compact`、`/undo`、`/diff`、`/trace`、`/sessions [id]`、`/clear`、`/help`、`/exit`（`/quit`）。
+* **斜杠命令与快捷前缀**：`/plan`、`/build`、`/perm [read_only|ask|full_auto|reset]`（无参数时打开权限选择器）、`/model [id]`、`/reasoning [low|medium|high|off]`、`/compact`、`/undo`、`/diff`、`/trace`、`/status`、`/skills`、`/mcp [reload]`、`/export [path]`、`/init`、`/new`、`/sessions [id]`、`/clear`、`/help`、`/exit`（`/quit`），以及 `!<cmd>` 本地直跑（不调用 LLM、不污染对话历史）。CLI 子命令：`workorch doctor`、`workorch sessions [list|delete <id>]`。
 * **审批浮层**：行内 `y`（本次放行）/ `a`（会话放行）/ `n`（拒绝）/ `r`（填写反馈理由后拒绝）/ `j`·`k`·`PgUp`·`PgDn` 滚动 Diff / `Ctrl+Y` 复制完整审批详情与 Diff。
 * **输入与导航**：`Enter` 发送（运行中则追加/排队至下一步自动注入）并接受补全、`Alt+Enter` 换行、`Shift+Tab` 切换 BUILD ↔ PLAN、`Ctrl+P` 权限选择器、`Ctrl+O` 展开/折叠详情、`Tab` 补全 `/命令` 或 `@文件`、`PgUp`/`PgDn`/`End` 滚动与回到底部、`Ctrl+C` 取消运行中的操作（同时清空队列）或退出。
 * **复制与粘贴**（`internal/tui/clipboard.go`、`internal/tui/selection.go`）：鼠标左键拖拽划选对话区文本（跨行可用，松开即复制并反向高亮保留，`Shift`/`Alt` + 拖拽留给终端原生选区），`Ctrl+Y` 复制当前可见视图（去除 ANSI 样式后的纯文本），`Ctrl+V` 与鼠标右键读取系统剪贴板插入输入框（审批反馈单行输入框中的换行折成空格）。不提供 `/copy` 斜杠命令。写入优先使用本机工具（`wl-copy`、`xclip`、`xsel`、`pbcopy`、`Set-Clipboard`），不可用时回退 OSC 52（tmux / screen 自动包装），超过 `64KB` 的选区显式报错而非静默截断；读取仅使用本机工具（OSC 52 读需终端握手应答，故不采用），终端自身的括号粘贴照常可用。

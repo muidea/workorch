@@ -6,6 +6,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/muidea/workorch/internal/agent"
 	"github.com/muidea/workorch/internal/config"
@@ -17,13 +18,47 @@ import (
 )
 
 type wiredRuntime struct {
-	cwd      string
-	cfg      config.Config
-	provider llm.Provider
-	store    *session.Store
-	sess     *session.Session
-	mcpMgr   *mcpclient.Manager
-	engine   *agent.Engine
+	cwd        string
+	configPath string
+	cfg        config.Config
+	provider   llm.Provider
+	store      *session.Store
+	sess       *session.Session
+	reg        *tools.ToolRegistry
+	mcpMgr     *mcpclient.Manager
+	reloadMu   sync.Mutex
+	engine     *agent.Engine
+}
+
+func (w *wiredRuntime) ReloadMCP(ctx context.Context) (string, error) {
+	w.reloadMu.Lock()
+	defer w.reloadMu.Unlock()
+	if w.mcpMgr == nil || w.reg == nil {
+		return "MCP manager not initialized.", nil
+	}
+	fresh, err := config.Load(w.cwd, config.Overrides{ConfigPath: w.configPath})
+	if err != nil {
+		return "", fmt.Errorf("reload config: %w", err)
+	}
+	w.cfg.MCPServers = fresh.MCPServers
+	_ = w.mcpMgr.Close()
+	tools.UnregisterMCPTools(w.reg)
+	if len(w.cfg.MCPServers) == 0 {
+		return "No MCP servers configured.", nil
+	}
+	errs := w.mcpMgr.ConnectAll(ctx, toMCPConfigs(w.cfg.MCPServers))
+	count, lerr := tools.RegisterMCPTools(ctx, w.reg, w.mcpMgr)
+	if lerr != nil {
+		errs = append(errs, lerr)
+	}
+	servers := w.mcpMgr.ConnectedServers()
+	var lines []string
+	lines = append(lines, fmt.Sprintf("MCP reloaded: %d/%d servers connected (%s), %d tools registered.",
+		len(servers), len(w.cfg.MCPServers), strings.Join(servers, ", "), count))
+	for _, err := range errs {
+		lines = append(lines, "  warning: "+err.Error())
+	}
+	return strings.Join(lines, "\n"), nil
 }
 
 func (w *wiredRuntime) Close() {
@@ -132,6 +167,7 @@ func wireRuntime(
 		provider: prov,
 		store:    store,
 		sess:     sess,
+		reg:      reg,
 		mcpMgr:   mcpMgr,
 		engine:   eng,
 	}, nil

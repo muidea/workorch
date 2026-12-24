@@ -109,6 +109,17 @@ func (t *ShellTool) Execute(ctx context.Context, args json.RawMessage) (ToolResu
 	return ToolResult{Output: output}, nil
 }
 
+// RunShellCommand executes command via bash -c in its own process group with a timeout.
+// It is shared by the LLM shell tool and TUI local !<cmd> execution.
+func RunShellCommand(ctx context.Context, dir, command string, timeout time.Duration) (output string, exitCode int, cancelled bool, err error) {
+	if timeout <= 0 {
+		timeout = defaultShellTimeout
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return runProcessGroup(runCtx, dir, "bash", "-c", command)
+}
+
 // runProcessGroup launches name args... in its own process group (Setpgid: true)
 // and kills the entire group with SIGKILL if ctx is cancelled.
 func runProcessGroup(ctx context.Context, dir, name string, args ...string) (output string, exitCode int, cancelled bool, err error) {

@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/config"
+	"github.com/muidea/workorch/internal/session"
 )
 
 func TestHeadlessPromptAndResume(t *testing.T) {
@@ -110,5 +111,74 @@ func TestHeadlessFullAutoStillBlocksOutOfWorkspace(t *testing.T) {
 	}
 	if !strings.Contains(toolResult, "permission denied") {
 		t.Fatalf("expected permission denied fed back to model, got %s", toolResult)
+	}
+}
+
+func TestDoctorCommandRedactsAPIKeyAndChecksEnv(t *testing.T) {
+	ws := t.TempDir()
+	cfgFile := filepath.Join(t.TempDir(), "config.toml")
+	secret := "sk-secret-doctor-test-999"
+	body := fmt.Sprintf("sessionDir = %q\n\n[provider]\nname = \"openai\"\nmodel = \"gpt-4o\"\nbaseURL = \"https://api.openai.com/v1\"\napiKey = %q\n", t.TempDir(), secret)
+	if err := os.WriteFile(cfgFile, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	root := newRootCmd()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"doctor", "--cwd", ws, "--config", cfgFile})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("doctor command failed: %v\noutput:\n%s", err, out.String())
+	}
+	txt := out.String()
+	if strings.Contains(txt, secret) {
+		t.Fatalf("doctor output MUST redact API key, got:\n%s", txt)
+	}
+	for _, want := range []string{"config:", "provider:", "apiKey=configured", "workspace:", "rules:", "skills:", "sessions:", "mcp:", "clipboard:"} {
+		if !strings.Contains(txt, want) {
+			t.Fatalf("expected doctor output to contain %q, got:\n%s", want, txt)
+		}
+	}
+}
+
+func TestSessionsListAndDeleteSubcommands(t *testing.T) {
+	ws := t.TempDir()
+	sessDir := t.TempDir()
+	cfgFile := filepath.Join(t.TempDir(), "config.toml")
+	body := fmt.Sprintf("sessionDir = %q\n\n[provider]\nname = \"openai\"\nmodel = \"gpt-4o\"\n", sessDir)
+	if err := os.WriteFile(cfgFile, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := session.NewStore(sessDir)
+	s1, err := store.Create(session.MetaPayload{CWD: ws, Model: "gpt-4o", Mode: "build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s1.Close()
+
+	runCLI := func(args ...string) string {
+		root := newRootCmd()
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs(args)
+		if err := root.Execute(); err != nil {
+			t.Fatalf("cli %v failed: %v\n%s", args, err, out.String())
+		}
+		return out.String()
+	}
+
+	if got := runCLI("sessions", "--cwd", ws, "--config", cfgFile); !strings.Contains(got, s1.ID) {
+		t.Fatalf("expected session ID in `sessions` output, got:\n%s", got)
+	}
+	if got := runCLI("sessions", "list", "--cwd", ws, "--config", cfgFile); !strings.Contains(got, s1.ID) {
+		t.Fatalf("expected session ID in `sessions list` output, got:\n%s", got)
+	}
+	if got := runCLI("sessions", "delete", s1.ID, "--cwd", ws, "--config", cfgFile); !strings.Contains(got, "Deleted session") {
+		t.Fatalf("expected delete confirmation, got:\n%s", got)
+	}
+	if got := runCLI("sessions", "--cwd", ws, "--config", cfgFile); !strings.Contains(got, "No saved sessions") {
+		t.Fatalf("expected empty list after delete, got:\n%s", got)
 	}
 }

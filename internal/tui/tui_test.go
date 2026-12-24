@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,9 +18,11 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/muidea/workorch/internal/agent"
+	"github.com/muidea/workorch/internal/config"
 	"github.com/muidea/workorch/internal/llm"
 	"github.com/muidea/workorch/internal/permission"
 	"github.com/muidea/workorch/internal/session"
+	"github.com/muidea/workorch/internal/tools"
 )
 
 type noopProvider struct{}
@@ -1329,5 +1332,234 @@ func TestClipboardCommandAvailableGuards(t *testing.T) {
 	t.Cleanup(func() { clipboardReadCommands = origReadCmds })
 	if _, err := readClipboard(); err == nil || !strings.Contains(err.Error(), "no clipboard tool found") {
 		t.Fatalf("expected clear missing-tool error when no backend is available, got %v", err)
+	}
+}
+
+func TestTUINewStatusAndLocalShell(t *testing.T) {
+	dir := t.TempDir()
+	store := session.NewStore(t.TempDir())
+	s1, err := store.Create(session.MetaPayload{CWD: dir, Model: "m1", Provider: "noop", Mode: "build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := agent.NewEngine(agent.Options{
+		CWD:      dir,
+		Model:    "m1",
+		Provider: noopProvider{},
+		Session:  s1,
+	})
+	m := NewModelWithStore(eng, dir, store, nil)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.entries = []entry{{role: "user", content: "old message"}}
+	m.sel = selection{active: true, anchor: selPoint{line: 0, col: 0}, cursor: selPoint{line: 0, col: 3}}
+
+	// 1. /status displays session ID, model, mode, permission, rules/skills/tools.
+	stOut := m.handleSlashCommand("/status")
+	if !stOut.handled {
+		t.Fatal("expected /status handled")
+	}
+	for _, want := range []string{s1.ID, "m1", "BUILD", "ask", "Rules:", "Skills:", "Tools:"} {
+		if !strings.Contains(stOut.notice, want) {
+			t.Fatalf("expected /status notice to contain %q, got:\n%s", want, stOut.notice)
+		}
+	}
+
+	// 2. /new creates a fresh persisted session and preserves the old one.
+	newOut := m.handleSlashCommand("/new")
+	if !newOut.handled || newOut.cmd == nil {
+		t.Fatalf("expected /new async cmd, got %+v", newOut)
+	}
+	m.Update(newOut.cmd())
+	s2ID := eng.SessionID()
+	if s2ID == "" || s2ID == s1.ID {
+		t.Fatalf("expected new distinct session ID, old=%q new=%q", s1.ID, s2ID)
+	}
+	if m.sel.active {
+		t.Fatal("expected selection cleared on /new")
+	}
+	list, err := store.List(dir)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("expected 2 persisted sessions after /new, got len=%d err=%v", len(list), err)
+	}
+	if last := m.entries[len(m.entries)-1]; !strings.Contains(last.content, "Started new session") {
+		t.Fatalf("expected 'Started new session' notice, got %q", last.content)
+	}
+
+	// 3. ! alone prints usage.
+	m.input.SetValue("!")
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if last := m.entries[len(m.entries)-1]; !strings.Contains(last.content, "Usage: !<shell command>") {
+		t.Fatalf("expected ! usage notice, got %q", last.content)
+	}
+
+	// 4. ! echo local-ok executes locally without calling LLM or polluting eng.Messages().
+	m.input.SetValue("! echo local-ok")
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil || !m.running {
+		t.Fatalf("expected local shell command started, cmd=%v running=%v", cmd != nil, m.running)
+	}
+	// Run the inner command directly without waiting on spinner tick.
+	msg := execBatchMsg(cmd, func(mm tea.Msg) bool {
+		_, ok := mm.(asyncOpDoneMsg)
+		return ok
+	})
+	if msg == nil {
+		t.Fatal("expected asyncOpDoneMsg from local shell command")
+	}
+	m.Update(msg)
+	if m.running {
+		t.Fatal("expected m.running=false after local shell completes")
+	}
+	if len(eng.Messages()) != 0 {
+		t.Fatalf("local !<cmd> must not pollute LLM messages, got %+v", eng.Messages())
+	}
+	if last := m.entries[len(m.entries)-1]; !strings.Contains(last.content, "local-ok") {
+		t.Fatalf("expected local shell output 'local-ok', got %q", last.content)
+	}
+
+	// 5. !<cmd> while running does NOT enqueue into LLM queuedInputs.
+	_, cancel := context.WithCancel(context.Background())
+	m.startRunning(cancel, "Thinking…")
+	m.input.SetValue("! echo should-not-queue")
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if len(eng.QueuedInputs()) != 0 {
+		t.Fatalf("expected !<cmd> while busy NOT queued for LLM, got %v", eng.QueuedInputs())
+	}
+	m.cancelActiveTurn()
+}
+
+func execBatchMsg(cmd tea.Cmd, match func(tea.Msg) bool) tea.Msg {
+	if cmd == nil {
+		return nil
+	}
+	msg := cmd()
+	if match(msg) {
+		return msg
+	}
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, sub := range batch {
+			if found := execBatchMsg(sub, match); found != nil {
+				return found
+			}
+		}
+	}
+	return nil
+}
+
+type fakeMCPTool struct{ name string }
+
+func (f fakeMCPTool) Name() string                    { return f.name }
+func (f fakeMCPTool) Description() string             { return f.name }
+func (f fakeMCPTool) JSONSchema() map[string]any      { return map[string]any{"type": "object"} }
+func (f fakeMCPTool) IsReadOnly(json.RawMessage) bool { return true }
+func (f fakeMCPTool) Preview(context.Context, json.RawMessage) (tools.PreviewInfo, error) {
+	return tools.PreviewInfo{Summary: f.name}, nil
+}
+func (f fakeMCPTool) Execute(context.Context, json.RawMessage) (tools.ToolResult, error) {
+	return tools.ToolResult{Output: "ok"}, nil
+}
+
+func TestTUIBatch2Commands(t *testing.T) {
+	dir := t.TempDir()
+	reg := tools.NewRegistry()
+	reg.Register(fakeMCPTool{name: "read_file"})
+	reg.Register(fakeMCPTool{name: "mcp_demo_search"})
+	skills := []config.Skill{{Name: "go-test", Path: filepath.Join(dir, "skills/go-test/SKILL.md"), Description: "Run Go tests"}}
+	eng := agent.NewEngine(agent.Options{
+		CWD:      dir,
+		Model:    "deepseek-flash",
+		Mode:     "build",
+		Provider: noopProvider{},
+		Registry: reg,
+		Skills:   skills,
+	})
+	m := NewModel(eng, dir, nil)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	reloaded := false
+	m.reloadMCP = func(context.Context) (string, error) {
+		reloaded = true
+		return "MCP reloaded: 1/1 servers connected (demo), 1 tools registered.", nil
+	}
+
+	// 1. /reasoning view, set, invalid, off, and arg completion.
+	if out := m.handleSlashCommand("/reasoning"); !strings.Contains(out.notice, "default") {
+		t.Fatalf("expected default reasoning notice, got %+v", out)
+	}
+	if out := m.handleSlashCommand("/reasoning bogus"); !strings.Contains(out.notice, "Invalid") {
+		t.Fatalf("expected invalid reasoning notice, got %+v", out)
+	}
+	m.input.SetValue("/reasoning hi")
+	m.updateCompletion()
+	if m.completion.kind != completionReasoningArg || len(m.completion.items) != 1 || m.completion.items[0].Label != "high" {
+		t.Fatalf("unexpected /reasoning completion: %+v", m.completion)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if eng.ReasoningEffort() != "high" {
+		t.Fatalf("expected reasoning=high after completion Enter, got %q", eng.ReasoningEffort())
+	}
+	m.handleSlashCommand("/reasoning off")
+	if eng.ReasoningEffort() != "" {
+		t.Fatalf("expected reasoning cleared on off, got %q", eng.ReasoningEffort())
+	}
+
+	// 2. /skills lists discovered skills.
+	if out := m.handleSlashCommand("/skills"); !strings.Contains(out.notice, "go-test") || !strings.Contains(out.notice, "skills/go-test/SKILL.md") {
+		t.Fatalf("unexpected /skills output: %+v", out)
+	}
+
+	// 3. /mcp lists tools and /mcp reload runs asynchronously.
+	if out := m.handleSlashCommand("/mcp"); !strings.Contains(out.notice, "mcp_demo_search") {
+		t.Fatalf("expected mcp tool in /mcp output, got %+v", out)
+	}
+	m.input.SetValue("/mcp r")
+	m.updateCompletion()
+	if m.completion.kind != completionMCPArg || len(m.completion.items) != 1 || m.completion.items[0].Label != "reload" {
+		t.Fatalf("unexpected /mcp completion: %+v", m.completion)
+	}
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	msg := execBatchMsg(cmd, func(mm tea.Msg) bool {
+		_, ok := mm.(asyncOpDoneMsg)
+		return ok
+	})
+	if msg == nil || !reloaded {
+		t.Fatalf("expected /mcp reload executed, msg=%v reloaded=%v", msg, reloaded)
+	}
+	m.Update(msg)
+	if last := m.entries[len(m.entries)-1]; !strings.Contains(last.content, "MCP reloaded") {
+		t.Fatalf("expected MCP reloaded entry, got %q", last.content)
+	}
+
+	// 4. /export writes Markdown with 0600 perms.
+	m.entries = []entry{
+		{role: "user", content: "export question"},
+		{role: "assistant", content: "export answer"},
+		{role: "tool", toolName: "read_file", summary: "a.go", output: "package a"},
+	}
+	exportPath := filepath.Join(dir, "sub", "chat.md")
+	out := m.handleSlashCommand("/export " + exportPath)
+	if !out.handled || !strings.Contains(out.notice, exportPath) {
+		t.Fatalf("unexpected /export notice: %+v", out)
+	}
+	data, err := os.ReadFile(exportPath)
+	if err != nil {
+		t.Fatalf("read exported file failed: %v", err)
+	}
+	if st, serr := os.Stat(exportPath); serr != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("expected 0600 export file, stat=%v err=%v", st, serr)
+	}
+	for _, want := range []string{"# WorkOrch Session Export", "export question", "export answer", "### Tool: `read_file`", "package a"} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("expected export markdown to contain %q, got:\n%s", want, string(data))
+		}
+	}
+
+	// 5. /init blocks in plan mode and returns startPrompt in build mode.
+	eng.SetMode("plan")
+	if out := m.handleSlashCommand("/init"); !strings.Contains(out.notice, "BUILD") || out.startPrompt != "" {
+		t.Fatalf("expected /init blocked in plan mode, got %+v", out)
+	}
+	eng.SetMode("build")
+	if out := m.handleSlashCommand("/init"); !out.handled || !strings.Contains(out.startPrompt, "AGENTS.md") {
+		t.Fatalf("expected /init startPrompt in build mode, got %+v", out)
 	}
 }

@@ -163,6 +163,72 @@ func (e *Engine) SessionID() string {
 	return e.sessionID
 }
 
+// SessionPath returns the JSONL file path of the attached session (if any).
+func (e *Engine) SessionPath() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.sess == nil {
+		return ""
+	}
+	return e.sess.Path
+}
+
+// ReasoningEffort returns the configured reasoning effort level.
+func (e *Engine) ReasoningEffort() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.reasoning
+}
+
+// SetReasoningEffort updates the reasoning effort level ("low", "medium", "high", or "" for default).
+// Returns false if effort is not a recognized value.
+func (e *Engine) SetReasoningEffort(effort string) bool {
+	norm := strings.ToLower(strings.TrimSpace(effort))
+	switch norm {
+	case "", "off", "none", "default":
+		norm = ""
+	case "low", "medium", "high":
+	default:
+		return false
+	}
+	e.mu.Lock()
+	e.reasoning = norm
+	e.mu.Unlock()
+	return true
+}
+
+// Rules returns a snapshot copy of discovered workspace rule documents.
+func (e *Engine) Rules() []config.RuleDoc {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.rules) == 0 {
+		return nil
+	}
+	out := make([]config.RuleDoc, len(e.rules))
+	copy(out, e.rules)
+	return out
+}
+
+// Skills returns a snapshot copy of discovered workspace skills.
+func (e *Engine) Skills() []config.Skill {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.skills) == 0 {
+		return nil
+	}
+	out := make([]config.Skill, len(e.skills))
+	copy(out, e.skills)
+	return out
+}
+
+// ToolNames returns all registered tool names in sorted order.
+func (e *Engine) ToolNames() []string {
+	if e.registry == nil {
+		return nil
+	}
+	return e.registry.Names()
+}
+
 // Mode returns "build" or "plan".
 func (e *Engine) Mode() string {
 	e.mu.Lock()

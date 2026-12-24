@@ -19,10 +19,17 @@ var slashCommands = []slashCommandDef{
 	{Name: "/build", Desc: "Switch to BUILD mode"},
 	{Name: "/perm", Args: "[read_only|ask|full_auto|reset]", Desc: "Adjust permission policy or grants"},
 	{Name: "/model", Args: "[id]", Desc: "View or switch active model"},
+	{Name: "/reasoning", Args: "[low|medium|high|off]", Desc: "View or set reasoning effort"},
 	{Name: "/compact", Desc: "Summarize earlier conversation"},
 	{Name: "/undo", Desc: "Restore latest git checkpoint"},
 	{Name: "/diff", Desc: "Show current git diff summary"},
 	{Name: "/trace", Desc: "Show token, cache%, and timing stats"},
+	{Name: "/status", Desc: "Show session, rules, skills, tools, and cache status"},
+	{Name: "/skills", Desc: "List discovered workspace skills"},
+	{Name: "/mcp", Args: "[reload]", Desc: "List MCP tools or reload connections"},
+	{Name: "/export", Args: "[path]", Desc: "Export conversation as Markdown"},
+	{Name: "/init", Desc: "Scan repository and update AGENTS.md"},
+	{Name: "/new", Desc: "Start a fresh persisted session"},
 	{Name: "/sessions", Args: "[id]", Desc: "Browse or resume saved sessions"},
 	{Name: "/clear", Desc: "Clear active conversation context"},
 	{Name: "/help", Desc: "Show commands and shortcuts"},
@@ -35,6 +42,8 @@ const (
 	completionNone completionKind = iota
 	completionSlash
 	completionPermArg
+	completionReasoningArg
+	completionMCPArg
 	completionFile
 )
 
@@ -67,6 +76,23 @@ var permArgOptions = []struct {
 	{name: "reset", desc: "Clear cached allow_session grants"},
 }
 
+var reasoningArgOptions = []struct {
+	name string
+	desc string
+}{
+	{name: "low", desc: "Faster responses, lower thinking budget"},
+	{name: "medium", desc: "Balanced reasoning effort"},
+	{name: "high", desc: "Deep reasoning for complex tasks"},
+	{name: "off", desc: "Clear explicit reasoning effort override"},
+}
+
+var mcpArgOptions = []struct {
+	name string
+	desc string
+}{
+	{name: "reload", desc: "Reconnect MCP servers and refresh tools"},
+}
+
 func (m *Model) updateCompletion() {
 	val := m.input.Value()
 	if val == "" || m.pending != nil || m.pickerOpen || m.permPickerOpen {
@@ -74,35 +100,42 @@ func (m *Model) updateCompletion() {
 		return
 	}
 
-	// 1a. Argument completion for /perm.
+	// 1a. Argument completion for /perm, /reasoning, and /mcp.
 	if !strings.Contains(val, "\n") && strings.HasPrefix(val, "/") {
 		lower := strings.ToLower(val)
-		for _, pfx := range []string{"/perm "} {
-			if strings.HasPrefix(lower, pfx) {
-				rest := lower[len(pfx):]
-				if !strings.Contains(rest, " ") {
-					var items []completionItem
-					for _, opt := range permArgOptions {
-						if strings.HasPrefix(opt.name, rest) {
-							items = append(items, completionItem{
-								Label:  opt.name,
-								Detail: opt.desc,
-								Insert: val[:len(pfx)] + opt.name,
-							})
-						}
-					}
-					if len(items) == 0 {
-						m.completion = completionState{}
-						return
-					}
-					sel := m.completion.selected
-					if m.completion.kind != completionPermArg || sel >= len(items) {
-						sel = 0
-					}
-					m.completion = completionState{kind: completionPermArg, items: items, selected: sel}
-					return
+		matchArg := func(pfx string, kind completionKind, opts []struct{ name, desc string }) bool {
+			if !strings.HasPrefix(lower, pfx) {
+				return false
+			}
+			rest := lower[len(pfx):]
+			if strings.Contains(rest, " ") {
+				return false
+			}
+			var items []completionItem
+			for _, opt := range opts {
+				if strings.HasPrefix(opt.name, rest) {
+					items = append(items, completionItem{
+						Label:  opt.name,
+						Detail: opt.desc,
+						Insert: val[:len(pfx)] + opt.name,
+					})
 				}
 			}
+			if len(items) == 0 {
+				m.completion = completionState{}
+				return true
+			}
+			sel := m.completion.selected
+			if m.completion.kind != kind || sel >= len(items) {
+				sel = 0
+			}
+			m.completion = completionState{kind: kind, items: items, selected: sel}
+			return true
+		}
+		if matchArg("/perm ", completionPermArg, permArgOptions) ||
+			matchArg("/reasoning ", completionReasoningArg, reasoningArgOptions) ||
+			matchArg("/mcp ", completionMCPArg, mcpArgOptions) {
+			return
 		}
 	}
 
@@ -167,7 +200,7 @@ func (m *Model) applySelectedCompletion() bool {
 	}
 	item := m.completion.items[m.completion.selected]
 	switch m.completion.kind {
-	case completionSlash, completionPermArg:
+	case completionSlash, completionPermArg, completionReasoningArg, completionMCPArg:
 		m.input.SetValue(item.Insert)
 		m.input.CursorEnd()
 	case completionFile:
@@ -292,6 +325,10 @@ func (m *Model) renderCompletionPopup(width int) string {
 	switch m.completion.kind {
 	case completionPermArg:
 		title = "Permission options (Tab/Enter, Esc)"
+	case completionReasoningArg:
+		title = "Reasoning effort (Tab/Enter, Esc)"
+	case completionMCPArg:
+		title = "MCP subcommands (Tab/Enter, Esc)"
 	case completionFile:
 		title = "Files (Tab/Enter, Esc)"
 	}
