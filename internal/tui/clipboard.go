@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,15 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 )
+
+const gtk3ClipboardReadScript = `import sys, gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, Gdk
+if Gdk.Display.get_default() is None:
+    sys.exit(1)
+t = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).wait_for_text()
+if t:
+    sys.stdout.write(t)`
 
 // Native clipboard utilities, in preference order. An OSC 52 escape sequence is
 // used as the portable fallback (for example over SSH or in containers) when no
@@ -34,6 +44,8 @@ var (
 		{"xsel", "--clipboard", "--output"},
 		{"pbpaste"},
 		{"powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"},
+		{"/usr/bin/python3", "-c", gtk3ClipboardReadScript},
+		{"python3", "-c", gtk3ClipboardReadScript},
 	}
 )
 
@@ -48,11 +60,13 @@ func clipboardCommandAvailable(cmd []string) bool {
 	if len(cmd) == 0 {
 		return false
 	}
-	switch cmd[0] {
+	switch filepath.Base(cmd[0]) {
 	case "wl-copy", "wl-paste":
 		return os.Getenv("WAYLAND_DISPLAY") != ""
 	case "xclip", "xsel":
 		return os.Getenv("DISPLAY") != ""
+	case "python3":
+		return os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
 	default:
 		return true
 	}

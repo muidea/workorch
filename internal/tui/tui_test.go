@@ -1296,3 +1296,38 @@ func TestTUIQueuedInputWhileRunning(t *testing.T) {
 		t.Fatalf("expected cancel notice to mention cleared queue, got %q", last.content)
 	}
 }
+
+func TestClipboardCommandAvailableGuards(t *testing.T) {
+	t.Setenv("WAYLAND_DISPLAY", "")
+	t.Setenv("DISPLAY", "")
+	if clipboardCommandAvailable([]string{"wl-copy"}) || clipboardCommandAvailable([]string{"wl-paste"}) {
+		t.Fatal("wl-* must require WAYLAND_DISPLAY")
+	}
+	if clipboardCommandAvailable([]string{"xclip"}) || clipboardCommandAvailable([]string{"xsel"}) {
+		t.Fatal("xclip/xsel must require DISPLAY")
+	}
+	if clipboardCommandAvailable([]string{"/usr/bin/python3"}) || clipboardCommandAvailable([]string{"python3"}) {
+		t.Fatal("python3 GTK3 fallback must require DISPLAY or WAYLAND_DISPLAY")
+	}
+	if !clipboardCommandAvailable([]string{"pbcopy"}) || !clipboardCommandAvailable([]string{"pbpaste"}) {
+		t.Fatal("pbcopy/pbpaste should not depend on X11/Wayland env vars")
+	}
+
+	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
+	if !clipboardCommandAvailable([]string{"wl-paste"}) || !clipboardCommandAvailable([]string{"/usr/bin/python3"}) || !clipboardCommandAvailable([]string{"python3"}) {
+		t.Fatal("WAYLAND_DISPLAY should enable wl-paste and python3 GTK3 fallback")
+	}
+
+	t.Setenv("WAYLAND_DISPLAY", "")
+	t.Setenv("DISPLAY", ":0")
+	if !clipboardCommandAvailable([]string{"xclip"}) || !clipboardCommandAvailable([]string{"/usr/bin/python3"}) || !clipboardCommandAvailable([]string{"python3"}) {
+		t.Fatal("DISPLAY should enable xclip and python3 GTK3 fallback")
+	}
+
+	origReadCmds := clipboardReadCommands
+	clipboardReadCommands = nil
+	t.Cleanup(func() { clipboardReadCommands = origReadCmds })
+	if _, err := readClipboard(); err == nil || !strings.Contains(err.Error(), "no clipboard tool found") {
+		t.Fatalf("expected clear missing-tool error when no backend is available, got %v", err)
+	}
+}

@@ -73,7 +73,7 @@ TUI 内置斜杠命令：`/plan`、`/build`、`/perm`（支持 `read_only|ask|fu
 | 复制可见视图 | `Ctrl+Y` | 复制当前屏幕上渲染后的对话文本（已去除 ANSI 样式），审批浮层中会复制完整审批详情与 Diff |
 | 粘贴剪贴板 | `Ctrl+V` 或鼠标右键 | 读取系统剪贴板并插入输入框光标处（末尾换行会被去掉；审批反馈单行输入框中的换行折成空格） |
 
-复制优先调用本机剪贴板工具（`wl-copy`、`xclip`、`xsel`、`pbcopy`、`Set-Clipboard`，带 `WAYLAND_DISPLAY`/`DISPLAY` 可用性判断与 3s 超时），找不到时回退到 OSC 52 转义序列（写入 `/dev/tty`，适配 SSH / 容器 / tmux / screen），超过 64KB 的选区会明确报错而不静默丢弃。粘贴只走本机工具（OSC 52 读需终端握手应答，因此不采用），未安装剪贴板工具时会提示安装 `wl-clipboard`/`xclip`/`xsel`；此时仍可用终端自带的 `Shift+Insert` / `Ctrl+Shift+V` 与括号粘贴（bracketed paste）。
+复制优先调用本机剪贴板工具（`wl-copy`、`xclip`、`xsel`、`pbcopy`、`Set-Clipboard`，带 `WAYLAND_DISPLAY`/`DISPLAY` 可用性判断与 3s 超时），找不到时回退到 OSC 52 转义序列（写入 `/dev/tty`，适配 SSH / 容器 / tmux / screen），超过 64KB 的选区会明确报错而不静默丢弃。粘贴优先走本机工具，在未安装 `wl-clipboard`/`xclip`/`xsel` 的 Linux 桌面环境下会自动回退到系统 `python3` + GTK3（`Gtk.Clipboard`）；若无可用后端（OSC 52 读需终端握手应答，因此不采用）则会提示安装工具，此时仍可用终端自带的 `Shift+Insert` / `Ctrl+Shift+V` 与括号粘贴（bracketed paste）。
 
 ## 历史架构归档
 
