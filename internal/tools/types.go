@@ -3,8 +3,13 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 )
+
+// ErrDelegateUnavailable signals that an editor delegate does not support the requested
+// method and callers may seamlessly fall back to local execution.
+var ErrDelegateUnavailable = errors.New("delegate unavailable")
 
 // MaxOutputBytes bounds every tool result fed back into the LLM context (16KB).
 const MaxOutputBytes = 16 * 1024
@@ -16,6 +21,9 @@ type PreviewInfo struct {
 	RiskLevel      string // "low" | "medium" | "high"
 	TargetPath     string
 	OutOfWorkspace bool
+	OldText        *string // nil when creating a new file
+	NewText        string
+	HasFileDiff    bool
 }
 
 // ToolResult is returned by Tool.Execute. Errors, unknown tools, and non-zero

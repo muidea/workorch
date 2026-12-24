@@ -301,6 +301,11 @@ func (e *Engine) ProviderName() string {
 	return p.Name()
 }
 
+// Provider returns the active LLM provider safely.
+func (e *Engine) Provider() llm.Provider {
+	return e.getProvider()
+}
+
 func (e *Engine) getProvider() llm.Provider {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -711,6 +716,10 @@ func (e *Engine) RunTurn(ctx context.Context, userContent string) (RunTurnResult
 		resultBlocks := e.executeToolBatch(ctx, step, turnIdx, toolUses, &checkpointedThisTurn, emit)
 		toolMsg := llm.Message{Role: llm.RoleTool, Content: resultBlocks}
 		e.appendMessage(toolMsg)
+		if ctx.Err() != nil {
+			emit(Event{Type: EventTurnEnd, StopReason: "cancelled", Usage: totalUsage, Step: step})
+			return RunTurnResult{StopReason: "cancelled", Usage: totalUsage, Steps: step}, ctx.Err()
+		}
 
 		if step < maxLoop {
 			injectQueued(step)
@@ -783,13 +792,17 @@ func (e *Engine) executeToolBatch(
 			for k := i; k < j; k++ {
 				pc := prepared[k]
 				emit(Event{
-					Type:       EventToolCall,
-					Step:       step,
-					ToolCallID: pc.block.ToolCallID,
-					ToolName:   pc.block.ToolName,
-					Arguments:  pc.block.Arguments,
-					Summary:    pc.preview.Summary,
-					Diff:       pc.preview.Diff,
+					Type:        EventToolCall,
+					Step:        step,
+					ToolCallID:  pc.block.ToolCallID,
+					ToolName:    pc.block.ToolName,
+					Arguments:   pc.block.Arguments,
+					Summary:     pc.preview.Summary,
+					Diff:        pc.preview.Diff,
+					TargetPath:  pc.preview.TargetPath,
+					OldText:     pc.preview.OldText,
+					NewText:     pc.preview.NewText,
+					HasFileDiff: pc.preview.HasFileDiff,
 				})
 				g.Go(func() error {
 					res := e.registry.Execute(gctx, pc.block.ToolName, pc.args)
@@ -823,13 +836,17 @@ func (e *Engine) executeToolBatch(
 		pc := prepared[i]
 		i++
 		emit(Event{
-			Type:       EventToolCall,
-			Step:       step,
-			ToolCallID: pc.block.ToolCallID,
-			ToolName:   pc.block.ToolName,
-			Arguments:  pc.block.Arguments,
-			Summary:    pc.preview.Summary,
-			Diff:       pc.preview.Diff,
+			Type:        EventToolCall,
+			Step:        step,
+			ToolCallID:  pc.block.ToolCallID,
+			ToolName:    pc.block.ToolName,
+			Arguments:   pc.block.Arguments,
+			Summary:     pc.preview.Summary,
+			Diff:        pc.preview.Diff,
+			TargetPath:  pc.preview.TargetPath,
+			OldText:     pc.preview.OldText,
+			NewText:     pc.preview.NewText,
+			HasFileDiff: pc.preview.HasFileDiff,
 		})
 
 		if !pc.exists {
@@ -885,16 +902,24 @@ func (e *Engine) executeToolBatch(
 			Summary:     pc.preview.Summary,
 			DiffPreview: pc.preview.Diff,
 			RiskLevel:   pc.preview.RiskLevel,
+			TargetPath:  pc.preview.TargetPath,
+			OldText:     pc.preview.OldText,
+			NewText:     pc.preview.NewText,
+			HasFileDiff: pc.preview.HasFileDiff,
 		}
 		if e.gate.Mode() == permission.ModeAsk || pc.preview.OutOfWorkspace {
 			emit(Event{
-				Type:       EventApprovalRequired,
-				Step:       step,
-				ToolCallID: pc.block.ToolCallID,
-				ToolName:   pc.block.ToolName,
-				Summary:    pc.preview.Summary,
-				Diff:       pc.preview.Diff,
-				Approval:   &req,
+				Type:        EventApprovalRequired,
+				Step:        step,
+				ToolCallID:  pc.block.ToolCallID,
+				ToolName:    pc.block.ToolName,
+				Summary:     pc.preview.Summary,
+				Diff:        pc.preview.Diff,
+				TargetPath:  pc.preview.TargetPath,
+				OldText:     pc.preview.OldText,
+				NewText:     pc.preview.NewText,
+				HasFileDiff: pc.preview.HasFileDiff,
+				Approval:    &req,
 			})
 		}
 		resp, err := e.gate.CheckAndApprove(ctx, req, isRO, pc.preview.OutOfWorkspace, pc.preview.TargetPath)
@@ -922,6 +947,9 @@ func (e *Engine) executeToolBatch(
 				Output:     msg,
 				IsError:    true,
 			})
+			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+				break
+			}
 			continue
 		}
 
@@ -960,12 +988,37 @@ func (e *Engine) executeToolBatch(
 			IsError:    res.IsError,
 		})
 	}
+	for _, pc := range prepared {
+		if results[pc.idx].ToolCallID == "" {
+			results[pc.idx] = llm.ContentBlock{
+				Type:       "tool_result",
+				ToolCallID: pc.block.ToolCallID,
+				ToolName:   pc.block.ToolName,
+				Text:       "cancelled",
+				IsError:    true,
+			}
+		}
+	}
 	return results
 }
 
 // NewReadOnlySubagentRunner returns a SubagentRunner bound to a short-lived read-only Engine.
 func NewReadOnlySubagentRunner(provider llm.Provider, model string, fence *permission.PathFence, cwd string, rules []config.RuleDoc) tools.SubagentRunner {
+	return NewDynamicReadOnlySubagentRunner(func() (llm.Provider, string) {
+		return provider, model
+	}, fence, cwd, rules)
+}
+
+// NewDynamicReadOnlySubagentRunner resolves the active provider and model on each subagent invocation.
+func NewDynamicReadOnlySubagentRunner(getProvider func() (llm.Provider, string), fence *permission.PathFence, cwd string, rules []config.RuleDoc) tools.SubagentRunner {
 	return func(ctx context.Context, prompt string) (string, error) {
+		if getProvider == nil {
+			return "", fmt.Errorf("subagent provider getter is not configured")
+		}
+		provider, model := getProvider()
+		if provider == nil {
+			return "", fmt.Errorf("subagent provider is not configured")
+		}
 		roReg := tools.NewRegistry()
 		roReg.Register(tools.NewReadFileTool(fence, nil))
 		roReg.Register(tools.NewGlobTool(fence))

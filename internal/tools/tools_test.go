@@ -278,3 +278,54 @@ func TestUnregisterMCPTools(t *testing.T) {
 		t.Fatalf("expected only builtin read_file remaining, got %v", names)
 	}
 }
+
+type errorFSDelegate struct {
+	readErr  error
+	writeErr error
+	used     bool
+}
+
+func (e *errorFSDelegate) ReadTextFile(context.Context, string, int, int) (string, bool, error) {
+	return "", e.used, e.readErr
+}
+
+func (e *errorFSDelegate) WriteTextFile(context.Context, string, string) (bool, error) {
+	return e.used, e.writeErr
+}
+
+func TestFSDelegateErrorDoesNotSilentlyFallback(t *testing.T) {
+	dir := t.TempDir()
+	fence, err := permission.NewPathFence(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	abs, _, _ := fence.Resolve("secret.txt")
+	if err := os.WriteFile(abs, []byte("disk content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-ErrDelegateUnavailable error must surface instead of bypassing the editor.
+	errDel := &errorFSDelegate{readErr: os.ErrPermission, writeErr: os.ErrPermission, used: true}
+	rf := NewReadFileTool(fence, errDel)
+	if res, _ := rf.Execute(context.Background(), json.RawMessage(`{"path":"secret.txt"}`)); !res.IsError || !strings.Contains(res.Output, "via client") {
+		t.Fatalf("expected client read error surfaced, got %+v", res)
+	}
+	wf := NewWriteFileTool(fence, errDel)
+	if res, _ := wf.Execute(context.Background(), json.RawMessage(`{"path":"secret.txt","content":"new"}`)); !res.IsError || !strings.Contains(res.Output, "via client") {
+		t.Fatalf("expected client write error surfaced, got %+v", res)
+	}
+	ef := NewEditFileTool(fence, errDel)
+	if res, _ := ef.Execute(context.Background(), json.RawMessage(`{"path":"secret.txt","old_string":"disk","new_string":"x"}`)); !res.IsError {
+		t.Fatalf("expected edit_file client read error surfaced, got %+v", res)
+	}
+	if data, _ := os.ReadFile(abs); string(data) != "disk content" {
+		t.Fatalf("disk file must remain untouched on client error, got %q", string(data))
+	}
+
+	// ErrDelegateUnavailable must seamlessly fall back to local disk.
+	unavailDel := &errorFSDelegate{readErr: ErrDelegateUnavailable, writeErr: ErrDelegateUnavailable, used: false}
+	rf2 := NewReadFileTool(fence, unavailDel)
+	if res, _ := rf2.Execute(context.Background(), json.RawMessage(`{"path":"secret.txt"}`)); res.IsError || !strings.Contains(res.Output, "disk content") {
+		t.Fatalf("expected fallback read on ErrDelegateUnavailable, got %+v", res)
+	}
+}

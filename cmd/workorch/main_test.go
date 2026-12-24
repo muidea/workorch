@@ -64,12 +64,30 @@ func TestACPSmokeViaRunACP(t *testing.T) {
 	if err := runACP(context.Background(), cfg, in, &out, io.Discard, nil); err != nil {
 		t.Fatalf("runACP failed: %v", err)
 	}
-	var resp map[string]any
+	var resp struct {
+		Result struct {
+			ProtocolVersion   int   `json:"protocolVersion"`
+			AuthMethods       []any `json:"authMethods"`
+			AgentCapabilities struct {
+				LoadSession         bool `json:"loadSession"`
+				SessionCapabilities struct {
+					List   *struct{} `json:"list"`
+					Resume *struct{} `json:"resume"`
+					Close  *struct{} `json:"close"`
+				} `json:"sessionCapabilities"`
+			} `json:"agentCapabilities"`
+		} `json:"result"`
+	}
 	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &resp); err != nil {
 		t.Fatalf("invalid JSON-RPC stdout: %q (%v)", out.String(), err)
 	}
-	if resp["result"] == nil {
-		t.Fatalf("expected initialize result, got %v", resp)
+	if resp.Result.ProtocolVersion != 1 || !resp.Result.AgentCapabilities.LoadSession {
+		t.Fatalf("unexpected initialize result: %+v", resp.Result)
+	}
+	if resp.Result.AuthMethods == nil || resp.Result.AgentCapabilities.SessionCapabilities.List == nil ||
+		resp.Result.AgentCapabilities.SessionCapabilities.Resume == nil ||
+		resp.Result.AgentCapabilities.SessionCapabilities.Close == nil {
+		t.Fatalf("expected authMethods=[] and sessionCapabilities objects, got %s", out.String())
 	}
 }
 

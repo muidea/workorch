@@ -57,26 +57,45 @@ type ClientFSCaps struct {
 
 type PeerInfo struct {
 	Name    string `json:"name"`
+	Title   string `json:"title,omitempty"`
 	Version string `json:"version"`
+}
+
+type AuthMethod struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
 }
 
 type InitializeResult struct {
 	ProtocolVersion   int               `json:"protocolVersion"`
 	AgentInfo         PeerInfo          `json:"agentInfo"`
 	AgentCapabilities AgentCapabilities `json:"agentCapabilities"`
+	AuthMethods       []AuthMethod      `json:"authMethods"`
 }
 
 type AgentCapabilities struct {
 	LoadSession         bool                `json:"loadSession"`
+	PromptCapabilities  PromptCapabilities  `json:"promptCapabilities"`
+	MCPCapabilities     MCPCapabilities     `json:"mcpCapabilities"`
 	SessionCapabilities SessionCapabilities `json:"sessionCapabilities"`
-	Modes               []ModeInfo          `json:"modes"`
-	SystemPrompt        SystemPromptCaps    `json:"systemPrompt"`
+}
+
+type PromptCapabilities struct {
+	Image           bool `json:"image"`
+	Audio           bool `json:"audio"`
+	EmbeddedContext bool `json:"embeddedContext"`
+}
+
+type MCPCapabilities struct {
+	HTTP bool `json:"http"`
+	SSE  bool `json:"sse"`
 }
 
 type SessionCapabilities struct {
-	List   bool `json:"list"`
-	Resume bool `json:"resume"`
-	Close  bool `json:"close"`
+	List   *struct{} `json:"list,omitempty"`
+	Resume *struct{} `json:"resume,omitempty"`
+	Close  *struct{} `json:"close,omitempty"`
 }
 
 type ModeInfo struct {
@@ -85,39 +104,105 @@ type ModeInfo struct {
 	Description string `json:"description,omitempty"`
 }
 
-type SystemPromptCaps struct {
-	Append   bool `json:"append"`
-	Override bool `json:"override"`
+type SessionModeState struct {
+	CurrentModeID  string     `json:"currentModeId"`
+	AvailableModes []ModeInfo `json:"availableModes"`
 }
 
-type SystemPromptParam struct {
-	Append   string `json:"append,omitempty"`
-	Override string `json:"override,omitempty"`
+type EnvVariable struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+type HTTPHeader struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// MCPServerParam matches the ACP v1 McpServer schema (stdio / http / sse).
+type MCPServerParam struct {
+	Type    string        `json:"type,omitempty"`
+	Name    string        `json:"name"`
+	Command string        `json:"command,omitempty"`
+	Args    []string      `json:"args,omitempty"`
+	Env     []EnvVariable `json:"env,omitempty"`
+	URL     string        `json:"url,omitempty"`
+	Headers []HTTPHeader  `json:"headers,omitempty"`
+}
+
+func toMCPServerConfig(p MCPServerParam) mcpclient.ServerConfig {
+	var env map[string]string
+	if len(p.Env) > 0 {
+		env = make(map[string]string, len(p.Env))
+		for _, kv := range p.Env {
+			if kv.Name != "" {
+				env[kv.Name] = kv.Value
+			}
+		}
+	}
+	var headers map[string]string
+	if len(p.Headers) > 0 {
+		headers = make(map[string]string, len(p.Headers))
+		for _, kv := range p.Headers {
+			if kv.Name != "" {
+				headers[kv.Name] = kv.Value
+			}
+		}
+	}
+	transport := p.Type
+	if transport == "" {
+		if p.Command != "" {
+			transport = "stdio"
+		} else if p.URL != "" {
+			transport = "http"
+		}
+	}
+	return mcpclient.ServerConfig{
+		Name:      p.Name,
+		Transport: transport,
+		Command:   p.Command,
+		Args:      p.Args,
+		Env:       env,
+		URL:       p.URL,
+		Headers:   headers,
+	}
 }
 
 type SessionNewParams struct {
-	CWD          string                   `json:"cwd"`
-	MCPServers   []mcpclient.ServerConfig `json:"mcpServers,omitempty"`
-	Mode         string                   `json:"mode,omitempty"`
-	SystemPrompt *SystemPromptParam       `json:"systemPrompt,omitempty"`
+	CWD        string           `json:"cwd"`
+	MCPServers []MCPServerParam `json:"mcpServers,omitempty"`
 }
 
-type SessionResult struct {
-	SessionID     string         `json:"sessionId"`
-	CWD           string         `json:"cwd"`
-	Mode          string         `json:"mode"`
-	ConfigOptions []ConfigOption `json:"configOptions,omitempty"`
+type ConfigOptionValue struct {
+	Value       string `json:"value"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
 }
 
 type ConfigOption struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	CurrentValue string `json:"currentValue"`
+	ID           string              `json:"id"`
+	Name         string              `json:"name"`
+	Description  string              `json:"description,omitempty"`
+	Category     string              `json:"category,omitempty"`
+	Type         string              `json:"type"`
+	CurrentValue string              `json:"currentValue"`
+	Options      []ConfigOptionValue `json:"options"`
+}
+
+type SessionResult struct {
+	SessionID     string            `json:"sessionId"`
+	Modes         *SessionModeState `json:"modes,omitempty"`
+	ConfigOptions []ConfigOption    `json:"configOptions,omitempty"`
+}
+
+type SetConfigOptionResult struct {
+	ConfigOptions []ConfigOption `json:"configOptions"`
 }
 
 type SessionLoadParams struct {
-	SessionID string `json:"sessionId"`
-	CWD       string `json:"cwd,omitempty"`
+	SessionID  string           `json:"sessionId"`
+	CWD        string           `json:"cwd,omitempty"`
+	MCPServers []MCPServerParam `json:"mcpServers,omitempty"`
 }
 
 type SessionListParams struct {
@@ -150,9 +235,22 @@ type SessionSetConfigOptionParams struct {
 	Value     string `json:"value"`
 }
 
+type EmbeddedResource struct {
+	URI      string `json:"uri"`
+	MIMEType string `json:"mimeType,omitempty"`
+	Text     string `json:"text,omitempty"`
+	Blob     string `json:"blob,omitempty"`
+}
+
 type PromptContentBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
+	Type        string            `json:"type"`
+	Text        string            `json:"text,omitempty"`
+	URI         string            `json:"uri,omitempty"`
+	Name        string            `json:"name,omitempty"`
+	Title       string            `json:"title,omitempty"`
+	Description string            `json:"description,omitempty"`
+	MIMEType    string            `json:"mimeType,omitempty"`
+	Resource    *EmbeddedResource `json:"resource,omitempty"`
 }
 
 type SessionPromptParams struct {
@@ -174,6 +272,11 @@ type SessionUpdateParams struct {
 	Update    any    `json:"update"`
 }
 
+type ToolCallLocation struct {
+	Path string `json:"path"`
+	Line int    `json:"line,omitempty"`
+}
+
 // Agent -> Client session/request_permission payload.
 type RequestPermissionParams struct {
 	SessionID string             `json:"sessionId"`
@@ -182,11 +285,12 @@ type RequestPermissionParams struct {
 }
 
 type PermissionToolCall struct {
-	ToolCallID string `json:"toolCallId"`
-	Title      string `json:"title"`
-	Kind       string `json:"kind,omitempty"`
-	Diff       string `json:"diff,omitempty"`
-	RiskLevel  string `json:"riskLevel,omitempty"`
+	ToolCallID string             `json:"toolCallId"`
+	Title      string             `json:"title,omitempty"`
+	Kind       string             `json:"kind,omitempty"`
+	Status     string             `json:"status,omitempty"`
+	Content    []any              `json:"content,omitempty"`
+	Locations  []ToolCallLocation `json:"locations,omitempty"`
 }
 
 type PermissionOption struct {

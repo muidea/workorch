@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -64,8 +65,12 @@ func computeEdit(content string, a editFileArgs) (string, int, error) {
 
 func (t *EditFileTool) readCurrent(ctx context.Context, absPath string) (string, error) {
 	if t.delegate != nil {
-		if content, used, err := t.delegate.ReadTextFile(ctx, absPath, 0, 0); err == nil && used {
+		content, used, err := t.delegate.ReadTextFile(ctx, absPath, 0, 0)
+		if used && err == nil {
 			return content, nil
+		}
+		if used && err != nil && !errors.Is(err, ErrDelegateUnavailable) {
+			return "", err
 		}
 	}
 	data, err := os.ReadFile(absPath)
@@ -89,9 +94,16 @@ func (t *EditFileTool) Preview(ctx context.Context, args json.RawMessage) (Previ
 		risk = "high"
 	}
 	diff := ""
+	var oldPtr *string
+	newText := ""
+	hasFileDiff := false
 	if current, rerr := t.readCurrent(ctx, abs); rerr == nil {
 		if updated, _, cerr := computeEdit(current, a); cerr == nil {
 			diff = UnifiedDiff(a.Path, current, updated)
+			oldCopy := current
+			oldPtr = &oldCopy
+			newText = updated
+			hasFileDiff = true
 		}
 	}
 	return PreviewInfo{
@@ -100,6 +112,9 @@ func (t *EditFileTool) Preview(ctx context.Context, args json.RawMessage) (Previ
 		RiskLevel:      risk,
 		TargetPath:     abs,
 		OutOfWorkspace: !inWS,
+		OldText:        oldPtr,
+		NewText:        newText,
+		HasFileDiff:    hasFileDiff,
 	}, nil
 }
 
@@ -121,8 +136,12 @@ func (t *EditFileTool) Execute(ctx context.Context, args json.RawMessage) (ToolR
 		return errorResult("%v", err), nil
 	}
 	if t.delegate != nil {
-		if used, derr := t.delegate.WriteTextFile(ctx, abs, updated); derr == nil && used {
+		used, derr := t.delegate.WriteTextFile(ctx, abs, updated)
+		if used && derr == nil {
 			return ToolResult{Output: fmt.Sprintf("edited %s (%d replacement(s))", a.Path, count)}, nil
+		}
+		if used && derr != nil && !errors.Is(derr, ErrDelegateUnavailable) {
+			return errorResult("write %s via client: %v", a.Path, derr), nil
 		}
 	}
 	perm := os.FileMode(0o644)

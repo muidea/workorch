@@ -17,6 +17,11 @@ type Handler interface {
 	HandleNotification(ctx context.Context, method string, params json.RawMessage)
 }
 
+type postReplyResult struct {
+	result     any
+	afterReply func()
+}
+
 // Transport implements bidirectional newline-delimited JSON-RPC 2.0 over stdio.
 // Writes to stdout are strictly serialized and contain only single-line JSON messages.
 type Transport struct {
@@ -139,6 +144,11 @@ func (t *Transport) Serve(ctx context.Context, h Handler) error {
 					go func() {
 						defer wg.Done()
 						res, rpcErr := h.HandleRequest(connCtx, req.Method, req.Params)
+						var afterReply func()
+						if pr, ok := res.(postReplyResult); ok {
+							res = pr.result
+							afterReply = pr.afterReply
+						}
 						reply := RPCMessage{ID: req.ID}
 						if rpcErr != nil {
 							reply.Error = rpcErr
@@ -150,7 +160,9 @@ func (t *Transport) Serve(ctx context.Context, h Handler) error {
 								reply.Result = raw
 							}
 						}
-						_ = t.writeJSON(reply)
+						if werr := t.writeJSON(reply); werr == nil && rpcErr == nil && reply.Error == nil && afterReply != nil {
+							afterReply()
+						}
 					}()
 				}
 			}

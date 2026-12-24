@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -40,7 +41,24 @@ type writeFileArgs struct {
 	Content string `json:"content"`
 }
 
-func (t *WriteFileTool) Preview(_ context.Context, args json.RawMessage) (PreviewInfo, error) {
+func (t *WriteFileTool) readCurrent(ctx context.Context, absPath string) (string, bool) {
+	if t.delegate != nil {
+		content, used, err := t.delegate.ReadTextFile(ctx, absPath, 0, 0)
+		if used && err == nil {
+			return content, true
+		}
+		if used && err != nil && !errors.Is(err, ErrDelegateUnavailable) {
+			return "", false
+		}
+	}
+	data, rerr := os.ReadFile(absPath)
+	if rerr != nil {
+		return "", false
+	}
+	return string(data), true
+}
+
+func (t *WriteFileTool) Preview(ctx context.Context, args json.RawMessage) (PreviewInfo, error) {
 	var a writeFileArgs
 	if err := json.Unmarshal(args, &a); err != nil {
 		return PreviewInfo{}, err
@@ -49,9 +67,11 @@ func (t *WriteFileTool) Preview(_ context.Context, args json.RawMessage) (Previe
 	if err != nil {
 		return PreviewInfo{}, err
 	}
-	old := ""
-	if data, rerr := os.ReadFile(abs); rerr == nil {
-		old = string(data)
+	old, existed := t.readCurrent(ctx, abs)
+	var oldPtr *string
+	if existed {
+		oldCopy := old
+		oldPtr = &oldCopy
 	}
 	risk := "medium"
 	if !inWS {
@@ -63,6 +83,9 @@ func (t *WriteFileTool) Preview(_ context.Context, args json.RawMessage) (Previe
 		RiskLevel:      risk,
 		TargetPath:     abs,
 		OutOfWorkspace: !inWS,
+		OldText:        oldPtr,
+		NewText:        a.Content,
+		HasFileDiff:    true,
 	}, nil
 }
 
@@ -79,8 +102,12 @@ func (t *WriteFileTool) Execute(ctx context.Context, args json.RawMessage) (Tool
 		return errorResult("%v", err), nil
 	}
 	if t.delegate != nil {
-		if used, derr := t.delegate.WriteTextFile(ctx, abs, a.Content); derr == nil && used {
+		used, derr := t.delegate.WriteTextFile(ctx, abs, a.Content)
+		if used && derr == nil {
 			return ToolResult{Output: fmt.Sprintf("wrote %s (%d bytes)", a.Path, len(a.Content))}, nil
+		}
+		if used && derr != nil && !errors.Is(derr, ErrDelegateUnavailable) {
+			return errorResult("write %s via client: %v", a.Path, derr), nil
 		}
 	}
 	perm := os.FileMode(0o644)

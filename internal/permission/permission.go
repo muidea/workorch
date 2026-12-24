@@ -34,6 +34,10 @@ type ApprovalRequest struct {
 	Summary     string // Human-readable summary (command or file path)
 	DiffPreview string // Unified diff before write/edit
 	RiskLevel   string // "low" | "medium" | "high"
+	TargetPath  string
+	OldText     *string // nil when creating a new file
+	NewText     string
+	HasFileDiff bool
 }
 
 // ApprovalResponse conveys the user/client decision and optional deny reason.

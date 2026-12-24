@@ -25,26 +25,30 @@ const (
 
 // Event carries typed payload fields corresponding to Type.
 type Event struct {
-	Type       EventType
-	SessionID  string
-	TurnIndex  int
-	Step       int
-	Text       string // text_delta | thinking_delta
-	Reset      bool   // thinking_delta: reset buffered thinking before a retried attempt
-	ToolCallID string
-	ToolName   string
-	Arguments  string // raw JSON for tool_call
-	Summary    string // human-readable summary for tool_call
-	Diff       string // unified diff preview for tool_call / approval_required
-	IsError    bool
-	Output     string // tool_result
-	Todos      []session.TodoItem
-	Approval   *permission.ApprovalRequest
-	StopReason string // turn_end: "end_turn" | "max_tokens" | "paused_max_loop" | "cancelled"
-	Usage      llm.Usage
-	Mode       string // session_meta
-	Model      string // session_meta
-	CWD        string // session_meta
+	Type        EventType
+	SessionID   string
+	TurnIndex   int
+	Step        int
+	Text        string // text_delta | thinking_delta
+	Reset       bool   // thinking_delta: reset buffered thinking before a retried attempt
+	ToolCallID  string
+	ToolName    string
+	Arguments   string // raw JSON for tool_call
+	Summary     string // human-readable summary for tool_call
+	Diff        string // unified diff preview for tool_call / approval_required
+	TargetPath  string
+	OldText     *string // nil when creating a new file
+	NewText     string
+	HasFileDiff bool
+	IsError     bool
+	Output      string // tool_result
+	Todos       []session.TodoItem
+	Approval    *permission.ApprovalRequest
+	StopReason  string // turn_end: "end_turn" | "max_tokens" | "paused_max_loop" | "cancelled"
+	Usage       llm.Usage
+	Mode        string // session_meta
+	Model       string // session_meta
+	CWD         string // session_meta
 }
 
 // EventSink receives streaming events for TUI or ACP v1 projection.

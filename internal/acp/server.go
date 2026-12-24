@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -150,24 +151,27 @@ func (s *Server) handleInitialize(params json.RawMessage) (any, *RPCError) {
 		ProtocolVersion: ProtocolVersion,
 		AgentInfo: PeerInfo{
 			Name:    "workorch",
+			Title:   "WorkOrch",
 			Version: s.cfg.Version,
 		},
 		AgentCapabilities: AgentCapabilities{
 			LoadSession: true,
+			PromptCapabilities: PromptCapabilities{
+				Image:           false,
+				Audio:           false,
+				EmbeddedContext: true,
+			},
+			MCPCapabilities: MCPCapabilities{
+				HTTP: true,
+				SSE:  true,
+			},
 			SessionCapabilities: SessionCapabilities{
-				List:   true,
-				Resume: true,
-				Close:  true,
-			},
-			Modes: []ModeInfo{
-				{ID: "build", Name: "Build", Description: "Inspect, edit, and run commands"},
-				{ID: "plan", Name: "Plan", Description: "Read-only planning mode"},
-			},
-			SystemPrompt: SystemPromptCaps{
-				Append:   true,
-				Override: true,
+				List:   &struct{}{},
+				Resume: &struct{}{},
+				Close:  &struct{}{},
 			},
 		},
+		AuthMethods: []AuthMethod{},
 	}, nil
 }
 
@@ -177,8 +181,7 @@ func (s *Server) buildSession(
 	mode string,
 	sess *session.Session,
 	initialState *session.ReplayedState,
-	mcpServers []mcpclient.ServerConfig,
-	sysPrompt *SystemPromptParam,
+	mcpServers []MCPServerParam,
 ) (*acpSession, error) {
 	fence, err := permission.NewPathFence(cwd)
 	if err != nil {
@@ -195,7 +198,14 @@ func (s *Server) buildSession(
 	if permMode == "" {
 		permMode = permission.ModeAsk
 	}
-	gate := permission.NewGate(permMode, NewACPApprover(s.transport, sess.ID))
+
+	as := &acpSession{
+		id:   sess.ID,
+		cwd:  fence.Root(),
+		sess: sess,
+	}
+
+	gate := permission.NewGate(permMode, NewACPApprover(s.transport, sess.ID, as.cancelActiveTurn))
 	sink := NewACPEventSink(s.transport, sess.ID)
 	fsDel := NewClientFSDelegate(s.transport, sess.ID, caps)
 	termDel := NewClientTerminalDelegate(s.transport, sess.ID, caps)
@@ -205,7 +215,12 @@ func (s *Server) buildSession(
 	reg := tools.NewRegistry()
 
 	var eng *agent.Engine
-	subRunner := agent.NewReadOnlySubagentRunner(s.cfg.Provider, s.cfg.Config.Provider.Model, fence, fence.Root(), rules)
+	subRunner := agent.NewDynamicReadOnlySubagentRunner(func() (llm.Provider, string) {
+		if eng != nil {
+			return eng.Provider(), eng.Model()
+		}
+		return s.cfg.Provider, s.cfg.Config.Provider.Model
+	}, fence, fence.Root(), rules)
 	tools.RegisterBuiltins(reg, fence, fsDel, termDel, config.DefaultShellTimeout, func(items []session.TodoItem) {
 		if eng != nil {
 			eng.NotifyTodoUpdate(items)
@@ -225,7 +240,9 @@ func (s *Server) buildSession(
 			Headers:   ms.Headers,
 		})
 	}
-	allMCP = append(allMCP, mcpServers...)
+	for _, ms := range mcpServers {
+		allMCP = append(allMCP, toMCPServerConfig(ms))
+	}
 	if len(allMCP) > 0 {
 		for _, cerr := range mcpMgr.ConnectAll(ctx, allMCP) {
 			s.logf("mcp connect warning: %v", cerr)
@@ -235,21 +252,18 @@ func (s *Server) buildSession(
 		}
 	}
 
-	var sysOverride, sysAppend string
-	if sysPrompt != nil {
-		sysOverride = sysPrompt.Override
-		sysAppend = sysPrompt.Append
+	model := s.cfg.Config.Provider.Model
+	if initialState != nil && strings.TrimSpace(initialState.Meta.Model) != "" {
+		model = initialState.Meta.Model
 	}
 
 	eng = agent.NewEngine(agent.Options{
 		CWD:          fence.Root(),
-		Model:        s.cfg.Config.Provider.Model,
+		Model:        model,
 		Mode:         mode,
 		MaxLoopCount: s.cfg.Config.MaxLoopCount,
 		Rules:        rules,
 		Skills:       skills,
-		SysOverride:  sysOverride,
-		SysAppend:    sysAppend,
 		Provider:     s.cfg.Provider,
 		Registry:     reg,
 		Gate:         gate,
@@ -260,13 +274,9 @@ func (s *Server) buildSession(
 		Reasoning:    s.cfg.Config.Provider.ReasoningEffort,
 	})
 
-	return &acpSession{
-		id:     sess.ID,
-		cwd:    fence.Root(),
-		engine: eng,
-		sess:   sess,
-		mcpMgr: mcpMgr,
-	}, nil
+	as.engine = eng
+	as.mcpMgr = mcpMgr
+	return as, nil
 }
 
 func (s *Server) handleSessionNew(ctx context.Context, params json.RawMessage) (any, *RPCError) {
@@ -277,7 +287,7 @@ func (s *Server) handleSessionNew(ctx context.Context, params json.RawMessage) (
 	if !filepath.IsAbs(p.CWD) {
 		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "cwd must be an absolute path"}
 	}
-	mode := p.Mode
+	mode := s.cfg.Config.DefaultMode
 	if mode != "plan" {
 		mode = "build"
 	}
@@ -290,7 +300,7 @@ func (s *Server) handleSessionNew(ctx context.Context, params json.RawMessage) (
 	if err != nil {
 		return nil, &RPCError{Code: ErrCodeInternalError, Message: err.Error()}
 	}
-	as, err := s.buildSession(ctx, p.CWD, mode, sess, nil, p.MCPServers, p.SystemPrompt)
+	as, err := s.buildSession(ctx, p.CWD, mode, sess, nil, p.MCPServers)
 	if err != nil {
 		_ = sess.Close()
 		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
@@ -298,7 +308,10 @@ func (s *Server) handleSessionNew(ctx context.Context, params json.RawMessage) (
 	s.mu.Lock()
 	s.sessions[as.id] = as
 	s.mu.Unlock()
-	return s.sessionResult(as), nil
+	return postReplyResult{
+		result:     s.sessionResult(as),
+		afterReply: func() { s.emitAvailableCommands(as.id) },
+	}, nil
 }
 
 func (s *Server) handleSessionLoad(ctx context.Context, params json.RawMessage, replay bool) (any, *RPCError) {
@@ -316,7 +329,7 @@ func (s *Server) handleSessionLoad(ctx context.Context, params json.RawMessage, 
 	if err != nil {
 		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
 	}
-	as, err := s.buildSession(ctx, sess.CWD, state.Meta.Mode, sess, state, nil, nil)
+	as, err := s.buildSession(ctx, sess.CWD, state.Meta.Mode, sess, state, p.MCPServers)
 	if err != nil {
 		_ = sess.Close()
 		return nil, &RPCError{Code: ErrCodeInternalError, Message: err.Error()}
@@ -329,30 +342,139 @@ func (s *Server) handleSessionLoad(ctx context.Context, params json.RawMessage, 
 	s.mu.Unlock()
 
 	if replay {
-		for _, m := range state.AllMessages {
-			switch m.Role {
-			case llm.RoleUser:
-				_ = s.transport.Notify("session/update", SessionUpdateParams{
-					SessionID: as.id,
-					Update: map[string]any{
-						"sessionUpdate": "user_message_chunk",
-						"content":       map[string]any{"type": "text", "text": m.PlainText()},
-					},
-				})
-			case llm.RoleAssistant:
-				if txt := m.PlainText(); txt != "" {
+		s.replaySessionState(as.id, state)
+	}
+	return postReplyResult{
+		result:     s.sessionResult(as),
+		afterReply: func() { s.emitAvailableCommands(as.id) },
+	}, nil
+}
+
+func (s *Server) replaySessionState(sessionID string, state *session.ReplayedState) {
+	for _, m := range state.AllMessages {
+		switch m.Role {
+		case llm.RoleUser:
+			_ = s.transport.Notify("session/update", SessionUpdateParams{
+				SessionID: sessionID,
+				Update: map[string]any{
+					"sessionUpdate": "user_message_chunk",
+					"content":       map[string]any{"type": "text", "text": m.PlainText()},
+				},
+			})
+		case llm.RoleAssistant:
+			for _, b := range m.Content {
+				switch b.Type {
+				case "thinking":
+					if b.Text != "" {
+						_ = s.transport.Notify("session/update", SessionUpdateParams{
+							SessionID: sessionID,
+							Update: map[string]any{
+								"sessionUpdate": "agent_thought_chunk",
+								"content":       map[string]any{"type": "text", "text": b.Text},
+							},
+						})
+					}
+				case "text":
+					if b.Text != "" {
+						_ = s.transport.Notify("session/update", SessionUpdateParams{
+							SessionID: sessionID,
+							Update: map[string]any{
+								"sessionUpdate": "agent_message_chunk",
+								"content":       map[string]any{"type": "text", "text": b.Text},
+							},
+						})
+					}
+				case "tool_use":
+					u := map[string]any{
+						"sessionUpdate": "tool_call",
+						"toolCallId":    b.ToolCallID,
+						"title":         b.ToolName,
+						"kind":          toolKindForTool(b.ToolName),
+						"status":        "completed",
+					}
+					if raw := parseRawJSON(b.Arguments); raw != nil {
+						u["rawInput"] = raw
+					}
 					_ = s.transport.Notify("session/update", SessionUpdateParams{
-						SessionID: as.id,
-						Update: map[string]any{
-							"sessionUpdate": "agent_message_chunk",
-							"content":       map[string]any{"type": "text", "text": txt},
-						},
+						SessionID: sessionID,
+						Update:    u,
 					})
 				}
 			}
+		case llm.RoleTool:
+			for _, b := range m.Content {
+				if b.Type != "tool_result" {
+					continue
+				}
+				status := "completed"
+				if b.IsError {
+					status = "failed"
+				}
+				_ = s.transport.Notify("session/update", SessionUpdateParams{
+					SessionID: sessionID,
+					Update: map[string]any{
+						"sessionUpdate": "tool_call_update",
+						"toolCallId":    b.ToolCallID,
+						"status":        status,
+						"rawOutput":     b.Text,
+						"content":       []map[string]any{{"type": "content", "content": map[string]any{"type": "text", "text": b.Text}}},
+					},
+				})
+			}
 		}
 	}
-	return s.sessionResult(as), nil
+	if len(state.Todos) > 0 {
+		entries := make([]map[string]any, 0, len(state.Todos))
+		for _, it := range state.Todos {
+			entries = append(entries, map[string]any{
+				"content":  it.Content,
+				"priority": "medium",
+				"status":   it.Status,
+			})
+		}
+		_ = s.transport.Notify("session/update", SessionUpdateParams{
+			SessionID: sessionID,
+			Update: map[string]any{
+				"sessionUpdate": "plan",
+				"entries":       entries,
+			},
+		})
+	}
+}
+
+func (s *Server) emitAvailableCommands(sessionID string) {
+	_ = s.transport.Notify("session/update", SessionUpdateParams{
+		SessionID: sessionID,
+		Update: map[string]any{
+			"sessionUpdate": "available_commands_update",
+			"availableCommands": []map[string]any{
+				{"name": "compact", "description": "Summarize earlier conversation history to free context"},
+				{"name": "undo", "description": "Restore the workspace to the latest git checkpoint"},
+				{"name": "diff", "description": "Show current git diff summary"},
+				{"name": "status", "description": "Show session, model, context usage, and cache metrics"},
+			},
+		},
+	})
+}
+
+func (s *Server) emitCurrentModeUpdate(sessionID, modeID string) {
+	_ = s.transport.Notify("session/update", SessionUpdateParams{
+		SessionID: sessionID,
+		Update: map[string]any{
+			"sessionUpdate": "current_mode_update",
+			"currentModeId": modeID,
+		},
+	})
+}
+
+func (s *Server) emitConfigOptionUpdate(as *acpSession) {
+	_ = s.transport.Notify("session/update", SessionUpdateParams{
+		SessionID: as.id,
+		Update: map[string]any{
+			"sessionUpdate": "config_option_update",
+			"configOptions": s.sessionConfigOptions(as),
+		},
+	})
 }
 
 func (s *Server) handleSessionList(params json.RawMessage) (any, *RPCError) {
@@ -409,7 +531,9 @@ func (s *Server) handleSessionSetMode(params json.RawMessage) (any, *RPCError) {
 		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "modeId must be 'build' or 'plan'"}
 	}
 	as.engine.SetMode(p.ModeID)
-	return map[string]any{"mode": p.ModeID}, nil
+	s.emitCurrentModeUpdate(as.id, p.ModeID)
+	s.emitConfigOptionUpdate(as)
+	return map[string]any{}, nil
 }
 
 func (s *Server) handleSessionSetConfigOption(params json.RawMessage) (any, *RPCError) {
@@ -424,6 +548,12 @@ func (s *Server) handleSessionSetConfigOption(params json.RawMessage) (any, *RPC
 		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "unknown sessionId"}
 	}
 	switch p.ConfigID {
+	case "mode":
+		if p.Value != "build" && p.Value != "plan" {
+			return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "mode must be 'build' or 'plan'"}
+		}
+		as.engine.SetMode(p.Value)
+		s.emitCurrentModeUpdate(as.id, p.Value)
 	case "permission_mode":
 		switch permission.Mode(p.Value) {
 		case permission.ModeReadOnly, permission.ModeAsk, permission.ModeFullAuto:
@@ -431,8 +561,16 @@ func (s *Server) handleSessionSetConfigOption(params json.RawMessage) (any, *RPC
 		default:
 			return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "invalid permission_mode"}
 		}
+	case "effort":
+		if !as.engine.SetReasoningEffort(p.Value) {
+			return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "invalid effort value"}
+		}
 	case "model":
-		as.engine.SetModel(p.Value)
+		val := strings.TrimSpace(p.Value)
+		if val == "" {
+			return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "model value must not be empty"}
+		}
+		as.engine.SetModel(val)
 	case "provider":
 		name := strings.TrimSpace(p.Value)
 		if name == "" {
@@ -446,16 +584,135 @@ func (s *Server) handleSessionSetConfigOption(params json.RawMessage) (any, *RPC
 				return nil, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
 			}
 		} else {
-			pcfg := s.cfg.Config.Provider
-			pcfg.Name = name
-			pcfg.Model = as.engine.Model()
-			newProv = llm.NewProvider(pcfg)
+			newProv = buildProviderForName(s.cfg.Config.Provider, name, as.engine.Model())
 		}
 		as.engine.SetProvider(newProv)
 	default:
 		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "unsupported configId: " + p.ConfigID}
 	}
-	return s.sessionResult(as), nil
+	opts := s.sessionConfigOptions(as)
+	s.emitConfigOptionUpdate(as)
+	return SetConfigOptionResult{ConfigOptions: opts}, nil
+}
+
+func isOpenAIVendor(name string) bool {
+	switch name {
+	case "openai", "openai-responses", "responses":
+		return true
+	default:
+		return false
+	}
+}
+
+func resolveProviderConfig(baseCfg config.ProviderConfig, name, model string) config.ProviderConfig {
+	norm := strings.ToLower(strings.TrimSpace(name))
+	pcfg := baseCfg
+	pcfg.Name = norm
+	pcfg.Model = model
+
+	baseNorm := strings.ToLower(strings.TrimSpace(baseCfg.Name))
+	if norm != baseNorm {
+		sameOpenAIVendor := isOpenAIVendor(norm) && isOpenAIVendor(baseNorm)
+		if !sameOpenAIVendor {
+			pcfg.APIKey = ""
+		}
+		switch norm {
+		case "anthropic", "claude":
+			pcfg.BaseURL = "https://api.anthropic.com"
+			if v := strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")); v != "" {
+				pcfg.APIKey = v
+			} else if v := strings.TrimSpace(os.Getenv("WORKORCH_API_KEY")); v != "" {
+				pcfg.APIKey = v
+			}
+		case "gemini", "google":
+			pcfg.BaseURL = "https://generativelanguage.googleapis.com"
+			if v := strings.TrimSpace(os.Getenv("GEMINI_API_KEY")); v != "" {
+				pcfg.APIKey = v
+			} else if v := strings.TrimSpace(os.Getenv("WORKORCH_API_KEY")); v != "" {
+				pcfg.APIKey = v
+			}
+		case "deepseek":
+			pcfg.BaseURL = "https://api.deepseek.com/v1"
+			if v := strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")); v != "" {
+				pcfg.APIKey = v
+			} else if v := strings.TrimSpace(os.Getenv("WORKORCH_API_KEY")); v != "" {
+				pcfg.APIKey = v
+			}
+		case "openai", "openai-responses", "responses":
+			if !sameOpenAIVendor || strings.TrimSpace(pcfg.BaseURL) == "" {
+				pcfg.BaseURL = "https://api.openai.com/v1"
+			}
+			if !sameOpenAIVendor {
+				if v := strings.TrimSpace(os.Getenv("OPENAI_API_KEY")); v != "" {
+					pcfg.APIKey = v
+				} else if v := strings.TrimSpace(os.Getenv("WORKORCH_API_KEY")); v != "" {
+					pcfg.APIKey = v
+				}
+			}
+		}
+	}
+	return pcfg
+}
+
+func buildProviderForName(baseCfg config.ProviderConfig, name, model string) llm.Provider {
+	return llm.NewProvider(resolveProviderConfig(baseCfg, name, model))
+}
+
+func extractPromptText(blocks []PromptContentBlock) string {
+	var prompt strings.Builder
+	appendPart := func(s string) {
+		if s == "" {
+			return
+		}
+		if prompt.Len() > 0 {
+			prompt.WriteByte('\n')
+		}
+		prompt.WriteString(s)
+	}
+	for _, b := range blocks {
+		switch b.Type {
+		case "", "text":
+			appendPart(b.Text)
+		case "resource":
+			if b.Resource != nil && b.Resource.Text != "" {
+				appendPart(fmt.Sprintf("[Resource: %s]\n%s", b.Resource.URI, b.Resource.Text))
+			}
+		case "resource_link":
+			if b.URI == "" {
+				continue
+			}
+			label := b.Name
+			if label == "" {
+				label = b.Title
+			}
+			if label == "" {
+				label = b.URI
+			}
+			line := fmt.Sprintf("[Resource Link: %s (%s)]", label, b.URI)
+			if b.Description != "" {
+				line += " - " + b.Description
+			}
+			appendPart(line)
+		}
+	}
+	return prompt.String()
+}
+
+func mapACPStopReason(reason string) string {
+	switch reason {
+	case "end_turn":
+		return "end_turn"
+	case "max_tokens":
+		return "max_tokens"
+	case "paused_max_loop":
+		return "max_turn_requests"
+	case "cancelled":
+		return "cancelled"
+	case "refusal":
+		return "refusal"
+	default:
+		return "end_turn"
+	}
 }
 
 func (s *Server) handleSessionPrompt(ctx context.Context, params json.RawMessage) (any, *RPCError) {
@@ -470,14 +727,10 @@ func (s *Server) handleSessionPrompt(ctx context.Context, params json.RawMessage
 		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "unknown sessionId"}
 	}
 
-	var prompt strings.Builder
-	for _, b := range p.Prompt {
-		if b.Text != "" {
-			if prompt.Len() > 0 {
-				prompt.WriteByte('\n')
-			}
-			prompt.WriteString(b.Text)
-		}
+	promptText := extractPromptText(p.Prompt)
+	trimmed := strings.TrimSpace(promptText)
+	if trimmed == "" {
+		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "prompt must contain at least one supported content block"}
 	}
 
 	turnCtx, cancel := context.WithCancel(ctx)
@@ -497,26 +750,201 @@ func (s *Server) handleSessionPrompt(ctx context.Context, params json.RawMessage
 		cancel()
 	}()
 
-	res, err := as.engine.RunTurn(turnCtx, prompt.String())
+	if out, handled, err := s.tryHandleSlashCommand(turnCtx, as, trimmed); handled {
+		if err != nil {
+			if turnCtx.Err() != nil {
+				return SessionPromptResult{StopReason: "cancelled"}, nil
+			}
+			_ = s.emitAgentText(as.id, "Error: "+err.Error())
+		} else if out != "" {
+			_ = s.emitAgentText(as.id, out)
+		}
+		return SessionPromptResult{StopReason: "end_turn"}, nil
+	}
+
+	res, err := as.engine.RunTurn(turnCtx, promptText)
 	if err != nil {
 		if res.StopReason == "cancelled" || turnCtx.Err() != nil {
 			return SessionPromptResult{StopReason: "cancelled"}, nil
 		}
 		return nil, &RPCError{Code: ErrCodeInternalError, Message: err.Error()}
 	}
-	return SessionPromptResult{StopReason: res.StopReason}, nil
+	return SessionPromptResult{StopReason: mapACPStopReason(res.StopReason)}, nil
+}
+
+func (s *Server) emitAgentText(sessionID, text string) error {
+	return s.transport.Notify("session/update", SessionUpdateParams{
+		SessionID: sessionID,
+		Update: map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": text},
+		},
+	})
+}
+
+func (s *Server) tryHandleSlashCommand(ctx context.Context, as *acpSession, trimmed string) (string, bool, error) {
+	if !strings.HasPrefix(trimmed, "/") {
+		return "", false, nil
+	}
+	cmd := strings.Fields(trimmed)[0]
+	switch cmd {
+	case "/compact":
+		summary, err := as.engine.Compact(ctx)
+		if err != nil {
+			return "", true, err
+		}
+		return "Compacted context:\n" + summary, true, nil
+	case "/undo":
+		hash, err := as.engine.Undo(ctx)
+		if err != nil {
+			return "", true, err
+		}
+		return "Restored checkpoint " + hash, true, nil
+	case "/diff":
+		statOut, err := exec.CommandContext(ctx, "git", "-C", as.cwd, "diff", "--stat").CombinedOutput()
+		if err != nil {
+			return "", true, fmt.Errorf("git diff failed: %v", err)
+		}
+		diffOut, _ := exec.CommandContext(ctx, "git", "-C", as.cwd, "diff").Output()
+		summary := strings.TrimSpace(string(statOut))
+		if summary == "" {
+			return "Working tree clean (no unstaged changes).", true, nil
+		}
+		diffStr := string(diffOut)
+		if len(diffStr) > 16*1024 {
+			diffStr = diffStr[:16*1024] + "\n... [diff truncated]\n"
+		}
+		if diffStr != "" {
+			return summary + "\n\n```diff\n" + diffStr + "\n```", true, nil
+		}
+		return summary, true, nil
+	case "/status":
+		tr := as.engine.TraceSummary()
+		used, win := as.engine.ContextUsage()
+		ctxInfo := fmt.Sprintf("%d", used)
+		if win > 0 {
+			ctxInfo = fmt.Sprintf("%d/%d (%.0f%%)", used, win, float64(used)*100/float64(win))
+		}
+		effort := as.engine.ReasoningEffort()
+		if effort == "" {
+			effort = "default"
+		}
+		return fmt.Sprintf(
+			"session: %s\ncwd: %s\nmode: %s\npermission: %s\nprovider: %s\nmodel: %s\neffort: %s\ncontext: %s\nsteps: %d · tool_calls: %d · cache_hit: %.1f%%",
+			as.id,
+			as.cwd,
+			as.engine.Mode(),
+			as.engine.PermissionMode(),
+			as.engine.ProviderName(),
+			as.engine.Model(),
+			effort,
+			ctxInfo,
+			tr.Steps,
+			tr.ToolCalls,
+			tr.CacheHitRate()*100,
+		), true, nil
+	default:
+		return "", false, nil
+	}
+}
+
+func availableModes() []ModeInfo {
+	return []ModeInfo{
+		{ID: "build", Name: "Build", Description: "Inspect, edit, and run commands"},
+		{ID: "plan", Name: "Plan", Description: "Read-only planning mode"},
+	}
+}
+
+func (s *Server) sessionConfigOptions(as *acpSession) []ConfigOption {
+	effort := as.engine.ReasoningEffort()
+	if effort == "" {
+		effort = "default"
+	}
+
+	curProvider := as.engine.ProviderName()
+	providerChoices := []string{"openai", "openai-responses", "deepseek", "ai-proxy", "anthropic", "gemini"}
+	provOpts := make([]ConfigOptionValue, 0, len(providerChoices)+1)
+	seenProv := make(map[string]bool, len(providerChoices)+1)
+	for _, p := range providerChoices {
+		provOpts = append(provOpts, ConfigOptionValue{Value: p, Name: p})
+		seenProv[p] = true
+	}
+	if curProvider != "" && !seenProv[curProvider] {
+		provOpts = append([]ConfigOptionValue{{Value: curProvider, Name: curProvider}}, provOpts...)
+	}
+
+	curModel := as.engine.Model()
+	defaultModel := s.cfg.Config.Provider.Model
+	modelOpts := make([]ConfigOptionValue, 0, 2)
+	if curModel != "" {
+		modelOpts = append(modelOpts, ConfigOptionValue{Value: curModel, Name: curModel})
+	}
+	if defaultModel != "" && defaultModel != curModel {
+		modelOpts = append(modelOpts, ConfigOptionValue{Value: defaultModel, Name: defaultModel})
+	}
+
+	return []ConfigOption{
+		{
+			ID:           "mode",
+			Name:         "Session Mode",
+			Category:     "mode",
+			Type:         "select",
+			CurrentValue: as.engine.Mode(),
+			Options: []ConfigOptionValue{
+				{Value: "build", Name: "Build", Description: "Inspect, edit, and run commands"},
+				{Value: "plan", Name: "Plan", Description: "Read-only planning mode"},
+			},
+		},
+		{
+			ID:           "permission_mode",
+			Name:         "Permission Mode",
+			Type:         "select",
+			CurrentValue: string(as.engine.PermissionMode()),
+			Options: []ConfigOptionValue{
+				{Value: "read_only", Name: "Read Only", Description: "Allow read-only in-workspace tools only"},
+				{Value: "ask", Name: "Ask", Description: "Prompt before writes, shell commands, or external paths"},
+				{Value: "full_auto", Name: "Full Auto", Description: "Auto-approve in-workspace mutations"},
+			},
+		},
+		{
+			ID:           "effort",
+			Name:         "Reasoning Effort",
+			Category:     "thought_level",
+			Type:         "select",
+			CurrentValue: effort,
+			Options: []ConfigOptionValue{
+				{Value: "default", Name: "Default"},
+				{Value: "low", Name: "Low"},
+				{Value: "medium", Name: "Medium"},
+				{Value: "high", Name: "High"},
+			},
+		},
+		{
+			ID:           "provider",
+			Name:         "Provider",
+			Type:         "select",
+			CurrentValue: curProvider,
+			Options:      provOpts,
+		},
+		{
+			ID:           "model",
+			Name:         "Model",
+			Category:     "model",
+			Type:         "select",
+			CurrentValue: curModel,
+			Options:      modelOpts,
+		},
+	}
 }
 
 func (s *Server) sessionResult(as *acpSession) SessionResult {
 	return SessionResult{
 		SessionID: as.id,
-		CWD:       as.cwd,
-		Mode:      as.engine.Mode(),
-		ConfigOptions: []ConfigOption{
-			{ID: "provider", Name: "Provider", CurrentValue: as.engine.ProviderName()},
-			{ID: "model", Name: "Model", CurrentValue: as.engine.Model()},
-			{ID: "permission_mode", Name: "Permission Mode", CurrentValue: string(as.engine.PermissionMode())},
+		Modes: &SessionModeState{
+			CurrentModeID:  as.engine.Mode(),
+			AvailableModes: availableModes(),
 		},
+		ConfigOptions: s.sessionConfigOptions(as),
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -79,8 +80,12 @@ func (t *ReadFileTool) Execute(ctx context.Context, args json.RawMessage) (ToolR
 		if a.StartLine > 0 && a.EndLine >= a.StartLine {
 			limit = a.EndLine - a.StartLine + 1
 		}
-		if content, used, derr := t.delegate.ReadTextFile(ctx, abs, a.StartLine, limit); derr == nil && used {
+		content, used, derr := t.delegate.ReadTextFile(ctx, abs, a.StartLine, limit)
+		if used && derr == nil {
 			return ToolResult{Output: formatSlicedLines(content, max(1, a.StartLine))}, nil
+		}
+		if used && derr != nil && !errors.Is(derr, ErrDelegateUnavailable) {
+			return errorResult("read %s via client: %v", a.Path, derr), nil
 		}
 	}
 	data, err = os.ReadFile(abs)

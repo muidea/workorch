@@ -221,15 +221,15 @@ type RunTurnResult struct {
 
 | 方向 | ACP v1 方法 / 通知 | WorkOrch 内部精确映射 |
 | :--- | :--- | :--- |
-| **Client → Agent** | `initialize` | 协商协议版本，声明 `loadSession: true`、`sessionCapabilities`（`list`/`resume`/`close`）、`modes`（`build`/`plan`）及 `systemPrompt`（`append`/`override`） |
-| **Client → Agent** | `session/new` | 校验绝对路径 `cwd` 绑定为路径围栏根；经 `internal/mcpclient` 连接客户端传入的 `mcpServers`；创建 Session JSONL 返回 `sessionId` |
-| **Client → Agent** | `session/load` / `session/resume` / `session/list` / `session/close` | 直接映射至 `internal/session`（`close` 幂等取消活跃 Turn 并关闭会话级 MCP 连接） |
-| **Client → Agent** | `session/set_mode` / `session/set_config_option` | 切换 `build`/`plan` 模式、模型 Provider 或权限策略 |
-| **Client → Agent** | `session/prompt` | 解析 MCP 风格内容块驱动一轮 `agent.Engine.RunTurn`，完成后返回 `stopReason` |
+| **Client → Agent** | `initialize` | 协商协议版本，返回 `authMethods: []`、`agentCapabilities`（`loadSession: true`、`promptCapabilities.embeddedContext: true`、`mcpCapabilities: {http, sse}`、`sessionCapabilities: {list:{}, resume:{}, close:{}}`） |
+| **Client → Agent** | `session/new` | 校验绝对路径 `cwd` 绑定为路径围栏根；解析标准 ACP v1 `mcpServers`（`type`、`env`/`headers` 数组）经 `internal/mcpclient` 连接；创建 Session JSONL 返回 `sessionId`、`modes: {currentModeId, availableModes}` 与 `configOptions`（`mode`/`permission_mode`/`effort`/`provider`/`model`），并推送 `available_commands_update` |
+| **Client → Agent** | `session/load` / `session/resume` / `session/list` / `session/close` | 直接映射至 `internal/session`（`load`/`resume` 均支持 `mcpServers`，`load` 完整回放历史消息、`tool_call`/`tool_call_update` 与 `plan`，`close` 幂等取消活跃 Turn 并关闭会话级 MCP 连接） |
+| **Client → Agent** | `session/set_mode` / `session/set_config_option` | 切换 `mode`（`build`/`plan`）、`permission_mode`、`effort`、`provider`（联动 `subagent`）、`model`；`set_mode` 返回 `{}` 并推送 `current_mode_update`/`config_option_update`，`set_config_option` 返回 `{configOptions}` 并推送 `config_option_update` |
+| **Client → Agent** | `session/prompt` | 解析 `text` / `resource` / `resource_link` 内容块，支持 `/compact`、`/undo`、`/diff`、`/status` 命令，驱动 `agent.Engine.RunTurn`，完成后返回标准 `stopReason`（含 `paused_max_loop` → `max_turn_requests`） |
 | **Client → Agent** | `session/cancel`（通知） | 立即取消活跃 Turn `context.Context` 并经 `Setpgid` 终止子进程组 |
-| **Agent → Client** | `session/update`（通知） | 实现 `agent.EventSink`：映射 `agent_message_chunk`、`agent_thought_chunk`、`plan`（来自 `update_todo_list`）、`tool_call` / `tool_call_update`（含写入前 Diff） |
-| **Agent → Client** | `session/request_permission` | 实现 `permission.Approver` 双向回调，挂起等待编辑器返回放行或拒绝 |
-| **Agent → Client（可选）** | `fs/read_text_file`、`fs/write_text_file`、`terminal/*` | 仅当 `initialize` 协商客户端声明支持时按需委派，否则无缝回退至内置 `internal/tools` |
+| **Agent → Client** | `session/update`（通知） | 实现 `agent.EventSink`：映射 `agent_message_chunk`、`agent_thought_chunk`、`plan`（含 `priority`）、`tool_call` / `tool_call_update`（标准 `kind`、`locations`、`rawInput`/`rawOutput`、结构化 `oldText`/`newText` `diff`）、`current_mode_update`、`config_option_update`、`available_commands_update` |
+| **Agent → Client** | `session/request_permission` | 实现 `permission.Approver` 双向回调（标准 `toolCall` 结构，挂起等待放行/拒绝；`outcome: "cancelled"` 直接取消当前 Turn） |
+| **Agent → Client（可选）** | `fs/read_text_file`、`fs/write_text_file`、`terminal/*` | 仅当 `initialize` 协商客户端声明支持时按需委派（`terminal/create` 规范拆分 `command: "bash"` + `args: ["-c", cmd]` 与 `outputByteLimit`）；仅在未启用或返回 `-32601 Method Not Found` 时回退至内置 `internal/tools`，其他客户端错误显式透出 |
 
 ### 4.7 `internal/tui`：交互契约（斜杠命令 / 快捷键 / 复制粘贴）
 
