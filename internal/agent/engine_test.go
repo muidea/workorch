@@ -349,3 +349,144 @@ func TestPromptCacheKeyAndSystemPromptPrefixStability(t *testing.T) {
 		t.Fatalf("expected distinct PromptCacheKey for different model, both %q", k1)
 	}
 }
+
+type hookTool struct {
+	name string
+	on   func()
+}
+
+func (t hookTool) Name() string                    { return t.name }
+func (t hookTool) Description() string             { return t.name }
+func (t hookTool) JSONSchema() map[string]any      { return map[string]any{"type": "object"} }
+func (t hookTool) IsReadOnly(json.RawMessage) bool { return true }
+func (t hookTool) Preview(context.Context, json.RawMessage) (tools.PreviewInfo, error) {
+	return tools.PreviewInfo{Summary: t.name, RiskLevel: "low"}, nil
+}
+func (t hookTool) Execute(_ context.Context, _ json.RawMessage) (tools.ToolResult, error) {
+	if t.on != nil {
+		t.on()
+	}
+	return tools.ToolResult{Output: "tool ok"}, nil
+}
+
+type hookProvider struct {
+	mu      sync.Mutex
+	calls   int
+	reqs    []llm.ChatRequest
+	replies []*llm.Message
+	onCall  func(idx int)
+}
+
+func (h *hookProvider) Name() string       { return "hook" }
+func (h *hookProvider) ContextWindow() int { return 100000 }
+func (h *hookProvider) Stream(_ context.Context, req llm.ChatRequest, _ func(llm.StreamChunk) error) (*llm.Message, llm.Usage, error) {
+	h.mu.Lock()
+	idx := h.calls
+	h.calls++
+	h.reqs = append(h.reqs, req)
+	msg := &llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: "text", Text: "final"}}}
+	if idx < len(h.replies) {
+		msg = h.replies[idx]
+	}
+	onCall := h.onCall
+	h.mu.Unlock()
+	if onCall != nil {
+		onCall(idx)
+	}
+	return msg, llm.Usage{}, nil
+}
+
+func TestRunTurnMidTurnSteeringAndQueuedFollowUp(t *testing.T) {
+	var eng *Engine
+	var injectedEvents []Event
+
+	reg := tools.NewRegistry()
+	reg.Register(hookTool{name: "probe", on: func() {
+		eng.EnqueueInput("also check edge case")
+	}})
+
+	prov := &hookProvider{
+		replies: []*llm.Message{
+			{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: "tool_use", ToolCallID: "t1", ToolName: "probe", Arguments: "{}"}}},
+			{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: "text", Text: "step2 done"}}},
+			{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: "text", Text: "step3 done"}}},
+		},
+		onCall: func(idx int) {
+			if idx == 1 {
+				// Queue another follow-up right as the non-tool step runs.
+				eng.EnqueueInput("one more thing")
+			}
+		},
+	}
+
+	eng = NewEngine(Options{
+		CWD:          "/ws",
+		Model:        "deepseek-flash",
+		MaxLoopCount: 10,
+		Provider:     prov,
+		Registry:     reg,
+		Sink: FuncEventSink(func(_ context.Context, ev Event) error {
+			if ev.Type == EventTurnStart && ev.Text != "" {
+				injectedEvents = append(injectedEvents, ev)
+			}
+			return nil
+		}),
+	})
+
+	res, err := eng.RunTurn(context.Background(), "start")
+	if err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+	if res.Steps != 3 || res.StopReason != "end_turn" {
+		t.Fatalf("expected 3 steps end_turn after steering+follow-up, got %+v", res)
+	}
+	if len(eng.QueuedInputs()) != 0 {
+		t.Fatalf("expected queue empty after RunTurn, got %v", eng.QueuedInputs())
+	}
+	// Step 2 must see [user("start"), assistant(tool_use), tool(result), user("also check edge case")].
+	step2Msgs := prov.reqs[1].Messages
+	if len(step2Msgs) != 4 || step2Msgs[3].Role != llm.RoleUser || step2Msgs[3].PlainText() != "also check edge case" {
+		t.Fatalf("unexpected step 2 messages: %+v", step2Msgs)
+	}
+	// Step 3 must see the follow-up injected before exiting on len(toolUses)==0.
+	step3Msgs := prov.reqs[2].Messages
+	if step3Msgs[len(step3Msgs)-1].Role != llm.RoleUser || step3Msgs[len(step3Msgs)-1].PlainText() != "one more thing" {
+		t.Fatalf("expected follow-up message on step 3, got %+v", step3Msgs)
+	}
+	if len(injectedEvents) != 2 || injectedEvents[0].Text != "also check edge case" || injectedEvents[1].Text != "one more thing" {
+		t.Fatalf("unexpected EventTurnStart steering events: %+v", injectedEvents)
+	}
+
+	// Cancelling ctx during tool execution must NOT drain or append queued inputs.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancelReg := tools.NewRegistry()
+	var cancelEng *Engine
+	cancelReg.Register(hookTool{name: "cancel_probe", on: func() {
+		cancelEng.EnqueueInput("do not inject after cancel")
+		cancel()
+	}})
+	cancelProv := &hookProvider{
+		replies: []*llm.Message{
+			{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: "tool_use", ToolCallID: "c1", ToolName: "cancel_probe", Arguments: "{}"}}},
+		},
+	}
+	cancelEng = NewEngine(Options{
+		CWD:          "/ws",
+		Model:        "deepseek-flash",
+		MaxLoopCount: 5,
+		Provider:     cancelProv,
+		Registry:     cancelReg,
+	})
+	res, err = cancelEng.RunTurn(ctx, "start cancel")
+	if err == nil || res.StopReason != "cancelled" {
+		t.Fatalf("expected cancelled turn, got res=%+v err=%v", res, err)
+	}
+	if q := cancelEng.QueuedInputs(); len(q) != 1 || q[0] != "do not inject after cancel" {
+		t.Fatalf("expected queued input preserved (not injected) on cancel, got %v", q)
+	}
+	for _, msg := range cancelEng.Messages() {
+		if strings.Contains(msg.PlainText(), "do not inject after cancel") {
+			t.Fatalf("cancelled turn must not append queued input to messages: %+v", cancelEng.Messages())
+		}
+	}
+}

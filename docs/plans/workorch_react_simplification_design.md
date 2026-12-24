@@ -43,14 +43,14 @@
 | `internal/modules/blocks/shell/biz/` | `internal/tools/` | 通用子进程执行、`Setpgid` 进程组终止、有界环形缓冲 `LogBuffer`、超时控制 | `go_module_closure` 沙盒、Go AST 注释/退出扫描、`go-test-json` 协议解析、`native_check_structure.go` |
 | `internal/modules/blocks/git/biz/` | `internal/tools/` & `internal/session/` | `git status/diff/log` 只读查询、`git write-tree` / `read-tree` 轻量树快照回滚 | CWI 级回滚 `after-image` 新鲜度对账、编排快照账本同步 |
 | `internal/modules/blocks/mcp/biz/` | `internal/mcpclient/` | MCP Client 传输连接（stdio/SSE/HTTP）、工具列表发现与 `CallTool` 执行 | EventHub 命令包装、`$DATA_DIR/system/mcp-endpoints` 旧事件路由层（保留配置文件路径兼容读取） |
-| `internal/modules/blocks/catalog/biz/` | `internal/config/` | `AGENTS.md` / `CLAUDE.md` 规则发现、Skills Markdown 加载、MCP Server 静态配置读取 | 复杂目录快照哈希、多单元只读投影缓存 |
+| `internal/modules/blocks/catalog/biz/` | `internal/config/` | `AGENTS.md` / `CLAUDE.md` 规则发现、Skills Markdown 加载（均位于 `rules.go`）、MCP Server 静态配置读取 | 复杂目录快照哈希、多单元只读投影缓存 |
 | `internal/modules/blocks/web/biz/` | `internal/tools/` | 公开网页抓取与正文提取（`web_fetch`） | EventHub 命令适配层 |
 
 ## 3. 目标极简架构与包结构
 
 ```mermaid
 flowchart TD
-    TUI["CLI / TUI 交互层 (internal/tui)\n流式 Markdown / Diff / 行内审批 / Todo / 斜杠命令"] <--> CORE
+    TUI["CLI / TUI 交互层 (internal/tui)\n流式 Markdown / Diff / 行内审批 / Todo / 斜杠命令 / 复制粘贴"] <--> CORE
     ACP["ACP v1 协议层 (internal/acp, --acp)\nJSON-RPC 2.0 over stdio / session/* / request_permission"] <--> CORE
 
     subgraph CORE["单核 ReAct 引擎 (纯 Go Interface 直调)"]
@@ -80,7 +80,7 @@ workorch/
     ├── session/                # Append-Only JSONL、--resume / session/load、Git Checkpoint、Trace 统计
     ├── config/                 # AGENTS.md / CLAUDE.md、Skills、模型与 MCP 配置加载
     ├── mcpclient/              # 本地与 ACP 会话级 MCP Server 生命周期管理
-    ├── tui/                    # Charm TUI（流式渲染、Diff 预览、行内 y/a/n 审批、斜杠命令）
+    ├── tui/                    # Charm TUI（流式渲染、Diff 预览、行内 y/a/n 审批、斜杠命令、视图复制/剪贴板粘贴）
     └── acp/                    # ACP v1（newline-delimited JSON-RPC 2.0 over stdio）协议适配层
 ```
 
@@ -174,7 +174,7 @@ type Approver interface {
 ```
 
 * **工作区路径围栏**：所有相对路径基于会话绝对路径 `cwd` 解析并做 `filepath.EvalSymlinks` 归一化，防止符号链接穿越写到 `cwd` 之外；越界访问一律触发审批或拒绝。
-* **双入口复用**：TUI 实现 `TerminalApprover`（行内 `y/a/n` 快捷键）；ACP 模式实现 `ACPApprover`（向编辑器发送 `session/request_permission` JSON-RPC 反向请求并阻塞等待响应）。
+* **双入口复用**：TUI 实现 `TerminalApprover`（行内 `y/a/n` 快捷键，附 `r` 反馈理由与 `Ctrl+Y` 复制完整审批 Diff）；ACP 模式实现 `ACPApprover`（向编辑器发送 `session/request_permission` JSON-RPC 反向请求并阻塞等待响应）。
 
 ### 4.4 `internal/session`：Append-Only JSONL 与 Git Checkpoint
 
@@ -231,10 +231,17 @@ type RunTurnResult struct {
 | **Agent → Client** | `session/request_permission` | 实现 `permission.Approver` 双向回调，挂起等待编辑器返回放行或拒绝 |
 | **Agent → Client（可选）** | `fs/read_text_file`、`fs/write_text_file`、`terminal/*` | 仅当 `initialize` 协商客户端声明支持时按需委派，否则无缝回退至内置 `internal/tools` |
 
+### 4.7 `internal/tui`：交互契约（斜杠命令 / 快捷键 / 复制粘贴）
+
+* **斜杠命令**：`/plan`、`/build`、`/perm [read_only|ask|full_auto|reset]`（无参数时打开权限选择器）、`/model [id]`、`/compact`、`/undo`、`/diff`、`/trace`、`/sessions [id]`、`/clear`、`/help`、`/exit`（`/quit`）。
+* **审批浮层**：行内 `y`（本次放行）/ `a`（会话放行）/ `n`（拒绝）/ `r`（填写反馈理由后拒绝）/ `j`·`k`·`PgUp`·`PgDn` 滚动 Diff / `Ctrl+Y` 复制完整审批详情与 Diff。
+* **输入与导航**：`Enter` 发送（运行中则追加/排队至下一步自动注入）并接受补全、`Alt+Enter` 换行、`Shift+Tab` 切换 BUILD ↔ PLAN、`Ctrl+P` 权限选择器、`Ctrl+O` 展开/折叠详情、`Tab` 补全 `/命令` 或 `@文件`、`PgUp`/`PgDn`/`End` 滚动与回到底部、`Ctrl+C` 取消运行中的操作（同时清空队列）或退出。
+* **复制与粘贴**（`internal/tui/clipboard.go`、`internal/tui/selection.go`）：鼠标左键拖拽划选对话区文本（跨行可用，松开即复制并反向高亮保留，`Shift`/`Alt` + 拖拽留给终端原生选区），`Ctrl+Y` 复制当前可见视图（去除 ANSI 样式后的纯文本），`Ctrl+V` 与鼠标右键读取系统剪贴板插入输入框（审批反馈单行输入框中的换行折成空格）。不提供 `/copy` 斜杠命令。写入优先使用本机工具（`wl-copy`、`xclip`、`xsel`、`pbcopy`、`Set-Clipboard`），不可用时回退 OSC 52（tmux / screen 自动包装），超过 `64KB` 的选区显式报错而非静默截断；读取仅使用本机工具（OSC 52 读需终端握手应答，故不采用），终端自身的括号粘贴照常可用。
+
 ## 5. 三阶段干净重建与旧引擎下线路线图（`R0 -> R2`）
 
 | 阶段 | 核心交付范围 | 退出验收标准 |
 | :--- | :--- | :--- |
 | **R0：新核骨架与底座抽离** | 新建 `internal/{agent,llm,tools,permission,session,config,mcpclient}`；按第 2.2 节清单从旧 `blocks/*` 抽离纯执行逻辑；落地第 4 节全部核心接口、`ToolRegistry`、`Setpgid + LogBuffer`、Session JSONL 与 Git Checkpoint | 新包独立编译通过且 `go test -race ./internal/{agent,llm,tools,permission,session,config,mcpclient}/...` 全绿，与旧 `internal/modules/` 零互相引用 |
-| **R1：CLI/TUI + ACP v1 完整闭环** | 落地 `cmd/workorch`、`internal/tui` 与 `internal/acp`（`--acp`），打通同步 ReAct Loop、`Plan/Build`、TUI 与 ACP 双向审批、10 原子工具 + 会话级 MCP Client、`/compact`、`/undo`、`/trace`、`--resume`、`-p` | CLI/TUI 可在本地真实仓库自举完成多文件开发、单测修复与回滚；`workorch --acp` 通过端到端 stdio JSON-RPC 回归测试套件（覆盖 `initialize` → `session/new` → `session/prompt` → `session/update` → `request_permission` → `session/cancel` → `session/load`） |
+| **R1：CLI/TUI + ACP v1 完整闭环** | 落地 `cmd/workorch`、`internal/tui` 与 `internal/acp`（`--acp`），打通同步 ReAct Loop、`Plan/Build`、TUI 与 ACP 双向审批、10 原子工具 + 会话级 MCP Client、`/compact`、`/undo`、`/trace`、鼠标划选复制、`Ctrl+Y`/`Ctrl+V` 与右键粘贴、`--resume`、`-p` | CLI/TUI 可在本地真实仓库自举完成多文件开发、单测修复与回滚；`workorch --acp` 通过端到端 stdio JSON-RPC 回归测试套件（覆盖 `initialize` → `session/new` → `session/prompt` → `session/update` → `request_permission` → `session/cancel` → `session/load`） |
 | **R2：整块下线旧编排、Web UI 与文档封板** | 整块删除旧 `internal/modules/`、Web Console 前端源码与构建脚本、4 个 `workorch*contract` 包、249 Topic 契约、`scripts/generate-runtime-value-ops.go` 与旧边界守卫脚本；重写精简版 `AGENTS.md` / `README.md` / `CI` | 纯 Go 单二进制零前端/零 CGo 构建，全仓 `go test -race ./...` 全绿，生产代码量收敛至 `<= 30,000` 行，CI 全流程耗时压降至 `< 3` 分钟 |

@@ -43,8 +43,8 @@ func TestSlashCommandsAndExit(t *testing.T) {
 	if out := m.handleSlashCommand("/build"); !out.handled || eng.Mode() != "build" {
 		t.Fatalf("/build failed: %+v mode=%s", out, eng.Mode())
 	}
-	if out := m.handleSlashCommand("/mode full_auto"); !out.handled || eng.PermissionMode() != permission.ModeFullAuto {
-		t.Fatalf("/mode failed: %+v perm=%s", out, eng.PermissionMode())
+	if out := m.handleSlashCommand("/perm full_auto"); !out.handled || eng.PermissionMode() != permission.ModeFullAuto {
+		t.Fatalf("/perm failed: %+v perm=%s", out, eng.PermissionMode())
 	}
 	if out := m.handleSlashCommand("/model gpt-5"); !out.handled || eng.Model() != "gpt-5" {
 		t.Fatalf("/model failed: %+v model=%s", out, eng.Model())
@@ -213,12 +213,12 @@ func TestCompletionHistoryAndAutoFollow(t *testing.T) {
 	// Slash completion
 	m.input.SetValue("/mo")
 	m.updateCompletion()
-	if m.completion.kind != completionSlash || len(m.completion.items) < 2 {
-		t.Fatalf("expected slash completion matches for /mo, got %+v", m.completion)
+	if m.completion.kind != completionSlash || len(m.completion.items) != 1 || m.completion.items[0].Label != "/model [id]" {
+		t.Fatalf("expected single /model match for /mo, got %+v", m.completion)
 	}
 	m.applySelectedCompletion()
-	if !strings.HasPrefix(m.input.Value(), "/mode ") {
-		t.Fatalf("expected /mode completed, got %q", m.input.Value())
+	if !strings.HasPrefix(m.input.Value(), "/model ") {
+		t.Fatalf("expected /model completed, got %q", m.input.Value())
 	}
 
 	// @ file completion
@@ -394,6 +394,15 @@ func TestResponsiveLayoutAcrossResolutions(t *testing.T) {
 		assertViewFits(t, "perm-picker", m.View(), w, h)
 		m.permPickerOpen = false
 
+		// With queued follow-up bar visible while running
+		m.running = true
+		m.runStatus = "Thinking…"
+		eng.EnqueueInput("Queued follow-up message with 中文内容 and long words to verify truncation")
+		m.layoutViewport()
+		assertViewFits(t, "queued-bar", m.View(), w, h)
+		eng.ClearQueuedInputs()
+		m.running = false
+
 		// With 30-line diff approval box open
 		m.pending = &pendingApproval{
 			req: permission.ApprovalRequest{
@@ -562,6 +571,14 @@ func TestNoHardcodedBackgroundColors(t *testing.T) {
 			checkView("perm-picker")
 			m.permPickerOpen = false
 
+			m.running = true
+			m.runStatus = "Thinking…"
+			eng.EnqueueInput("queued follow-up")
+			m.layoutViewport()
+			checkView("queued-bar")
+			eng.ClearQueuedInputs()
+			m.running = false
+
 			m.pending = &pendingApproval{
 				req: permission.ApprovalRequest{
 					ToolName:    "edit_file",
@@ -633,15 +650,20 @@ func TestPermissionPickerAndSlashCompletion(t *testing.T) {
 	}
 	m.applyWindowSize(120, 36)
 
-	// 4. Bare /perm and bare /mode open the picker.
+	// 4. Bare /perm opens the picker; the removed aliases are rejected.
 	if out := m.handleSlashCommand("/perm"); !out.handled || !m.permPickerOpen {
 		t.Fatalf("expected bare /perm to open picker, out=%+v open=%v", out, m.permPickerOpen)
 	}
 	m.permPickerOpen = false
-	if out := m.handleSlashCommand("/mode"); !out.handled || !m.permPickerOpen {
-		t.Fatalf("expected bare /mode to open picker, out=%+v open=%v", out, m.permPickerOpen)
+	for _, alias := range []string{"/mode", "/permissions", "/mode full_auto", "/permissions full_auto"} {
+		out := m.handleSlashCommand(alias)
+		if !out.handled || !strings.Contains(out.notice, "Unknown command") {
+			t.Fatalf("expected %q to be an unknown command, got %+v", alias, out)
+		}
+		if m.permPickerOpen {
+			t.Fatalf("expected %q not to open the permission picker", alias)
+		}
 	}
-	m.permPickerOpen = false
 
 	// 5. Session grant inspection and /perm reset.
 	gate.SetMode(permission.ModeAsk)
@@ -659,7 +681,7 @@ func TestPermissionPickerAndSlashCompletion(t *testing.T) {
 		t.Fatalf("expected grants cleared after /perm reset, got tools=%v dirs=%v", tools, dirs)
 	}
 
-	// 6. /perm and /mode argument completion executes immediately on Enter.
+	// 6. /perm argument completion executes immediately on Enter.
 	m.input.SetValue("/perm fu")
 	m.updateCompletion()
 	if m.completion.kind != completionPermArg || len(m.completion.items) != 1 || m.completion.items[0].Label != "full_auto" {
@@ -670,14 +692,14 @@ func TestPermissionPickerAndSlashCompletion(t *testing.T) {
 		t.Fatalf("expected Enter on /perm arg completion to set full_auto, got %s", eng.PermissionMode())
 	}
 
-	m.input.SetValue("/mode r")
+	m.input.SetValue("/perm r")
 	m.updateCompletion()
 	if m.completion.kind != completionPermArg || len(m.completion.items) != 2 {
-		t.Fatalf("expected 2 matches (read_only, reset) for /mode r, got %+v", m.completion)
+		t.Fatalf("expected 2 matches (read_only, reset) for /perm r, got %+v", m.completion)
 	}
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if eng.PermissionMode() != permission.ModeReadOnly {
-		t.Fatalf("expected Enter on /mode r completion to set read_only, got %s", eng.PermissionMode())
+		t.Fatalf("expected Enter on /perm r completion to set read_only, got %s", eng.PermissionMode())
 	}
 }
 
@@ -685,4 +707,592 @@ type allowSessionApprover struct{}
 
 func (allowSessionApprover) Approve(context.Context, permission.ApprovalRequest) (permission.ApprovalResponse, error) {
 	return permission.ApprovalResponse{Decision: permission.DecisionAllowSession}, nil
+}
+
+func TestPlainTranscriptStripsANSIAndPadding(t *testing.T) {
+	rendered := "\x1b[1;32mgreen text\x1b[0m   \n\n  indented  \n\x1b[38;5;63mcolored\x1b[0m\n\n"
+	got := plainTranscript(rendered)
+	want := "green text\n\n  indented\ncolored"
+	if got != want {
+		t.Fatalf("plainTranscript mismatch:\n got=%q\nwant=%q", got, want)
+	}
+}
+
+func TestCopyToClipboardOSC52Fallback(t *testing.T) {
+	origCmds, origOut := clipboardWriteCommands, clipboardOutput
+	clipboardWriteCommands = nil
+	var buf strings.Builder
+	clipboardOutput = &buf
+	t.Setenv("TMUX", "")
+	t.Setenv("TERM", "xterm-256color")
+	t.Cleanup(func() {
+		clipboardWriteCommands, clipboardOutput = origCmds, origOut
+	})
+
+	if _, err := copyToClipboard(""); err == nil {
+		t.Fatal("expected error copying empty text")
+	}
+	n, err := copyToClipboard("hello")
+	if err != nil || n != 5 {
+		t.Fatalf("copyToClipboard failed: n=%d err=%v", n, err)
+	}
+	if want := "\x1b]52;c;aGVsbG8=\a"; buf.String() != want {
+		t.Fatalf("unexpected OSC 52 sequence: %q", buf.String())
+	}
+
+	// Oversized selections must fail loudly instead of being silently dropped.
+	buf.Reset()
+	if _, err := copyToClipboard(strings.Repeat("x", osc52MaxBytes+1)); err == nil {
+		t.Fatal("expected size error for oversized OSC 52 payload")
+	}
+
+	// Rune count for multibyte CJK text must reflect characters, not bytes.
+	buf.Reset()
+	n, err = copyToClipboard("你好世界")
+	if err != nil || n != 4 {
+		t.Fatalf("expected 4 runes for CJK copy, got n=%d err=%v", n, err)
+	}
+
+	// TMUX and screen passthrough wrapping.
+	buf.Reset()
+	t.Setenv("TMUX", "/tmp/tmux-1000/default,123,0")
+	if err := writeOSC52("hi"); err != nil {
+		t.Fatalf("tmux writeOSC52 failed: %v", err)
+	}
+	if got := buf.String(); !strings.HasPrefix(got, "\x1bPtmux;\x1b\x1b]52;c;") || !strings.HasSuffix(got, "\x1b\\") {
+		t.Fatalf("unexpected tmux OSC 52 framing: %q", got)
+	}
+
+	buf.Reset()
+	t.Setenv("TMUX", "")
+	t.Setenv("TERM", "screen-256color")
+	if err := writeOSC52("hi"); err != nil {
+		t.Fatalf("screen writeOSC52 failed: %v", err)
+	}
+	if got := buf.String(); !strings.HasPrefix(got, "\x1bP\x1b]52;c;") || !strings.HasSuffix(got, "\x1b\\") {
+		t.Fatalf("unexpected screen OSC 52 framing: %q", got)
+	}
+}
+
+func TestTUICtrlYCopyViewAndCtrlVPaste(t *testing.T) {
+	origWrite, origRead := writeClipboardText, readClipboardText
+	var copied string
+	writeClipboardText = func(text string) (int, error) {
+		copied = text
+		return len(text), nil
+	}
+	readClipboardText = func() (string, error) { return "pasted line 1\npasted line 2\n", nil }
+	t.Cleanup(func() { writeClipboardText, readClipboardText = origWrite, origRead })
+
+	dir := t.TempDir()
+	eng := agent.NewEngine(agent.Options{CWD: dir, Model: "m1", Provider: noopProvider{}})
+	m := NewModel(eng, dir, nil)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.entries = []entry{
+		{role: "user", content: "run the tests"},
+		{role: "assistant", content: "**done** — all tests pass."},
+	}
+	m.refreshViewport()
+
+	// Ctrl+Y copies the visible view without ANSI styling.
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlY})
+	if cmd == nil {
+		t.Fatal("expected copy cmd on Ctrl+Y")
+	}
+	m.Update(cmd())
+	if !strings.Contains(copied, "all tests pass.") {
+		t.Fatalf("expected rendered transcript in clipboard, got %q", copied)
+	}
+	if strings.Contains(copied, "\x1b[") {
+		t.Fatalf("clipboard text must not contain ANSI escapes: %q", copied)
+	}
+	if !strings.Contains(m.toast, "Copied view") {
+		t.Fatalf("expected copy toast, got %q", m.toast)
+	}
+	if footer := m.renderFooter(); !strings.Contains(footer, "Copied view") {
+		t.Fatalf("expected toast rendered in footer, got %q", footer)
+	}
+	// Any key press dismisses the toast.
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	if m.toast != "" {
+		t.Fatalf("expected toast cleared on next key press, got %q", m.toast)
+	}
+
+	// Ctrl+V pastes clipboard contents into the input (trailing newline trimmed).
+	m.input.Reset()
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyCtrlV})
+	if cmd == nil {
+		t.Fatal("expected paste cmd on Ctrl+V")
+	}
+	m.Update(cmd())
+	if got := m.input.Value(); got != "pasted line 1\npasted line 2" {
+		t.Fatalf("unexpected pasted input: %q", got)
+	}
+	if !strings.Contains(m.toast, "Pasted") {
+		t.Fatalf("expected paste toast, got %q", m.toast)
+	}
+}
+
+func TestTUICopyApprovalDetailsAndFeedbackPaste(t *testing.T) {
+	origWrite := writeClipboardText
+	var copied []string
+	writeClipboardText = func(text string) (int, error) {
+		copied = append(copied, text)
+		return len(text), nil
+	}
+	t.Cleanup(func() { writeClipboardText = origWrite })
+
+	dir := t.TempDir()
+	eng := agent.NewEngine(agent.Options{CWD: dir, Model: "m1", Provider: noopProvider{}})
+	m := NewModel(eng, dir, nil)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+
+	// Ctrl+Y inside the approval overlay copies the full diff, not the viewport.
+	m.pending = &pendingApproval{req: permission.ApprovalRequest{
+		ToolName:    "edit_file",
+		Summary:     "internal/tui/model.go",
+		RiskLevel:   "high",
+		DiffPreview: "@@ -1 +1 @@\n-old\n+new\n",
+	}}
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlY})
+	if cmd == nil {
+		t.Fatal("expected copy cmd for pending approval")
+	}
+	m.Update(cmd())
+	if len(copied) != 1 || !strings.Contains(copied[0], "+new") || !strings.Contains(copied[0], "edit_file") {
+		t.Fatalf("expected approval diff copied, got %+v", copied)
+	}
+	m.pending = nil
+
+	// Ctrl+V inside approval feedback pastes single-line CRLF-normalized text into feedbackInput.
+	origRead := readClipboardText
+	readClipboardText = func() (string, error) { return "line1\r\n你好\r\n", nil }
+	t.Cleanup(func() { readClipboardText = origRead })
+	m.pending = &pendingApproval{
+		feedback: true,
+		req:      permission.ApprovalRequest{ToolName: "edit_file", Summary: "a.go"},
+	}
+	m.feedbackInput.Reset()
+	m.feedbackInput.Focus()
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyCtrlV})
+	if cmd == nil {
+		t.Fatal("expected paste cmd on Ctrl+V in feedback mode")
+	}
+	m.Update(cmd())
+	if got := m.feedbackInput.Value(); got != "line1 你好" {
+		t.Fatalf("unexpected feedback pasted value: %q", got)
+	}
+	if !strings.Contains(m.toast, "8 chars") {
+		t.Fatalf("expected rune count toast '8 chars', got %q", m.toast)
+	}
+	m.feedbackInput.Blur()
+	m.pending = nil
+
+	// /copy has been removed: it must be reported as an unknown command.
+	for _, input := range []string{"/copy", "/copy view", "/copy all"} {
+		out := m.handleSlashCommand(input)
+		if !out.handled || out.cmd != nil || !strings.Contains(out.notice, "Unknown command") {
+			t.Fatalf("expected %q to be rejected as unknown, got %+v", input, out)
+		}
+	}
+}
+
+// plainLineIndex returns the index of the first plain transcript line containing needle.
+func plainLineIndex(t *testing.T, m *Model, needle string) int {
+	t.Helper()
+	for i, ln := range m.plainLines {
+		if strings.Contains(ln, needle) {
+			return i
+		}
+	}
+	t.Fatalf("no plain transcript line contains %q: %+v", needle, m.plainLines)
+	return -1
+}
+
+// screenRowForLine scrolls line index i to the top of the viewport and returns
+// its screen row.
+func screenRowForLine(m *Model, i int) int {
+	m.viewport.SetYOffset(i)
+	return m.headerRows + (i - m.viewport.YOffset)
+}
+
+func TestTUIMouseDragSelectionCopiesToClipboard(t *testing.T) {
+	origWrite := writeClipboardText
+	var copied []string
+	writeClipboardText = func(text string) (int, error) {
+		copied = append(copied, text)
+		return len(text), nil
+	}
+	t.Cleanup(func() { writeClipboardText = origWrite })
+
+	dir := t.TempDir()
+	eng := agent.NewEngine(agent.Options{CWD: dir, Model: "m1", Provider: noopProvider{}})
+	m := NewModel(eng, dir, nil)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.entries = []entry{
+		{role: "user", content: "first line alpha"},
+		{role: "assistant", content: "second line beta"},
+	}
+	m.autoFollow = false
+	m.refreshViewport()
+
+	line := plainLineIndex(t, m, "first line alpha")
+	row := screenRowForLine(m, line)
+
+	// Press on that transcript row, drag five cells right, release.
+	m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 0, Y: row})
+	if !m.sel.active || !m.selDragging {
+		t.Fatalf("expected drag selection to start, sel=%+v dragging=%v", m.sel, m.selDragging)
+	}
+	m.Update(tea.MouseMsg{Action: tea.MouseActionMotion, Button: tea.MouseButtonLeft, X: 5, Y: row})
+	// While dragging, the live selection already resolves to the dragged cells
+	// and the viewport content is re-rendered with the highlight applied.
+	_, liveMid, _ := splitByCells(m.plainLines[line], 0, 5)
+	liveWant := strings.TrimRight(liveMid, " \t")
+	if got := m.selectionText(); got != liveWant {
+		t.Fatalf("live selection mismatch: got %q want %q", got, liveWant)
+	}
+	if m.contentWithSelection() == m.renderedContent {
+		t.Fatal("expected highlighted content to differ from the plain rendering")
+	}
+	_, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft, X: 5, Y: row})
+	if cmd == nil {
+		t.Fatal("expected copy cmd on mouse release")
+	}
+	m.Update(cmd())
+
+	want := liveWant
+	if len(copied) != 1 || copied[0] != want {
+		t.Fatalf("expected %q copied, got %+v", want, copied)
+	}
+	if !strings.Contains(m.toast, "Copied selection") {
+		t.Fatalf("expected selection toast, got %q", m.toast)
+	}
+	if m.selDragging {
+		t.Fatal("drag should end on release")
+	}
+
+	// A plain click (no drag) clears the selection and copies nothing.
+	m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 0, Y: row})
+	_, cmd = m.Update(tea.MouseMsg{Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft, X: 0, Y: row})
+	if cmd != nil {
+		t.Fatal("expected no copy for an empty selection")
+	}
+	if len(copied) != 1 {
+		t.Fatalf("expected no extra clipboard writes, got %+v", copied)
+	}
+
+	// Shift+drag stays out of the way so the terminal's native selection works.
+	m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 0, Y: row, Shift: true})
+	if m.sel.active {
+		t.Fatal("shift+drag must not start an in-app selection")
+	}
+
+	// Clicking outside the transcript (footer/input area) drops any selection.
+	m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 1, Y: row})
+	if !m.sel.active {
+		t.Fatal("expected selection after press inside transcript")
+	}
+	m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 1, Y: m.height - 1})
+	if m.sel.active {
+		t.Fatal("expected selection cleared on click outside transcript")
+	}
+}
+
+func TestTUIMouseSelectionAcrossLinesAndWheelScroll(t *testing.T) {
+	origWrite := writeClipboardText
+	var copied string
+	writeClipboardText = func(text string) (int, error) {
+		copied = text
+		return len(text), nil
+	}
+	t.Cleanup(func() { writeClipboardText = origWrite })
+
+	dir := t.TempDir()
+	eng := agent.NewEngine(agent.Options{CWD: dir, Model: "m1", Provider: noopProvider{}})
+	m := NewModel(eng, dir, nil)
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 30})
+	m.entries = []entry{{role: "assistant", content: strings.Repeat("wrapped paragraph text with several words ", 12)}}
+	m.autoFollow = false
+	m.refreshViewport()
+
+	// Pick two consecutive non-empty transcript lines and select from the first
+	// line's start to cell 8 of the next one.
+	line := -1
+	for i := 1; i < len(m.plainLines)-1; i++ {
+		if strings.TrimSpace(m.plainLines[i]) != "" && strings.TrimSpace(m.plainLines[i+1]) != "" {
+			line = i
+			break
+		}
+	}
+	if line < 0 {
+		t.Fatalf("need two consecutive non-empty lines, got %+v", m.plainLines)
+	}
+	row := screenRowForLine(m, line)
+	if row < m.headerRows || row+1 >= m.headerRows+m.viewport.Height {
+		t.Fatalf("row %d for line %d is outside the viewport", row, line)
+	}
+	m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 0, Y: row})
+	m.Update(tea.MouseMsg{Action: tea.MouseActionMotion, Button: tea.MouseButtonLeft, X: 8, Y: row + 1})
+	_, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft, X: 8, Y: row + 1})
+	if cmd == nil {
+		t.Fatal("expected copy cmd for multi-line selection")
+	}
+	m.Update(cmd())
+
+	_, wantSecond, _ := splitByCells(m.plainLines[line+1], 0, 8)
+	want := strings.TrimRight(m.plainLines[line], " \t") + "\n" + strings.TrimRight(wantSecond, " \t")
+	if copied != want {
+		t.Fatalf("multi-line selection mismatch:\n got=%q\nwant=%q", copied, want)
+	}
+
+	// Wheel scrolling keeps working and leaves the selection intact.
+	m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelUp, X: 4, Y: row, Type: tea.MouseWheelUp})
+	if !m.sel.active {
+		t.Fatal("wheel scrolling must not clear the selection")
+	}
+}
+
+func TestTUIRightClickPaste(t *testing.T) {
+	origRead := readClipboardText
+	var reads int
+	readClipboardText = func() (string, error) {
+		reads++
+		return "right click body\n", nil
+	}
+	t.Cleanup(func() { readClipboardText = origRead })
+
+	dir := t.TempDir()
+	eng := agent.NewEngine(agent.Options{CWD: dir, Model: "m1", Provider: noopProvider{}})
+	m := NewModel(eng, dir, nil)
+	m.Update(tea.WindowSizeMsg{Width: 90, Height: 24})
+	m.entries = []entry{{role: "assistant", content: "hello transcript"}}
+	m.refreshViewport()
+
+	// Right-button press reads the clipboard and inserts into the input.
+	_, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonRight, X: 3, Y: m.headerRows})
+	if cmd == nil {
+		t.Fatal("expected paste cmd on right click")
+	}
+	m.Update(cmd())
+	if got := m.input.Value(); got != "right click body" {
+		t.Fatalf("unexpected pasted input: %q", got)
+	}
+	if reads != 1 {
+		t.Fatalf("expected one clipboard read, got %d", reads)
+	}
+	if !strings.Contains(m.toast, "Pasted") {
+		t.Fatalf("expected paste toast, got %q", m.toast)
+	}
+
+	// The matching release must not paste a second time.
+	_, cmd = m.Update(tea.MouseMsg{Action: tea.MouseActionRelease, Button: tea.MouseButtonRight, X: 3, Y: m.headerRows})
+	if cmd != nil {
+		t.Fatal("expected right-button release to be swallowed")
+	}
+	if reads != 1 {
+		t.Fatalf("expected no extra clipboard read on release, got %d", reads)
+	}
+	if got := m.input.Value(); got != "right click body" {
+		t.Fatalf("release must not modify the input, got %q", got)
+	}
+
+	// A right click in the footer/input area pastes too.
+	m.input.Reset()
+	_, cmd = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonRight, X: 2, Y: m.height - 1})
+	if cmd == nil {
+		t.Fatal("expected paste cmd for right click outside transcript")
+	}
+	m.Update(cmd())
+	if got := m.input.Value(); got != "right click body" {
+		t.Fatalf("expected footer right-click to paste, got %q", got)
+	}
+
+	// Right click with Shift/Alt is left to the terminal itself.
+	if _, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonRight, X: 2, Y: m.headerRows, Shift: true}); cmd != nil {
+		t.Fatal("expected shift+right-click to be ignored")
+	}
+
+	// Right click also pastes into the approval feedback field on one line.
+	m.input.Reset()
+	m.pending = &pendingApproval{
+		feedback: true,
+		req:      permission.ApprovalRequest{ToolName: "edit_file", Summary: "a.go"},
+	}
+	m.feedbackInput.Reset()
+	m.feedbackInput.Focus()
+	_, cmd = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonRight, X: 2, Y: m.headerRows})
+	if cmd == nil {
+		t.Fatal("expected paste cmd for right click in feedback mode")
+	}
+	m.Update(cmd())
+	if got := m.feedbackInput.Value(); got != "right click body" {
+		t.Fatalf("unexpected feedback pasted value: %q", got)
+	}
+	m.feedbackInput.Blur()
+	m.pending = nil
+}
+
+func TestSelectionPreservesUnselectedStylesAndLifecycle(t *testing.T) {
+	// 1. contentWithSelection keeps ANSI styling on unselected lines.
+	dir := t.TempDir()
+	eng := agent.NewEngine(agent.Options{CWD: dir, Model: "m1", Provider: noopProvider{}})
+	m := NewModel(eng, dir, nil)
+	m.Update(tea.WindowSizeMsg{Width: 90, Height: 24})
+	styled := "\x1b[32mgreen header\x1b[0m\nplain second line\n\x1b[34mblue footer\x1b[0m"
+	m.setTranscriptContent(styled)
+	m.sel = selection{active: true, anchor: selPoint{line: 1, col: 0}, cursor: selPoint{line: 1, col: 5}}
+	outLines := strings.Split(m.contentWithSelection(), "\n")
+	if len(outLines) != 3 {
+		t.Fatalf("expected 3 lines, got %d", len(outLines))
+	}
+	if outLines[0] != "\x1b[32mgreen header\x1b[0m" {
+		t.Fatalf("expected unselected line 0 styling preserved, got %q", outLines[0])
+	}
+	if outLines[2] != "\x1b[34mblue footer\x1b[0m" {
+		t.Fatalf("expected unselected line 2 styling preserved, got %q", outLines[2])
+	}
+	if !strings.Contains(outLines[1], "plain") {
+		t.Fatalf("expected selected line 1 content preserved, got %q", outLines[1])
+	}
+
+	// 2. Combining marks stay attached to their base rune in splitByCells.
+	pre, mid, suf := splitByCells("e\u0301x", 0, 1)
+	if pre != "" || mid != "e\u0301" || suf != "x" {
+		t.Fatalf("expected combining mark kept with base rune, got pre=%q mid=%q suf=%q", pre, mid, suf)
+	}
+
+	// 3. Esc, Ctrl+O, width resize, and approvalPromptMsg clear selection / drag state.
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.sel.active {
+		t.Fatal("expected Esc to clear selection")
+	}
+
+	m.sel = selection{active: true, anchor: selPoint{line: 0, col: 0}, cursor: selPoint{line: 0, col: 3}}
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
+	if m.sel.active {
+		t.Fatal("expected Ctrl+O to clear selection")
+	}
+
+	m.sel = selection{active: true, anchor: selPoint{line: 0, col: 0}, cursor: selPoint{line: 0, col: 3}}
+	m.Update(tea.WindowSizeMsg{Width: 70, Height: 24})
+	if m.sel.active {
+		t.Fatal("expected width resize to clear selection")
+	}
+
+	m.sel = selection{active: true, anchor: selPoint{line: 0, col: 0}, cursor: selPoint{line: 0, col: 3}}
+	m.selDragging = true
+	m.Update(approvalPromptMsg{pending: pendingApproval{req: permission.ApprovalRequest{ToolName: "shell", Summary: "ls"}}})
+	if m.sel.active || m.selDragging {
+		t.Fatal("expected approvalPromptMsg to clear active selection and drag state")
+	}
+	m.pending = nil
+
+	// 4. Right-click paste and async clipboardPastedMsg are blocked behind open pickers.
+	origRead := readClipboardText
+	readClipboardText = func() (string, error) { return "should not paste", nil }
+	t.Cleanup(func() { readClipboardText = origRead })
+	m.input.Reset()
+	m.pickerOpen = true
+	if _, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonRight, X: 2, Y: m.headerRows}); cmd != nil {
+		t.Fatal("expected right-click ignored while session picker is open")
+	}
+	m.Update(clipboardPastedMsg{text: "late paste"})
+	if m.input.Value() != "" {
+		t.Fatalf("expected input unchanged while session picker open, got %q", m.input.Value())
+	}
+	m.pickerOpen = false
+
+	m.permPickerOpen = true
+	if _, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonRight, X: 2, Y: m.headerRows}); cmd != nil {
+		t.Fatal("expected right-click ignored while permission picker is open")
+	}
+	m.Update(clipboardPastedMsg{text: "late paste"})
+	if m.input.Value() != "" {
+		t.Fatalf("expected input unchanged while permission picker open, got %q", m.input.Value())
+	}
+	m.permPickerOpen = false
+}
+
+func TestTUIQueuedInputWhileRunning(t *testing.T) {
+	dir := t.TempDir()
+	eng := agent.NewEngine(agent.Options{CWD: dir, Model: "m1", Provider: noopProvider{}})
+	m := NewModel(eng, dir, nil)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+
+	// 1. Submitting while running queues follow-ups without error and renders queued bar.
+	_, cancel := context.WithCancel(context.Background())
+	m.startRunning(cancel, "Thinking…")
+	m.input.SetValue("first follow-up")
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m.input.SetValue("second follow-up")
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.input.Value() != "" {
+		t.Fatalf("expected input cleared after queueing, got %q", m.input.Value())
+	}
+	if q := eng.QueuedInputs(); len(q) != 2 || q[0] != "first follow-up" || q[1] != "second follow-up" {
+		t.Fatalf("unexpected queued inputs: %v", q)
+	}
+	if v := m.View(); !strings.Contains(v, "Queued (2)") {
+		t.Fatalf("expected Queued (2) bar in view, got:\n%s", v)
+	}
+
+	// 2. Mid-turn EventTurnStart flushes streamText, clears stale queue toast, and appends user entry.
+	m.streamText = "partial reply"
+	m.applyAgentEvent(agent.Event{Type: agent.EventTurnStart, Step: 1, Text: "first follow-up"})
+	if m.toast != "" {
+		t.Fatalf("expected stale queued toast cleared on mid-turn inject, got %q", m.toast)
+	}
+	if m.streamText != "" || len(m.entries) < 2 || m.entries[len(m.entries)-1].role != "user" || m.entries[len(m.entries)-1].content != "first follow-up" {
+		t.Fatalf("expected flushed stream and appended user entry, stream=%q entries=%+v", m.streamText, m.entries)
+	}
+
+	// 3. turnDoneMsg with paused_max_loop and remaining queued input auto-starts next turn without misleading pause notice.
+	eng.DrainQueuedInputs()
+	eng.EnqueueInput("after turn")
+	entriesBefore := len(m.entries)
+	_, cmd := m.Update(turnDoneMsg{res: agent.RunTurnResult{StopReason: "paused_max_loop"}})
+	if !m.running || cmd == nil || len(eng.QueuedInputs()) != 0 {
+		t.Fatalf("expected next turn started from queue on turnDoneMsg, running=%v cmd=%v q=%v", m.running, cmd != nil, eng.QueuedInputs())
+	}
+	for _, e := range m.entries[entriesBefore:] {
+		if strings.Contains(e.content, "Reached max loop steps") {
+			t.Fatalf("did not expect soft-pause notice when auto-resuming queued input, got %+v", m.entries[entriesBefore:])
+		}
+	}
+	if last := m.entries[len(m.entries)-1]; last.role != "user" || last.content != "after turn" {
+		t.Fatalf("expected queued message appended as user entry, got %+v", last)
+	}
+
+	// 4. asyncOpDoneMsg (compact) success auto-starts queued turn; failure clears queue and restores to input.
+	eng.EnqueueInput("after compact")
+	_, cmd = m.Update(asyncOpDoneMsg{kind: "compact", output: "summary"})
+	if !m.running || cmd == nil || len(eng.QueuedInputs()) != 0 {
+		t.Fatalf("expected queued turn started after compact, running=%v cmd=%v q=%v", m.running, cmd != nil, eng.QueuedInputs())
+	}
+	m.input.Reset()
+	eng.EnqueueInput("restore on compact error")
+	m.Update(asyncOpDoneMsg{kind: "compact", err: context.DeadlineExceeded})
+	if len(eng.QueuedInputs()) != 0 || m.input.Value() != "restore on compact error" {
+		t.Fatalf("expected failed compact to clear queue and restore input, q=%v input=%q", eng.QueuedInputs(), m.input.Value())
+	}
+
+	// 5. Ctrl+C in approval overlay and global Ctrl+C both clear queued inputs.
+	m.pending = &pendingApproval{req: permission.ApprovalRequest{ToolName: "shell", Summary: "ls"}}
+	eng.EnqueueInput("cleared from approval")
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	if len(eng.QueuedInputs()) != 0 {
+		t.Fatalf("expected approval Ctrl+C to clear queued inputs, got %v", eng.QueuedInputs())
+	}
+
+	_, cancel = context.WithCancel(context.Background())
+	m.startRunning(cancel, "Thinking…")
+	eng.EnqueueInput("should be cleared")
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	if len(eng.QueuedInputs()) != 0 {
+		t.Fatalf("expected Ctrl+C to clear queued inputs, got %v", eng.QueuedInputs())
+	}
+	if last := m.entries[len(m.entries)-1]; !strings.Contains(last.content, "cleared 1 queued") {
+		t.Fatalf("expected cancel notice to mention cleared queue, got %q", last.content)
+	}
 }

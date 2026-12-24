@@ -66,6 +66,7 @@ type Engine struct {
 	maxLoopCount      int
 	systemPrompt      string
 	messages          []llm.Message
+	queuedInputs      []string
 	todos             []session.TodoItem
 	checkpoints       []session.CheckpointPayload
 	trace             session.TraceSummary
@@ -347,10 +348,74 @@ func (e *Engine) Undo(ctx context.Context) (string, error) {
 	return cp.TreeHash, nil
 }
 
+// EnqueueInput appends a non-empty follow-up or steering message to the active queue.
+// It returns the updated queue length.
+func (e *Engine) EnqueueInput(text string) int {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		e.mu.Lock()
+		n := len(e.queuedInputs)
+		e.mu.Unlock()
+		return n
+	}
+	e.mu.Lock()
+	e.queuedInputs = append(e.queuedInputs, trimmed)
+	n := len(e.queuedInputs)
+	e.mu.Unlock()
+	return n
+}
+
+// QueuedInputs returns a snapshot copy of pending follow-up inputs.
+func (e *Engine) QueuedInputs() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.queuedInputs) == 0 {
+		return nil
+	}
+	out := make([]string, len(e.queuedInputs))
+	copy(out, e.queuedInputs)
+	return out
+}
+
+// DrainQueuedInputs atomically removes and returns all pending follow-up inputs.
+func (e *Engine) DrainQueuedInputs() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.queuedInputs) == 0 {
+		return nil
+	}
+	out := e.queuedInputs
+	e.queuedInputs = nil
+	return out
+}
+
+// ClearQueuedInputs removes and returns all pending follow-up inputs.
+func (e *Engine) ClearQueuedInputs() []string {
+	return e.DrainQueuedInputs()
+}
+
+func (e *Engine) consumeModeNotice(userContent string) string {
+	e.mu.Lock()
+	notice := e.pendingModeNotice
+	e.pendingModeNotice = ""
+	if notice != "" {
+		e.effectiveMode = notice
+	}
+	e.mu.Unlock()
+	if notice == "plan" {
+		return "[Mode switched to PLAN (read-only): do not modify files or run mutating commands.]\n\n" + userContent
+	}
+	if notice == "build" {
+		return "[Mode switched to BUILD: edits and verification commands are permitted.]\n\n" + userContent
+	}
+	return userContent
+}
+
 // ResetMessages clears active conversation messages (preserving session handle unless caller rotates it).
 func (e *Engine) ResetMessages() {
 	e.mu.Lock()
 	e.messages = nil
+	e.queuedInputs = nil
 	e.todos = nil
 	e.checkpoints = nil
 	e.lastPromptTokens = 0
@@ -393,6 +458,7 @@ func (e *Engine) SwitchSession(sess *session.Session, state *session.ReplayedSta
 		e.sessionID = ""
 	}
 	e.messages = nil
+	e.queuedInputs = nil
 	e.todos = nil
 	e.checkpoints = nil
 	e.trace = session.TraceSummary{}
@@ -459,21 +525,25 @@ func (e *Engine) RunTurn(ctx context.Context, userContent string) (RunTurnResult
 		_, _ = e.Compact(ctx)
 	}
 
-	e.mu.Lock()
-	notice := e.pendingModeNotice
-	e.pendingModeNotice = ""
-	if notice != "" {
-		e.effectiveMode = notice
-	}
-	e.mu.Unlock()
-	if notice == "plan" {
-		userContent = "[Mode switched to PLAN (read-only): do not modify files or run mutating commands.]\n\n" + userContent
-	} else if notice == "build" {
-		userContent = "[Mode switched to BUILD: edits and verification commands are permitted.]\n\n" + userContent
-	}
+	userContent = e.consumeModeNotice(userContent)
 
 	userMsg := llm.TextMessage(llm.RoleUser, userContent)
 	e.appendMessage(userMsg)
+
+	injectQueued := func(step int) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		queued := e.DrainQueuedInputs()
+		if len(queued) == 0 {
+			return false
+		}
+		raw := strings.Join(queued, "\n\n")
+		content := e.consumeModeNotice(raw)
+		e.appendMessage(llm.TextMessage(llm.RoleUser, content))
+		emit(Event{Type: EventTurnStart, Step: step, Text: raw})
+		return true
+	}
 
 	var totalUsage llm.Usage
 	checkpointedThisTurn := false
@@ -561,6 +631,9 @@ func (e *Engine) RunTurn(ctx context.Context, userContent string) (RunTurnResult
 		e.appendMessage(*assistantMsg)
 
 		if len(toolUses) == 0 {
+			if step < maxLoop && injectQueued(step) {
+				continue
+			}
 			finalStop := "end_turn"
 			if stopReason == "max_tokens" {
 				finalStop = "max_tokens"
@@ -572,6 +645,10 @@ func (e *Engine) RunTurn(ctx context.Context, userContent string) (RunTurnResult
 		resultBlocks := e.executeToolBatch(ctx, step, turnIdx, toolUses, &checkpointedThisTurn, emit)
 		toolMsg := llm.Message{Role: llm.RoleTool, Content: resultBlocks}
 		e.appendMessage(toolMsg)
+
+		if step < maxLoop {
+			injectQueued(step)
+		}
 
 		if step == maxLoop {
 			emit(Event{Type: EventTurnEnd, StopReason: "paused_max_loop", Usage: totalUsage, Step: step})

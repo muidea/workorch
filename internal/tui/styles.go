@@ -102,6 +102,10 @@ var (
 			Foreground(colorWarn).
 			Padding(0, 1)
 
+	queuedBarStyle = lipgloss.NewStyle().
+			Foreground(colorUserBar).
+			Padding(0, 1)
+
 	popupBoxStyle = lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(colorBorder).
@@ -126,6 +130,9 @@ var (
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(colorBorder).
 			Padding(0, 1)
+
+	// selStyle highlights cells selected with the mouse.
+	selStyle = lipgloss.NewStyle().Reverse(true)
 )
 
 func strPtr(s string) *string { return &s }

@@ -12,24 +12,24 @@ WorkOrch is a pure-Go (`Go 1.26.x`, `CGO_ENABLED=0`, zero Node/frontend) single-
 
 | Path | Responsibility |
 | --- | --- |
-| `cmd/workorch` | Cobra CLI entrypoint and shared runtime wiring |
+| `cmd/workorch` | Cobra CLI entrypoint and shared runtime wiring; `-p` headless binds a `DenyApprover`, so mutating tools require `--mode full_auto` |
 | `internal/agent` | Synchronous ReAct loop, 9 `EventType`s / `EventSink`, `errgroup` parallel read-only calls preserving order, serial write/shell through Permission Gate, Plan/Build modes, 80% auto-compaction, read-only `subagent`, KV-cache-stable system prompt |
 | `internal/llm` | Streaming providers (OpenAI Chat, OpenAI Responses, Anthropic, Gemini), `<=3` exponential backoff retries (`1s->3s->8s`, `<=60s`), `0600` HTTP error diagnostics |
 | `internal/tools` | `ToolRegistry` (unknown-tool `availableTools` self-heal), 10 builtin atomic tools (`read_file`, `glob`, `grep`, `edit_file`, `write_file`, `shell` with `Setpgid` + `LogBuffer`, `git`, `web_fetch` SSRF-safe, `update_todo_list`, `subagent`), dynamic `mcp_<server>_<tool>` bridge, optional ACP FS/Terminal delegates |
 | `internal/permission` | `read_only` / `ask` / `full_auto` Gate, `Approver` interface, symlink-safe `PathFence` anchored to `cwd` |
 | `internal/session` | Append-only JSONL (`0600` under `~/.workorch/sessions/<workspace_hash>/<session_id>.jsonl`), non-invasive Git `write-tree` checkpoint & `/undo` via temporary `GIT_INDEX_FILE`, compaction & trace stats |
-| `internal/config` | Single current `config.toml` / env / CLI loader, `AGENTS.md`/`CLAUDE.md` discovery (symlink deduplicated), Skills Markdown loader |
+| `internal/config` | Single current `config.toml` / env / CLI loader, `AGENTS.md`/`CLAUDE.md` discovery (symlink deduplicated), `DiscoverSkills` Markdown loader (both live in `rules.go`) |
 | `internal/mcpclient` | Session-scoped stdio and HTTP/SSE MCP client `Manager` |
-| `internal/tui` | Bubbletea/Lipgloss/Glamour/Bubbles TUI, inline `y/a/n` `TerminalApprover`, slash commands (`/plan`, `/build`, `/mode`, `/compact`, `/undo`, `/trace`, `/clear`, `/help`, `/exit`) |
+| `internal/tui` | Bubbletea/Lipgloss/Glamour/Bubbles TUI, inline `y/a/n/r` `TerminalApprover` (with `Ctrl+Y` diff copy), non-blocking queued follow-up / mid-turn steering (`Enter` while running), clipboard support in `clipboard.go` (native tools + OSC 52 fallback, `Ctrl+Y` copy view, `Ctrl+V` / right-click paste, mouse drag selection in `selection.go`), slash commands (`/plan`, `/build`, `/perm`, `/model`, `/compact`, `/undo`, `/diff`, `/trace`, `/sessions`, `/clear`, `/help`, `/exit`) |
 | `internal/acp` | ACP v1 stdio JSON-RPC 2.0 server (`initialize`, `session/*`, `session/update`, `session/request_permission`, optional `fs/*` and `terminal/*` client delegation) |
 
 ## Rules
 
 1. **Single current contract**: Do not add legacy config compatibility layers, version switches, or historical format fallbacks unless explicitly requested.
 2. **Pure Go interfaces**: Direct Go interface calls only; do not reintroduce EventHub, multi-module buses, Web consoles, or CGo dependencies.
-3. **KV cache stability**: Keep the system prompt prefix deterministic (`base prompt + mode + rules + skills`); never inject timestamps, step counters, or dynamic todo lists into the system prompt. Keep registered tool specs sorted.
+3. **KV cache stability**: Keep the system prompt prefix deterministic (`base prompt + cwd + rules + skills + mode`); never inject timestamps, step counters, or dynamic todo lists into the system prompt. Keep registered tool specs sorted.
 4. **Data & credential safety**: Never print or commit API keys, live `config/application.toml`, raw diagnostics, `.workorch-data/`, `.workorch-workspaces/`, or `docs/validation-reports/`. Keep `/docs/validation-reports/` in `.gitignore` and verify `git ls-files -- docs/validation-reports` is empty.
-5. **Production LOC target**: Keep production Go code under `cmd/` and `internal/` lean (`<= 30,000` lines).
+5. **Production LOC target**: Keep production Go code under `cmd/` and `internal/` lean (`<= 30,000` lines); the current total is ~11.5k lines (`find cmd internal -name '*.go' ! -name '*_test.go'`).
 
 ## Commands
 
@@ -39,6 +39,6 @@ make fmt-check    # verify gofmt cleanliness
 make vet          # go vet ./...
 make test         # go test -count=1 ./...
 make test-race    # go test -race -count=1 ./...
-make build        # CGO_ENABLED=0 static build to ./bin/workorch (atomic mv)
+make build        # CGO_ENABLED=0 static build to ./bin/workorch
 make ci           # fmt-check + vet + test-race + build
 ```

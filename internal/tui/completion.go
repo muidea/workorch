@@ -18,7 +18,6 @@ var slashCommands = []slashCommandDef{
 	{Name: "/plan", Desc: "Switch to read-only PLAN mode"},
 	{Name: "/build", Desc: "Switch to BUILD mode"},
 	{Name: "/perm", Args: "[read_only|ask|full_auto|reset]", Desc: "Adjust permission policy or grants"},
-	{Name: "/mode", Args: "[read_only|ask|full_auto|reset]", Desc: "Alias for /perm"},
 	{Name: "/model", Args: "[id]", Desc: "View or switch active model"},
 	{Name: "/compact", Desc: "Summarize earlier conversation"},
 	{Name: "/undo", Desc: "Restore latest git checkpoint"},
@@ -75,10 +74,10 @@ func (m *Model) updateCompletion() {
 		return
 	}
 
-	// 1a. Argument completion for /perm, /permissions, and /mode.
+	// 1a. Argument completion for /perm.
 	if !strings.Contains(val, "\n") && strings.HasPrefix(val, "/") {
 		lower := strings.ToLower(val)
-		for _, pfx := range []string{"/perm ", "/permissions ", "/mode "} {
+		for _, pfx := range []string{"/perm "} {
 			if strings.HasPrefix(lower, pfx) {
 				rest := lower[len(pfx):]
 				if !strings.Contains(rest, " ") {

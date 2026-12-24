@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textarea"
@@ -125,6 +126,18 @@ type Model struct {
 	todos       []session.TodoItem
 	lastStatus  string
 
+	// Transient one-line status shown in place of the footer hint.
+	toast    string
+	toastErr bool
+
+	// Transcript render cache + in-app mouse selection state.
+	headerRows      int
+	renderedContent string
+	renderedLines   []string
+	plainLines      []string
+	sel             selection
+	selDragging     bool
+
 	// Completion & input history
 	completion      completionState
 	fileIndex       []string
@@ -218,6 +231,9 @@ func (m *Model) applyWindowSize(w, h int) {
 	if w <= 0 || h <= 0 {
 		return
 	}
+	if m.ready && w != m.width {
+		m.clearSelection()
+	}
 	m.width = w
 	m.height = h
 	m.rebuildRenderer(w)
@@ -267,7 +283,8 @@ func (m *Model) stopRunning() {
 	m.currentStep = 0
 }
 
-func (m *Model) cancelActiveTurn() {
+func (m *Model) cancelActiveTurn() []string {
+	cleared := m.engine.ClearQueuedInputs()
 	if m.cancelTurn != nil {
 		m.cancelTurn()
 		m.cancelTurn = nil
@@ -278,6 +295,15 @@ func (m *Model) cancelActiveTurn() {
 		default:
 		}
 		m.pending = nil
+	}
+	return cleared
+}
+
+func (m *Model) restoreQueuedInputs() {
+	if cleared := m.engine.ClearQueuedInputs(); len(cleared) > 0 && m.input.Value() == "" {
+		m.input.SetValue(strings.Join(cleared, "\n\n"))
+		m.input.CursorEnd()
+		m.updateCompletion()
 	}
 }
 
@@ -304,6 +330,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		p := msg.pending
 		m.pending = &p
 		m.completion = completionState{}
+		m.clearSelection()
 		m.feedbackInput.Reset()
 		m.layoutViewport()
 		m.refreshViewport()
@@ -324,8 +351,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.flushStreams()
 		if msg.err != nil {
 			m.entries = append(m.entries, entry{role: "error", content: msg.err.Error(), isError: true})
-		} else if msg.res.StopReason == "paused_max_loop" {
-			m.entries = append(m.entries, entry{role: "system", content: "Reached max loop steps (soft pause). Send 'continue' to resume."})
+			m.restoreQueuedInputs()
+		} else {
+			m.lastStatus = msg.res.StopReason
+			if queued := m.engine.DrainQueuedInputs(); len(queued) > 0 {
+				return m, tea.Batch(detectGitBranchCmd(m.cwd), m.startTurn(strings.Join(queued, "\n\n")))
+			}
+			if msg.res.StopReason == "paused_max_loop" {
+				m.entries = append(m.entries, entry{role: "system", content: "Reached max loop steps (soft pause). Send 'continue' to resume."})
+			}
 		}
 		m.lastStatus = msg.res.StopReason
 		m.layoutViewport()
@@ -341,6 +375,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.err != nil {
 				m.entries = append(m.entries, entry{role: "error", content: "Compact failed: " + msg.err.Error(), isError: true})
 			} else {
+				m.clearSelection()
 				m.entries = append(m.entries, entry{role: "system", content: "Compacted conversation:\n" + msg.output})
 			}
 		case "undo":
@@ -356,11 +391,54 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.entries = append(m.entries, entry{role: "system", content: msg.output, diff: msg.diff})
 			}
 		}
+		if msg.kind == "compact" || msg.kind == "undo" {
+			if msg.err != nil {
+				m.restoreQueuedInputs()
+			} else if queued := m.engine.DrainQueuedInputs(); len(queued) > 0 {
+				turnCmd := m.startTurn(strings.Join(queued, "\n\n"))
+				if msg.kind == "undo" {
+					return m, tea.Batch(detectGitBranchCmd(m.cwd), turnCmd)
+				}
+				return m, turnCmd
+			}
+		}
 		m.layoutViewport()
 		m.refreshViewport()
 		if msg.kind == "undo" {
 			return m, detectGitBranchCmd(m.cwd)
 		}
+		return m, nil
+
+	case clipboardCopiedMsg:
+		if msg.err != nil {
+			m.setToast("Copy failed: "+msg.err.Error(), true)
+		} else {
+			m.setToast(fmt.Sprintf("Copied %s (%d chars) to clipboard.", msg.label, msg.chars), false)
+		}
+		m.layoutViewport()
+		return m, nil
+
+	case clipboardPastedMsg:
+		if msg.err != nil {
+			m.setToast("Paste failed: "+msg.err.Error(), true)
+		} else {
+			text := strings.ReplaceAll(msg.text, "\r\n", "\n")
+			text = strings.TrimRight(text, "\r\n")
+			switch {
+			case strings.TrimSpace(text) == "":
+				m.setToast("Clipboard is empty.", false)
+			case m.pending != nil && m.pending.feedback:
+				singleLine := strings.ReplaceAll(text, "\n", " ")
+				m.feedbackInput.SetValue(m.feedbackInput.Value() + singleLine)
+				m.feedbackInput.CursorEnd()
+				m.setToast(fmt.Sprintf("Pasted %d chars.", utf8.RuneCountInString(singleLine)), false)
+			case m.pending == nil && !m.pickerOpen && !m.permPickerOpen:
+				m.input.InsertString(text)
+				m.updateCompletion()
+				m.setToast(fmt.Sprintf("Pasted %d chars.", utf8.RuneCountInString(text)), false)
+			}
+		}
+		m.layoutViewport()
 		return m, nil
 
 	case sessionsLoadedMsg:
@@ -388,6 +466,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.streamText = ""
 		m.streamThink = ""
 		m.todos = m.engine.Todos()
+		m.clearSelection()
 		m.loadHistoryEntries(m.engine.Messages())
 		m.entries = append(m.entries, entry{role: "system", content: fmt.Sprintf("Resumed session %s.", msg.sess.ID)})
 		m.autoFollow = true
@@ -397,7 +476,25 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.MouseMsg:
-		if !m.ready || m.pending != nil {
+		if !m.ready || m.pickerOpen || m.permPickerOpen {
+			return m, nil
+		}
+		// A live approval that is not collecting feedback stays keyboard-only.
+		if m.pending != nil && !m.pending.feedback {
+			return m, nil
+		}
+		// In-app drag selection over the transcript (wheel events fall through).
+		if !tea.MouseEvent(msg).IsWheel() {
+			if cmd, handled := m.handleRightClickPaste(msg); handled {
+				return m, cmd
+			}
+			if m.pending == nil {
+				if cmd, handled := m.handleMouseSelection(msg); handled {
+					return m, cmd
+				}
+			}
+		}
+		if m.pending != nil {
 			return m, nil
 		}
 		var cmd tea.Cmd
@@ -419,6 +516,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// Any key press dismisses a transient toast.
+	m.toast = ""
+	m.toastErr = false
+
 	// 1. Inline approval overlay captures keys.
 	if m.pending != nil {
 		if m.pending.feedback {
@@ -436,6 +537,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.feedbackInput.Blur()
 				m.resolvePending(permission.DecisionDeny, reason)
 				return m, nil
+			case tea.KeyCtrlV:
+				return m, readClipboardCmd()
 			case tea.KeyCtrlC:
 				m.cancelActiveTurn()
 				m.layoutViewport()
@@ -474,6 +577,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "pgup":
 			m.pending.diffScroll = max(0, m.pending.diffScroll-6)
 			return m, nil
+		case "ctrl+y":
+			return m, copyTextCmd("approval details", m.pendingApprovalText())
 		case "ctrl+c":
 			m.cancelActiveTurn()
 			m.layoutViewport()
@@ -597,8 +702,13 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.Type {
 	case tea.KeyCtrlC:
 		if m.running {
-			m.cancelActiveTurn()
-			m.entries = append(m.entries, entry{role: "system", content: "Cancelling active operation..."})
+			cleared := m.cancelActiveTurn()
+			notice := "Cancelling active operation..."
+			if len(cleared) > 0 {
+				notice = fmt.Sprintf("Cancelling active operation... (cleared %d queued)", len(cleared))
+			}
+			m.entries = append(m.entries, entry{role: "system", content: notice})
+			m.layoutViewport()
 			m.refreshViewport()
 			return m, nil
 		}
@@ -622,8 +732,19 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.openPermPicker()
 		return m, nil
 
+	case tea.KeyCtrlY:
+		if cmd := m.copyViewCmd(); cmd != nil {
+			return m, cmd
+		}
+		m.setToast("Nothing visible to copy yet.", false)
+		return m, nil
+
+	case tea.KeyCtrlV:
+		return m, readClipboardCmd()
+
 	case tea.KeyCtrlO:
 		m.expanded = !m.expanded
+		m.clearSelection()
 		m.refreshViewport()
 		return m, nil
 
@@ -655,9 +776,14 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.layoutViewport()
 			return m, nil
 		}
-		if !m.running && m.input.Value() != "" {
+		if m.sel.active {
+			m.clearSelection()
+			return m, nil
+		}
+		if m.input.Value() != "" {
 			m.input.Reset()
 			m.historyIdx = -1
+			m.layoutViewport()
 			return m, nil
 		}
 		return m, nil
@@ -686,7 +812,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				kind := m.completion.kind
 				m.applySelectedCompletion()
 				m.layoutViewport()
-				// If it's a no-arg slash command or permission argument, execute immediately for snappy UX.
+				// If it's a no-arg slash command or argument completion, execute immediately for snappy UX.
 				if (kind == completionSlash || kind == completionPermArg) && !strings.HasSuffix(sel.Insert, " ") {
 					return m.submitInput()
 				}
@@ -755,10 +881,17 @@ func (m *Model) submitInput() (tea.Model, tea.Cmd) {
 	}
 
 	if m.running {
-		m.entries = append(m.entries, entry{role: "system", content: "A turn is currently running. Press Ctrl+C to cancel first."})
-		m.refreshViewport()
+		n := m.engine.EnqueueInput(val)
+		m.setToast(fmt.Sprintf("Queued follow-up (%d pending) — will be sent at next step.", n), false)
+		m.layoutViewport()
 		return m, nil
 	}
+	return m, m.startTurn(val)
+}
+
+func (m *Model) startTurn(val string) tea.Cmd {
+	m.toast = ""
+	m.toastErr = false
 	m.entries = append(m.entries, entry{role: "user", content: val})
 	m.autoFollow = true
 	m.hasNewOutput = false
@@ -766,7 +899,7 @@ func (m *Model) submitInput() (tea.Model, tea.Cmd) {
 	m.startRunning(cancel, "Thinking…")
 	m.layoutViewport()
 	m.refreshViewport()
-	return m, tea.Batch(m.spinner.Tick, func() tea.Msg {
+	return tea.Batch(m.spinner.Tick, func() tea.Msg {
 		res, err := m.engine.RunTurn(ctx, val)
 		return turnDoneMsg{res: res, err: err}
 	})
@@ -797,6 +930,13 @@ func (m *Model) flushStreams() {
 func (m *Model) applyAgentEvent(ev agent.Event) {
 	switch ev.Type {
 	case agent.EventTurnStart:
+		if ev.Text != "" {
+			m.toast = ""
+			m.toastErr = false
+			m.flushStreams()
+			m.entries = append(m.entries, entry{role: "user", content: ev.Text})
+			m.layoutViewport()
+		}
 		m.runStatus = "Thinking…"
 	case agent.EventThinkingDelta:
 		if ev.Reset {
@@ -881,7 +1021,7 @@ func (m *Model) refreshViewport() {
 	if !m.ready {
 		return
 	}
-	m.viewport.SetContent(m.renderTranscript())
+	m.setTranscriptContent(m.renderTranscript())
 	if m.autoFollow {
 		m.viewport.GotoBottom()
 		m.hasNewOutput = false
@@ -1114,9 +1254,39 @@ func (m *Model) renderStatusLine() string {
 	return statusLineStyle.Width(w).Render(fitSingleLine(line, innerW))
 }
 
+// setToast shows a transient one-line status in the footer; the next key press
+// dismisses it.
+func (m *Model) setToast(text string, isErr bool) {
+	m.toast = text
+	m.toastErr = isErr
+}
+
+func (m *Model) renderQueuedBar() string {
+	queued := m.engine.QueuedInputs()
+	if len(queued) == 0 {
+		return ""
+	}
+	w := max(16, m.width)
+	innerW := max(10, w-2)
+	preview := strings.ReplaceAll(queued[0], "\r\n", " ")
+	preview = strings.ReplaceAll(preview, "\n", " ")
+	line := fmt.Sprintf("↳ Queued (%d): %s", len(queued), preview)
+	if len(queued) > 1 {
+		line += fmt.Sprintf(" (+%d more)", len(queued)-1)
+	}
+	return queuedBarStyle.Width(w).Render(fitSingleLine(line, innerW))
+}
+
 func (m *Model) renderFooter() string {
 	w := max(16, m.width)
 	innerW := max(10, w-2)
+	if m.toast != "" {
+		style := okStyle
+		if m.toastErr {
+			style = errStyle
+		}
+		return footerStyle.Width(w).Render(fitSingleLine(style.Render(m.toast), innerW))
+	}
 	var left string
 	switch {
 	case m.pending != nil && m.pending.feedback:
@@ -1133,13 +1303,13 @@ func (m *Model) renderFooter() string {
 		left = "↑/↓ select · Enter resume · Esc close"
 	case m.running:
 		if w >= 72 {
-			left = "Ctrl+C cancel · Ctrl+O details · PgUp/PgDn scroll"
+			left = "Enter queue · Ctrl+C cancel · Ctrl+O details · PgUp/PgDn scroll"
 		} else {
-			left = "Ctrl+C cancel · Ctrl+O details"
+			left = "Enter queue · Ctrl+C cancel"
 		}
 	default:
 		if w >= 100 {
-			left = "Enter send · Shift+Tab mode · Ctrl+P perm · Ctrl+O details · / cmd · @ file · Ctrl+C quit"
+			left = "Enter send · Shift+Tab mode · Ctrl+P perm · Ctrl+Y copy · Ctrl+O details · / cmd · Ctrl+C quit"
 		} else if w >= 68 {
 			left = "Enter send · Shift+Tab mode · Ctrl+P perm · / cmd · Ctrl+C quit"
 		} else {
@@ -1169,6 +1339,9 @@ func (m *Model) renderBottomSections() string {
 	if st := m.renderStatusLine(); st != "" {
 		sections = append(sections, st)
 	}
+	if qb := m.renderQueuedBar(); qb != "" {
+		sections = append(sections, qb)
+	}
 	if m.permPickerOpen {
 		sections = append(sections, m.renderPermPicker(w))
 	} else if m.pickerOpen {
@@ -1193,6 +1366,7 @@ func (m *Model) layoutViewport() {
 	hdrH := lipgloss.Height(m.renderHeader())
 	botH := lipgloss.Height(m.renderBottomSections())
 	vpH := max(1, m.height-hdrH-botH)
+	m.headerRows = hdrH
 	m.viewport.Width = w
 	m.viewport.Height = vpH
 }

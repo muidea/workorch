@@ -69,6 +69,25 @@ func newFeedbackInput() textinput.Model {
 	return ti
 }
 
+// pendingApprovalText returns the full (unscrolled) text of the pending
+// approval request for copying to the clipboard.
+func (m *Model) pendingApprovalText() string {
+	if m.pending == nil {
+		return ""
+	}
+	risk := m.pending.req.RiskLevel
+	if risk == "" {
+		risk = "medium"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Approval [%s] %s: %s", risk, m.pending.req.ToolName, m.pending.req.Summary)
+	if diff := strings.TrimSuffix(m.pending.req.DiffPreview, "\n"); diff != "" {
+		b.WriteByte('\n')
+		b.WriteString(diff)
+	}
+	return b.String()
+}
+
 func (m *Model) renderApprovalBox(width int) string {
 	if m.pending == nil {
 		return ""

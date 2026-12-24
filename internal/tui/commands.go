@@ -68,7 +68,7 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 		m.engine.SetMode("build")
 		return slashOutcome{handled: true, notice: "Switched to BUILD mode."}
 
-	case "/mode", "/perm", "/permissions":
+	case "/perm":
 		if argLower == "" {
 			m.openPermPicker()
 			return slashOutcome{handled: true}
@@ -196,6 +196,7 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 		m.todos = nil
 		m.autoFollow = true
 		m.hasNewOutput = false
+		m.clearSelection()
 		m.refreshViewport()
 		return slashOutcome{handled: true, notice: "Context cleared."}
 
@@ -207,7 +208,6 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 				"  /plan                              Switch to read-only PLAN mode",
 				"  /build                             Switch to BUILD mode",
 				"  /perm [read_only|ask|full_auto|reset]  Open permission picker or set policy",
-				"  /mode [read_only|ask|full_auto|reset]  Alias for /perm",
 				"  /model [id]                        View or switch active model",
 				"  /compact                           Summarize earlier conversation (async)",
 				"  /undo                              Restore latest git checkpoint (async)",
@@ -218,9 +218,13 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 				"  /exit, /quit                       Exit WorkOrch",
 				"",
 				"Shortcuts:",
-				"  Enter       Send / accept completion    Alt+Enter   Insert newline",
-				"  Shift+Tab   Toggle BUILD <-> PLAN       Ctrl+P      Permission picker",
-				"  Ctrl+O      Expand/collapse details     Tab         Complete /cmd or @file",
+				"  Enter       Send (or queue while running) / accept completion",
+				"  Alt+Enter   Insert newline              Shift+Tab   Toggle BUILD <-> PLAN",
+				"  Ctrl+P      Permission picker           Ctrl+O      Expand/collapse details",
+				"  Tab         Complete /cmd or @file      Ctrl+Y      Copy visible view",
+				"  Ctrl+V      Paste clipboard into input",
+				"  Mouse drag  Select transcript text (copied on release); Shift+drag = terminal selection",
+				"  Right-click Paste clipboard into input at the cursor",
 				"  Up/Down     History / popup navigation  PgUp/PgDn   Scroll transcript / diff",
 				"  End         Jump to bottom & follow     Ctrl+C      Cancel running op / exit",
 			}, "\n"),
