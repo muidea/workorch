@@ -69,13 +69,16 @@ func (m *Model) renderApprovalBox(width int) string {
 	if m.pending == nil {
 		return ""
 	}
-	const maxDiffLines = 10
+	boxW := max(14, width-2) // +2 border = width
+	innerW := max(10, boxW-2)
+	maxDiffLines := responsiveOverlayRows(m.height)
 	var b strings.Builder
 	risk := m.pending.req.RiskLevel
 	if risk == "" {
 		risk = "medium"
 	}
-	fmt.Fprintf(&b, "Approval required [%s] %s: %s", risk, m.pending.req.ToolName, m.pending.req.Summary)
+	title := fmt.Sprintf("Approval [%s] %s: %s", risk, m.pending.req.ToolName, m.pending.req.Summary)
+	b.WriteString(fitSingleLine(title, innerW))
 
 	if m.pending.req.DiffPreview != "" {
 		lines := strings.Split(strings.TrimSuffix(m.pending.req.DiffPreview, "\n"), "\n")
@@ -87,21 +90,31 @@ func (m *Model) renderApprovalBox(width int) string {
 			m.pending.diffScroll = 0
 		}
 		end := min(len(lines), m.pending.diffScroll+maxDiffLines)
+		visible := make([]string, 0, end-m.pending.diffScroll)
+		for _, dl := range lines[m.pending.diffScroll:end] {
+			visible = append(visible, fitSingleLine(dl, innerW))
+		}
 		b.WriteByte('\n')
-		b.WriteString(renderDiffLines(lines[m.pending.diffScroll:end]))
+		b.WriteString(renderDiffLines(visible))
 		if len(lines) > maxDiffLines {
-			fmt.Fprintf(&b, "\n%s", hintStyle.Render(fmt.Sprintf("  diff lines %d-%d of %d (j/k or PgUp/PgDn to scroll)", m.pending.diffScroll+1, end, len(lines))))
+			b.WriteByte('\n')
+			meta := fmt.Sprintf("diff %d-%d/%d (j/k scroll)", m.pending.diffScroll+1, end, len(lines))
+			b.WriteString(hintStyle.Render(fitSingleLine(meta, innerW)))
 		}
 	}
 
 	b.WriteByte('\n')
 	if m.pending.feedback {
-		b.WriteString(hintStyle.Render("Feedback (Enter to deny with reason, Esc to cancel):"))
+		b.WriteString(hintStyle.Render(fitSingleLine("Feedback (Enter deny, Esc back):", innerW)))
 		b.WriteByte('\n')
-		m.feedbackInput.Width = max(20, width-8)
+		m.feedbackInput.Width = max(8, innerW-4)
 		b.WriteString(m.feedbackInput.View())
 	} else {
-		b.WriteString(hintStyle.Render("[y] Allow once   [a] Allow session   [n] Deny   [r] Deny with feedback"))
+		actions := "[y] Allow once  [a] Session  [n] Deny  [r] Feedback"
+		if innerW < 48 {
+			actions = "[y] Once [a] Sess [n] Deny [r] Note"
+		}
+		b.WriteString(hintStyle.Render(fitSingleLine(actions, innerW)))
 	}
-	return approvalBoxStyle.Width(max(20, width-2)).Render(b.String())
+	return approvalBoxStyle.Width(boxW).Render(b.String())
 }

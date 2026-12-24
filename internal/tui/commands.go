@@ -249,12 +249,14 @@ func (m *Model) renderSessionPicker(width int) string {
 	if !m.pickerOpen {
 		return ""
 	}
+	boxW := max(14, width-2) // +2 border = width
+	innerW := max(10, boxW-2)
+	maxShow := responsiveOverlayRows(m.height)
 	var lines []string
-	lines = append(lines, hintStyle.Render("Sessions (Up/Down select, Enter resume, Esc close)"))
+	lines = append(lines, hintStyle.Render(fitSingleLine("Sessions (↑/↓, Enter resume, Esc)", innerW)))
 	if len(m.pickerItems) == 0 {
-		lines = append(lines, hintStyle.Render("  (no saved sessions for this workspace)"))
+		lines = append(lines, hintStyle.Render(fitSingleLine("  (no saved sessions)", innerW)))
 	} else {
-		const maxShow = 8
 		start := 0
 		if m.pickerIdx >= maxShow {
 			start = m.pickerIdx - maxShow + 1
@@ -271,15 +273,17 @@ func (m *Model) renderSessionPicker(width int) string {
 				title = "(untitled)"
 			}
 			line := fmt.Sprintf("%s  %s  %s", shortID, it.UpdatedAt.Local().Format("01-02 15:04"), title)
-			if width > 6 && len(line) > width-6 {
-				line = line[:width-6] + "..."
-			}
+			prefix := "  "
 			if i == m.pickerIdx {
-				lines = append(lines, popupSelectedStyle.Render("▸ "+line))
+				prefix = "▸ "
+			}
+			rendered := fitSingleLine(prefix+line, innerW)
+			if i == m.pickerIdx {
+				lines = append(lines, popupSelectedStyle.Render(rendered))
 			} else {
-				lines = append(lines, "  "+line)
+				lines = append(lines, rendered)
 			}
 		}
 	}
-	return popupBoxStyle.Width(max(20, width-2)).Render(strings.Join(lines, "\n"))
+	return popupBoxStyle.Width(boxW).Render(strings.Join(lines, "\n"))
 }

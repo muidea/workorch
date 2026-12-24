@@ -235,27 +235,43 @@ func (m *Model) renderCompletionPopup(width int) string {
 	if m.completion.kind == completionNone || len(m.completion.items) == 0 {
 		return ""
 	}
-	var lines []string
-	title := "Commands (Tab/Enter to complete, Esc to close)"
-	if m.completion.kind == completionFile {
-		title = "Files (Tab/Enter to insert, Esc to close)"
+	boxW := max(14, width-2) // +2 border = width
+	innerW := max(10, boxW-2)
+	maxShow := min(maxCompletionItems, responsiveOverlayRows(m.height))
+	start := 0
+	if m.completion.selected >= maxShow {
+		start = m.completion.selected - maxShow + 1
 	}
-	lines = append(lines, hintStyle.Render(title))
-	for i, it := range m.completion.items {
+	end := min(len(m.completion.items), start+maxShow)
+
+	var lines []string
+	title := "Commands (Tab/Enter, Esc)"
+	if m.completion.kind == completionFile {
+		title = "Files (Tab/Enter, Esc)"
+	}
+	lines = append(lines, hintStyle.Render(fitSingleLine(title, innerW)))
+	for i := start; i < end; i++ {
+		it := m.completion.items[i]
 		line := it.Label
 		if it.Detail != "" {
-			line = fmt.Sprintf("%-28s %s", it.Label, it.Detail)
+			if innerW >= 54 {
+				line = fmt.Sprintf("%-26s %s", it.Label, it.Detail)
+			} else {
+				line = it.Label + " · " + it.Detail
+			}
 		}
-		if width > 6 && len(line) > width-6 {
-			line = line[:width-6] + "..."
-		}
+		prefix := "  "
 		if i == m.completion.selected {
-			lines = append(lines, popupSelectedStyle.Render("▸ "+line))
+			prefix = "▸ "
+		}
+		rendered := fitSingleLine(prefix+line, innerW)
+		if i == m.completion.selected {
+			lines = append(lines, popupSelectedStyle.Render(rendered))
 		} else {
-			lines = append(lines, "  "+line)
+			lines = append(lines, rendered)
 		}
 	}
-	return popupBoxStyle.Width(max(20, width-2)).Render(strings.Join(lines, "\n"))
+	return popupBoxStyle.Width(boxW).Render(strings.Join(lines, "\n"))
 }
 
 func (m *Model) pushHistory(val string) {

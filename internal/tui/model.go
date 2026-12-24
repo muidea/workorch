@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/term"
 
 	"github.com/muidea/workorch/internal/agent"
 	"github.com/muidea/workorch/internal/llm"
@@ -98,6 +100,7 @@ type Model struct {
 	feedbackInput textinput.Model
 	spinner       spinner.Model
 	renderer      *glamour.TermRenderer
+	glamourStyle  string // "dark" | "light", detected once before Bubbletea starts
 	renderWidth   int
 
 	width      int
@@ -154,6 +157,11 @@ func NewModelWithStore(engine *agent.Engine, cwd string, store *session.Store, c
 	sp.Spinner = spinner.Dot
 	sp.Style = lipgloss.NewStyle().Foreground(colorWarn)
 
+	styleName := "dark"
+	if term.IsTerminal(os.Stdout.Fd()) && !lipgloss.HasDarkBackground() {
+		styleName = "light"
+	}
+
 	m := &Model{
 		engine:        engine,
 		store:         store,
@@ -162,6 +170,7 @@ func NewModelWithStore(engine *agent.Engine, cwd string, store *session.Store, c
 		input:         ta,
 		feedbackInput: newFeedbackInput(),
 		spinner:       sp,
+		glamourStyle:  styleName,
 		autoFollow:    true,
 		toolIndex:     make(map[string]int),
 		historyIdx:    -1,
@@ -173,15 +182,38 @@ func NewModelWithStore(engine *agent.Engine, cwd string, store *session.Store, c
 }
 
 func (m *Model) rebuildRenderer(width int) {
-	wrap := max(40, width-4)
+	wrap := max(20, width-4)
 	if m.renderer != nil && m.renderWidth == wrap {
 		return
 	}
-	r, err := glamour.NewTermRenderer(glamour.WithAutoStyle(), glamour.WithWordWrap(wrap))
+	style := m.glamourStyle
+	if style != "light" {
+		style = "dark"
+	}
+	// Use WithStandardStyle instead of WithAutoStyle so WindowSizeMsg never sends
+	// OSC 11 / reads stdin while Bubbletea's raw-mode cancelreader is active.
+	r, err := glamour.NewTermRenderer(glamour.WithStandardStyle(style), glamour.WithWordWrap(wrap))
 	if err == nil {
 		m.renderer = r
 		m.renderWidth = wrap
 	}
+}
+
+func (m *Model) applyWindowSize(w, h int) {
+	if w <= 0 || h <= 0 {
+		return
+	}
+	m.width = w
+	m.height = h
+	m.rebuildRenderer(w)
+	m.input.SetHeight(responsiveInputHeight(h))
+	m.input.SetWidth(max(12, w-6))
+	if !m.ready {
+		m.viewport = viewport.New(max(16, w), max(1, h-6))
+		m.ready = true
+	}
+	m.layoutViewport()
+	m.refreshViewport()
 }
 
 func (m *Model) loadHistoryEntries(msgs []llm.Message) {
@@ -202,7 +234,7 @@ func (m *Model) loadHistoryEntries(msgs []llm.Message) {
 }
 
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(textarea.Blink, detectGitBranchCmd(m.cwd))
+	return tea.Batch(textarea.Blink, detectGitBranchCmd(m.cwd), tea.WindowSize())
 }
 
 func (m *Model) startRunning(cancel context.CancelFunc, status string) {
@@ -237,16 +269,7 @@ func (m *Model) cancelActiveTurn() {
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
-		m.height = msg.Height
-		m.rebuildRenderer(m.width)
-		m.input.SetWidth(max(20, m.width-6))
-		if !m.ready {
-			m.viewport = viewport.New(max(20, m.width), max(3, m.height-8))
-			m.ready = true
-		}
-		m.layoutViewport()
-		m.refreshViewport()
+		m.applyWindowSize(msg.Width, msg.Height)
 		return m, nil
 
 	case spinner.TickMsg:
@@ -259,6 +282,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case gitBranchMsg:
 		m.gitBranch = msg.branch
+		m.layoutViewport()
 		return m, nil
 
 	case approvalPromptMsg:
@@ -777,20 +801,24 @@ func (m *Model) refreshViewport() {
 }
 
 func (m *Model) renderEntry(e *entry) string {
-	w := max(40, m.width)
+	w := max(16, m.width)
+	contentW := max(12, w-2)
 	if e.rendered != "" && e.renderedWidth == w && e.renderedExpanded == m.expanded {
 		return e.rendered
 	}
 	var out string
 	switch e.role {
 	case "user":
-		out = "\n" + userBlockStyle.Render(userLabelStyle.Render("You")+"\n"+e.content)
+		blockW := max(14, w-1) // +1 left border = w
+		body := userLabelStyle.Render("You") + "\n" + e.content
+		out = "\n" + userBlockStyle.Width(blockW).Render(body)
 	case "thinking":
 		if m.expanded {
-			out = thinkStyle.Render("💭 Thinking:\n" + e.content)
+			out = thinkStyle.Width(contentW).Render("💭 Thinking:\n" + e.content)
 		} else {
 			lines := strings.Count(e.content, "\n") + 1
-			out = thinkStyle.Render(fmt.Sprintf("💭 Thought (%d lines, %d chars) · Ctrl+O to expand", lines, len(e.content)))
+			summary := fmt.Sprintf("💭 Thought (%d lines, %d chars) · Ctrl+O", lines, len(e.content))
+			out = thinkStyle.Render(fitSingleLine(summary, contentW))
 		}
 	case "assistant":
 		rendered := e.content
@@ -798,25 +826,29 @@ func (m *Model) renderEntry(e *entry) string {
 			if r, err := m.renderer.Render(e.content); err == nil {
 				rendered = strings.TrimSpace(r)
 			}
+		} else {
+			rendered = wrapText(e.content, contentW)
 		}
-		out = "\n" + rendered
+		out = "\n" + lipgloss.NewStyle().MaxWidth(w).Render(rendered)
 	case "tool":
 		var b strings.Builder
 		dur := ""
 		if e.toolDone && e.durationMs > 0 {
 			dur = hintStyle.Render(fmt.Sprintf(" (%dms)", e.durationMs))
 		}
+		var head string
 		switch {
 		case !e.toolDone:
-			fmt.Fprintf(&b, "%s %s: %s", toolRunningStyle.Render("◌"), e.toolName, e.summary)
+			head = fmt.Sprintf("%s %s: %s", toolRunningStyle.Render("◌"), e.toolName, e.summary)
 		case e.isError:
-			fmt.Fprintf(&b, "%s %s: %s%s", toolErrStyle.Render("✗"), e.toolName, e.summary, dur)
+			head = fmt.Sprintf("%s %s: %s%s", toolErrStyle.Render("✗"), e.toolName, e.summary, dur)
 		default:
-			fmt.Fprintf(&b, "%s %s: %s%s", toolDoneStyle.Render("✓"), e.toolName, e.summary, dur)
+			head = fmt.Sprintf("%s %s: %s%s", toolDoneStyle.Render("✓"), e.toolName, e.summary, dur)
 		}
+		b.WriteString(fitSingleLine(head, contentW))
 		if e.diff != "" && (m.expanded || e.isError) {
 			b.WriteByte('\n')
-			b.WriteString(renderDiff(e.diff))
+			b.WriteString(renderDiffWidth(e.diff, contentW))
 		}
 		if e.toolDone && e.output != "" {
 			if m.expanded || e.isError {
@@ -825,18 +857,26 @@ func (m *Model) renderEntry(e *entry) string {
 					preview = preview[:500] + "..."
 				}
 				b.WriteByte('\n')
-				b.WriteString(toolBodyStyle.Render(preview))
+				b.WriteString(toolBodyStyle.Width(max(12, w)).Render(preview))
 			}
 		}
 		out = b.String()
 	case "error":
-		out = errStyle.Render("Error: " + e.content)
+		out = errStyle.Width(contentW).Render("Error: " + e.content)
 	case "system":
-		out = hintStyle.Render(e.content)
+		out = hintStyle.Width(contentW).Render(e.content)
 		if e.diff != "" {
-			out += "\n" + renderDiff(e.diff)
+			out += "\n" + renderDiffWidth(e.diff, contentW)
 		}
 	}
+	// Hard safety clamp so no single line can ever exceed terminal width.
+	lines := strings.Split(out, "\n")
+	for i, line := range lines {
+		if lipgloss.Width(line) > w {
+			lines[i] = fitSingleLine(line, w)
+		}
+	}
+	out = strings.Join(lines, "\n")
 	e.rendered = out
 	e.renderedWidth = w
 	e.renderedExpanded = m.expanded
@@ -844,6 +884,8 @@ func (m *Model) renderEntry(e *entry) string {
 }
 
 func (m *Model) renderTranscript() string {
+	w := max(16, m.width)
+	contentW := max(12, w-2)
 	var b strings.Builder
 	for i := range m.entries {
 		b.WriteString(m.renderEntry(&m.entries[i]))
@@ -851,19 +893,23 @@ func (m *Model) renderTranscript() string {
 	}
 	if m.streamThink != "" {
 		if m.expanded {
-			fmt.Fprintf(&b, "%s\n", thinkStyle.Render("💭 Thinking: "+m.streamThink))
+			fmt.Fprintf(&b, "%s\n", thinkStyle.Width(contentW).Render("💭 Thinking: "+m.streamThink))
 		} else {
-			fmt.Fprintf(&b, "%s\n", thinkStyle.Render("💭 Thinking…"))
+			fmt.Fprintf(&b, "%s\n", thinkStyle.Render(fitSingleLine("💭 Thinking…", contentW)))
 		}
 	}
 	if m.streamText != "" {
-		fmt.Fprintf(&b, "\n%s\n", m.streamText)
+		fmt.Fprintf(&b, "\n%s\n", wrapText(m.streamText, contentW))
 	}
 	return b.String()
 }
 
-func renderDiff(diff string) string {
-	lines := strings.Split(strings.TrimSuffix(diff, "\n"), "\n")
+func renderDiffWidth(diff string, maxCells int) string {
+	raw := strings.Split(strings.TrimSuffix(diff, "\n"), "\n")
+	lines := make([]string, len(raw))
+	for i, line := range raw {
+		lines[i] = fitSingleLine(line, maxCells)
+	}
 	return renderDiffLines(lines)
 }
 
@@ -884,6 +930,8 @@ func renderDiffLines(lines []string) string {
 }
 
 func (m *Model) renderHeader() string {
+	w := max(16, m.width)
+	innerW := max(10, w-2)
 	repo := filepath.Base(m.cwd)
 	if m.gitBranch != "" {
 		repo += " (" + m.gitBranch + ")"
@@ -905,22 +953,43 @@ func (m *Model) renderHeader() string {
 	if win > 0 {
 		ctxPart = fmt.Sprintf("ctx %.0f%%", float64(used)*100/float64(win))
 	}
-	text := fmt.Sprintf("%s  %s  %s  %s  %s  %s · cache %.0f%%",
-		brandStyle.Render("WorkOrch"),
-		repo,
-		m.engine.Model(),
-		modeBadge,
-		permBadgeStyle.Render("["+permLabel+"]"),
-		ctxPart,
-		tr.CacheHitRate()*100,
-	)
-	return headerBarStyle.Width(max(20, m.width)).Render(text)
+
+	var text string
+	switch {
+	case w >= 100:
+		text = fmt.Sprintf("%s  %s  %s  %s  %s  %s · cache %.0f%%",
+			brandStyle.Render("WorkOrch"),
+			repo,
+			m.engine.Model(),
+			modeBadge,
+			permBadgeStyle.Render("["+permLabel+"]"),
+			ctxPart,
+			tr.CacheHitRate()*100,
+		)
+	case w >= 68:
+		text = fmt.Sprintf("%s %s %s %s %s",
+			brandStyle.Render("WorkOrch"),
+			filepath.Base(m.cwd),
+			m.engine.Model(),
+			modeBadge,
+			ctxPart,
+		)
+	default:
+		text = fmt.Sprintf("%s %s %s",
+			brandStyle.Render("WorkOrch"),
+			modeBadge,
+			m.engine.Model(),
+		)
+	}
+	return headerBarStyle.Width(w).Render(fitSingleLine(text, innerW))
 }
 
 func (m *Model) renderTodoBar() string {
 	if len(m.todos) == 0 {
 		return ""
 	}
+	w := max(16, m.width)
+	innerW := max(10, w-2)
 	done := 0
 	var parts []string
 	for _, it := range m.todos {
@@ -934,42 +1003,71 @@ func (m *Model) renderTodoBar() string {
 		}
 		parts = append(parts, mark+" "+it.Content)
 	}
-	return todoBarStyle.Render(fmt.Sprintf("Tasks %d/%d  %s", done, len(m.todos), strings.Join(parts, "  ")))
+	line := fmt.Sprintf("Tasks %d/%d  %s", done, len(m.todos), strings.Join(parts, "  "))
+	return todoBarStyle.Width(w).Render(fitSingleLine(line, innerW))
 }
 
 func (m *Model) renderStatusLine() string {
 	if !m.running {
 		return ""
 	}
+	w := max(16, m.width)
+	innerW := max(10, w-2)
 	elapsed := time.Since(m.runStartedAt).Seconds()
 	stepInfo := ""
 	if m.currentStep > 0 {
-		stepInfo = fmt.Sprintf(" · Step %d/%d", m.currentStep, m.engine.MaxLoopCount())
+		stepInfo = fmt.Sprintf(" · %d/%d", m.currentStep, m.engine.MaxLoopCount())
 	}
-	return statusLineStyle.Render(fmt.Sprintf("%s %s%s · %.1fs", m.spinner.View(), m.runStatus, stepInfo, elapsed))
+	line := fmt.Sprintf("%s %s%s · %.1fs", m.spinner.View(), m.runStatus, stepInfo, elapsed)
+	return statusLineStyle.Width(w).Render(fitSingleLine(line, innerW))
 }
 
 func (m *Model) renderFooter() string {
+	w := max(16, m.width)
+	innerW := max(10, w-2)
 	var left string
 	switch {
 	case m.pending != nil && m.pending.feedback:
-		left = "Enter submit deny reason · Esc back · Ctrl+C cancel"
+		left = "Enter submit · Esc back · Ctrl+C cancel"
 	case m.pending != nil:
-		left = "y allow once · a allow session · n deny · r deny w/ feedback · j/k scroll diff"
+		if w >= 88 {
+			left = "y allow once · a allow session · n deny · r feedback · j/k scroll diff"
+		} else {
+			left = "y once · a sess · n deny · r note · j/k"
+		}
 	case m.pickerOpen:
-		left = "↑/↓ select session · Enter resume · Esc close"
+		left = "↑/↓ select · Enter resume · Esc close"
 	case m.running:
-		left = "Ctrl+C cancel · Ctrl+O details · PgUp/PgDn scroll"
+		if w >= 72 {
+			left = "Ctrl+C cancel · Ctrl+O details · PgUp/PgDn scroll"
+		} else {
+			left = "Ctrl+C cancel · Ctrl+O details"
+		}
 	default:
-		left = "Enter send · Alt+Enter newline · Shift+Tab mode · Ctrl+O details · / cmd · @ file · Ctrl+C quit"
+		if w >= 100 {
+			left = "Enter send · Alt+Enter newline · Shift+Tab mode · Ctrl+O details · / cmd · @ file · Ctrl+C quit"
+		} else if w >= 68 {
+			left = "Enter send · Shift+Tab mode · Ctrl+O details · / cmd · Ctrl+C quit"
+		} else {
+			left = "Enter send · / cmd · Ctrl+C quit"
+		}
 	}
 	if m.hasNewOutput && !m.autoFollow {
-		return footerStyle.Render(left + "   " + newOutputStyle.Render("↓ New output (End)"))
+		badge := newOutputStyle.Render("↓ New (End)")
+		badgeW := lipgloss.Width(badge)
+		if innerW > badgeW+6 {
+			left = fitSingleLine(left, innerW-badgeW-3) + "   " + badge
+		} else {
+			left = fitSingleLine(badge, innerW)
+		}
+	} else {
+		left = fitSingleLine(left, innerW)
 	}
-	return footerStyle.Render(left)
+	return footerStyle.Width(w).Render(left)
 }
 
 func (m *Model) renderBottomSections() string {
+	w := max(16, m.width)
 	var sections []string
 	if todo := m.renderTodoBar(); todo != "" {
 		sections = append(sections, todo)
@@ -978,14 +1076,14 @@ func (m *Model) renderBottomSections() string {
 		sections = append(sections, st)
 	}
 	if m.pickerOpen {
-		sections = append(sections, m.renderSessionPicker(max(20, m.width)))
-	} else if popup := m.renderCompletionPopup(max(20, m.width)); popup != "" {
+		sections = append(sections, m.renderSessionPicker(w))
+	} else if popup := m.renderCompletionPopup(w); popup != "" {
 		sections = append(sections, popup)
 	}
 	if m.pending != nil {
-		sections = append(sections, m.renderApprovalBox(max(20, m.width)))
+		sections = append(sections, m.renderApprovalBox(w))
 	} else {
-		sections = append(sections, inputBoxStyle.Width(max(20, m.width-2)).Render(m.input.View()))
+		sections = append(sections, inputBoxStyle.Width(max(14, w-2)).Render(m.input.View()))
 	}
 	sections = append(sections, m.renderFooter())
 	return strings.Join(sections, "\n")
@@ -995,10 +1093,11 @@ func (m *Model) layoutViewport() {
 	if !m.ready || m.height <= 0 {
 		return
 	}
+	w := max(16, m.width)
 	hdrH := lipgloss.Height(m.renderHeader())
 	botH := lipgloss.Height(m.renderBottomSections())
-	vpH := max(3, m.height-hdrH-botH)
-	m.viewport.Width = max(20, m.width)
+	vpH := max(1, m.height-hdrH-botH)
+	m.viewport.Width = w
 	m.viewport.Height = vpH
 }
 
@@ -1014,6 +1113,10 @@ func (m *Model) View() string {
 // Run starts the interactive Charm TUI until the user quits.
 func Run(opts RunOptions) error {
 	m := NewModelWithStore(opts.Engine, opts.CWD, opts.Store, opts.Cleanup)
+	// Pre-populate terminal size before entering alt screen so the very first frame fills the window.
+	if w, h, err := term.GetSize(os.Stdout.Fd()); err == nil && w > 0 && h > 0 {
+		m.applyWindowSize(w, h)
+	}
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	if opts.Approver != nil {
 		opts.Approver.SetSender(func(msg any) { p.Send(msg) })

@@ -7,9 +7,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/muidea/workorch/internal/agent"
 	"github.com/muidea/workorch/internal/llm"
@@ -309,5 +311,115 @@ func TestThinkingResetClearsBufferedThinking(t *testing.T) {
 	m.applyAgentEvent(agent.Event{Type: agent.EventThinkingDelta, Reset: true, Text: "fresh"})
 	if m.streamThink != "fresh" {
 		t.Fatalf("expected streamThink reset to 'fresh', got %q", m.streamThink)
+	}
+}
+
+func assertViewFits(t *testing.T, label, view string, width, height int) {
+	t.Helper()
+	if !utf8.ValidString(view) {
+		t.Fatalf("[%s %dx%d] view contains invalid UTF-8 after truncation", label, width, height)
+	}
+	lines := strings.Split(view, "\n")
+	if len(lines) > height {
+		t.Fatalf("[%s %dx%d] view height %d exceeds terminal height %d", label, width, height, len(lines), height)
+	}
+	for i, line := range lines {
+		if w := ansi.StringWidth(line); w > width {
+			t.Fatalf("[%s %dx%d] line %d width %d exceeds terminal width %d: %q", label, width, height, i+1, w, width, line)
+		}
+	}
+}
+
+func TestResponsiveLayoutAcrossResolutions(t *testing.T) {
+	dir := t.TempDir()
+	eng := agent.NewEngine(agent.Options{CWD: dir, Model: "deepseek-flash-very-long-model-name", Provider: noopProvider{}})
+	m := NewModel(eng, dir, nil)
+	m.gitBranch = "feature/very-long-branch-name-for-width-check"
+	m.entries = []entry{
+		{role: "user", content: strings.Repeat("这是一个包含中文和English的长消息用于测试自动换行与宽度边界", 4)},
+		{role: "assistant", content: "Here is a **very long** markdown response with `a_very_long_identifier_name_that_spans_many_columns_without_spaces` and 中文说明文字。"},
+		{role: "tool", toolCallID: "t1", toolName: "shell", summary: strings.Repeat("go test ./internal/tui -v ", 8), toolDone: true, isError: true, output: strings.Repeat("FAIL line output with 中文细节\n", 10)},
+	}
+	m.streamText = strings.Repeat("流式输出内容测试 streaming token text ", 8)
+	m.todos = []session.TodoItem{
+		{ID: "1", Content: "完成多分辨率布局自适应设计与验证工作", Status: "in_progress"},
+		{ID: "2", Content: "回归所有单测并构建静态二进制", Status: "pending"},
+	}
+
+	sizes := [][2]int{
+		{50, 16},
+		{80, 24},
+		{120, 36},
+		{200, 60},
+		// Dynamic resize sequence
+		{140, 40},
+		{60, 18},
+		{180, 50},
+	}
+
+	for _, sz := range sizes {
+		w, h := sz[0], sz[1]
+		m.pickerOpen = false
+		m.pending = nil
+		m.input.SetValue("")
+		m.updateCompletion()
+		m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+		assertViewFits(t, "idle+todos+stream", m.View(), w, h)
+
+		// With slash completion popup open
+		m.input.SetValue("/")
+		m.updateCompletion()
+		m.layoutViewport()
+		assertViewFits(t, "completion", m.View(), w, h)
+		m.input.SetValue("")
+		m.updateCompletion()
+
+		// With session picker open
+		m.pickerOpen = true
+		m.pickerItems = []session.SessionInfo{
+			{SessionID: "12345678-aaaa-bbbb", Title: "这是一个非常长的中文会话标题用于测试宽字符截断", UpdatedAt: time.Now()},
+			{SessionID: "87654321-cccc-dddd", Title: "Another long English session title for testing", UpdatedAt: time.Now()},
+		}
+		m.layoutViewport()
+		assertViewFits(t, "picker", m.View(), w, h)
+		m.pickerOpen = false
+
+		// With 30-line diff approval box open
+		m.pending = &pendingApproval{
+			req: permission.ApprovalRequest{
+				ToolName:    "edit_file",
+				Summary:     "internal/tui/very/long/path/to/file_with_long_name.go",
+				RiskLevel:   "high",
+				DiffPreview: strings.Repeat("+added very long line with 中文注释 and code tokens here\n", 30),
+			},
+		}
+		m.layoutViewport()
+		assertViewFits(t, "approval", m.View(), w, h)
+		m.pending.feedback = true
+		m.feedbackInput.SetValue(strings.Repeat("不要删旧接口 please keep backward compat ", 3))
+		m.feedbackInput.Focus()
+		m.layoutViewport()
+		assertViewFits(t, "approval+feedback", m.View(), w, h)
+		m.feedbackInput.Blur()
+		m.feedbackInput.Reset()
+		m.pending = nil
+	}
+
+	// Verify applyWindowSize initializes first-frame ready state and uses cached glamourStyle.
+	fresh := NewModel(eng, dir, nil)
+	if fresh.glamourStyle != "dark" && fresh.glamourStyle != "light" {
+		t.Fatalf("expected resolved glamourStyle dark|light, got %q", fresh.glamourStyle)
+	}
+	fresh.applyWindowSize(120, 36)
+	if !fresh.ready || fresh.width != 120 || fresh.height != 36 {
+		t.Fatalf("expected ready model sized 120x36, got ready=%v %dx%d", fresh.ready, fresh.width, fresh.height)
+	}
+	assertViewFits(t, "initial-size", fresh.View(), 120, 36)
+	start := time.Now()
+	for i := 0; i < 10; i++ {
+		fresh.Update(tea.WindowSizeMsg{Width: 60 + i*10, Height: 20 + i*2})
+	}
+	if time.Since(start) > time.Second {
+		t.Fatalf("rapid WindowSizeMsg resize took too long: %v", time.Since(start))
 	}
 }
