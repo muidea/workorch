@@ -298,7 +298,7 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 			),
 		}
 
-	case "/reasoning":
+	case "/effort":
 		if argLower == "" {
 			cur := m.engine.ReasoningEffort()
 			if cur == "" {
@@ -306,13 +306,13 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 			}
 			return slashOutcome{
 				handled: true,
-				notice:  fmt.Sprintf("Current reasoning effort: %s (usage: /reasoning low|medium|high|off)", cur),
+				notice:  fmt.Sprintf("Current reasoning effort: %s (usage: /effort low|medium|high|off)", cur),
 			}
 		}
 		if !m.engine.SetReasoningEffort(argLower) {
 			return slashOutcome{
 				handled: true,
-				notice:  fmt.Sprintf("Invalid reasoning effort %q (usage: /reasoning low|medium|high|off)", arg),
+				notice:  fmt.Sprintf("Invalid reasoning effort %q (usage: /effort low|medium|high|off)", arg),
 			}
 		}
 		cur := m.engine.ReasoningEffort()
@@ -423,7 +423,7 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 				"  /build                             Switch to BUILD mode",
 				"  /perm [read_only|ask|full_auto|reset]  Open permission picker or set policy",
 				"  /model [id]                        View or switch active model",
-				"  /reasoning [low|medium|high|off]   View or set reasoning effort",
+				"  /effort [low|medium|high|off]      View or set reasoning effort",
 				"  /compact                           Summarize earlier conversation (async)",
 				"  /undo                              Restore latest git checkpoint (async)",
 				"  /diff                              Show current git diff summary",

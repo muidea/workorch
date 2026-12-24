@@ -19,7 +19,7 @@ var slashCommands = []slashCommandDef{
 	{Name: "/build", Desc: "Switch to BUILD mode"},
 	{Name: "/perm", Args: "[read_only|ask|full_auto|reset]", Desc: "Adjust permission policy or grants"},
 	{Name: "/model", Args: "[id]", Desc: "View or switch active model"},
-	{Name: "/reasoning", Args: "[low|medium|high|off]", Desc: "View or set reasoning effort"},
+	{Name: "/effort", Args: "[low|medium|high|off]", Desc: "View or set reasoning effort"},
 	{Name: "/compact", Desc: "Summarize earlier conversation"},
 	{Name: "/undo", Desc: "Restore latest git checkpoint"},
 	{Name: "/diff", Desc: "Show current git diff summary"},
@@ -100,7 +100,7 @@ func (m *Model) updateCompletion() {
 		return
 	}
 
-	// 1a. Argument completion for /perm, /reasoning, and /mcp.
+	// 1a. Argument completion for /perm, /effort, and /mcp.
 	if !strings.Contains(val, "\n") && strings.HasPrefix(val, "/") {
 		lower := strings.ToLower(val)
 		matchArg := func(pfx string, kind completionKind, opts []struct{ name, desc string }) bool {
@@ -133,7 +133,7 @@ func (m *Model) updateCompletion() {
 			return true
 		}
 		if matchArg("/perm ", completionPermArg, permArgOptions) ||
-			matchArg("/reasoning ", completionReasoningArg, reasoningArgOptions) ||
+			matchArg("/effort ", completionReasoningArg, reasoningArgOptions) ||
 			matchArg("/mcp ", completionMCPArg, mcpArgOptions) {
 			return
 		}

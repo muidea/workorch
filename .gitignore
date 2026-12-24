@@ -10,3 +10,6 @@
 
 # Local validation reports and evidence indexes (normative docs and plans under docs/ are tracked).
 /docs/validation-reports/
+
+# Default TUI /export markdown transcripts
+workorch-export-*.md

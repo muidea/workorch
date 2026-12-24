@@ -1481,23 +1481,26 @@ func TestTUIBatch2Commands(t *testing.T) {
 		return "MCP reloaded: 1/1 servers connected (demo), 1 tools registered.", nil
 	}
 
-	// 1. /reasoning view, set, invalid, off, and arg completion.
-	if out := m.handleSlashCommand("/reasoning"); !strings.Contains(out.notice, "default") {
+	// 1. /effort view, set, invalid, off, arg completion, and old /reasoning rejected.
+	if out := m.handleSlashCommand("/reasoning"); !strings.Contains(out.notice, "Unknown command") {
+		t.Fatalf("expected /reasoning rejected as unknown command, got %+v", out)
+	}
+	if out := m.handleSlashCommand("/effort"); !strings.Contains(out.notice, "default") {
 		t.Fatalf("expected default reasoning notice, got %+v", out)
 	}
-	if out := m.handleSlashCommand("/reasoning bogus"); !strings.Contains(out.notice, "Invalid") {
+	if out := m.handleSlashCommand("/effort bogus"); !strings.Contains(out.notice, "Invalid") {
 		t.Fatalf("expected invalid reasoning notice, got %+v", out)
 	}
-	m.input.SetValue("/reasoning hi")
+	m.input.SetValue("/effort hi")
 	m.updateCompletion()
 	if m.completion.kind != completionReasoningArg || len(m.completion.items) != 1 || m.completion.items[0].Label != "high" {
-		t.Fatalf("unexpected /reasoning completion: %+v", m.completion)
+		t.Fatalf("unexpected /effort completion: %+v", m.completion)
 	}
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if eng.ReasoningEffort() != "high" {
 		t.Fatalf("expected reasoning=high after completion Enter, got %q", eng.ReasoningEffort())
 	}
-	m.handleSlashCommand("/reasoning off")
+	m.handleSlashCommand("/effort off")
 	if eng.ReasoningEffort() != "" {
 		t.Fatalf("expected reasoning cleared on off, got %q", eng.ReasoningEffort())
 	}
