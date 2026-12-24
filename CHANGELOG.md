@@ -2,6 +2,11 @@
 
 All notable changes to WorkOrch are documented in this file.
 
+## [Unreleased]
+
+### Added
+- Built-in `workorch upgrade` subcommand (`--check`, `--version`, `--force`, `--repo`, `--from-dir`) with SHA-256 verification, proxy support, GitHub redirect fallback, semver selection for `--from-dir`, and Windows `.old` rename-swap self-replacement with startup cleanup.
+
 ## [v0.1.0] - 2026-12-24
 
 First public preview release of the pure-Go single-binary ReAct coding agent.

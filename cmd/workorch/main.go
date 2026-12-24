@@ -49,6 +49,7 @@ type cliFlags struct {
 }
 
 func main() {
+	cleanupOldWindowsBinary()
 	if err := newRootCmd().Execute(); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
@@ -121,6 +122,7 @@ func newRootCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&f.showVer, "version", false, "Print version and exit")
 	cmd.AddCommand(newDoctorCmd(&f))
 	cmd.AddCommand(newSessionsCmd(&f))
+	cmd.AddCommand(newUpgradeCmd())
 	return cmd
 }
 

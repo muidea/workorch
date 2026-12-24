@@ -12,7 +12,7 @@ WorkOrch is a pure-Go (`Go 1.26.x`, `CGO_ENABLED=0`, zero Node/frontend) single-
 
 | Path | Responsibility |
 | --- | --- |
-| `cmd/workorch` | Cobra CLI entrypoint (`workorch`, `-p`, `--acp`, `doctor`, `sessions [list\|delete]`) and shared runtime wiring; `-p` headless binds a `DenyApprover`, so mutating tools require `--mode full_auto` |
+| `cmd/workorch` | Cobra CLI entrypoint (`workorch`, `-p`, `--acp`, `doctor`, `sessions [list\|delete]`, `upgrade`) and shared runtime wiring; `-p` headless binds a `DenyApprover`, so mutating tools require `--mode full_auto` |
 | `internal/agent` | Synchronous ReAct loop, 9 `EventType`s / `EventSink`, `errgroup` parallel read-only calls preserving order, serial write/shell through Permission Gate, Plan/Build modes, 80% auto-compaction, read-only `subagent`, KV-cache-stable system prompt |
 | `internal/llm` | Streaming providers (OpenAI Chat, OpenAI Responses, Anthropic, Gemini), `<=3` exponential backoff retries (`1s->3s->8s`, `<=60s`), `0600` HTTP error diagnostics |
 | `internal/tools` | `ToolRegistry` (unknown-tool `availableTools` self-heal), 10 builtin atomic tools (`read_file`, `glob`, `grep`, `edit_file`, `write_file`, `shell` with `Setpgid` + `LogBuffer`, `git`, `web_fetch` SSRF-safe, `update_todo_list`, `subagent`), dynamic `mcp_<server>_<tool>` bridge, optional ACP FS/Terminal delegates |

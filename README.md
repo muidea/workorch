@@ -66,7 +66,16 @@ $env:WORKORCH_VERSION = "v0.1.0"; irm https://raw.githubusercontent.com/muidea/w
 .\scripts\install.ps1 -Uninstall
 ```
 
-> 安装脚本自动遵循 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 代理环境变量；如遇 GitHub API 限流，可设置 `GITHUB_TOKEN`。
+**已安装后的内置命令自升级（全平台通用）：**
+
+```bash
+workorch upgrade                 # 检查并升级至最新版本（支持代理与 SHA-256 校验）
+workorch upgrade --check         # 仅检查是否有新版本
+workorch upgrade --version v0.2.0
+workorch upgrade --from-dir ./dist
+```
+
+> 安装脚本与 `workorch upgrade` 均自动遵循 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 代理环境变量；如遇 GitHub API 限流，可设置 `GITHUB_TOKEN`。
 
 ### 从源码构建与检查
 
@@ -114,6 +123,10 @@ workorch --resume
 
 # 环境与配置体检（自动脱敏 API Key）
 workorch doctor
+
+# 检查或原地升级当前版本
+workorch upgrade --check
+workorch upgrade
 
 # 管理已保存会话
 workorch sessions list
