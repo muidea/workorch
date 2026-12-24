@@ -92,10 +92,16 @@ func (t *GrepTool) Execute(_ context.Context, args json.RawMessage) (ToolResult,
 	if err != nil {
 		return errorResult("%v", err), nil
 	}
+	if t.fence.IsDenied(base) {
+		return errorResult("%v", permission.ErrPathDenied), nil
+	}
 
 	var results []string
 	searchFile := func(fullPath, rel string) {
 		if len(results) >= maxGrepMatches {
+			return
+		}
+		if t.fence.IsDenied(fullPath) {
 			return
 		}
 		if fileRe != nil && !fileRe.MatchString(rel) && !fileRe.MatchString(filepath.Base(rel)) {
@@ -143,6 +149,17 @@ func (t *GrepTool) Execute(_ context.Context, args json.RawMessage) (ToolResult,
 		_ = filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
+			}
+			if t.fence.IsDenied(path) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.Type()&fs.ModeSymlink != 0 {
+				if _, inWS, rerr := t.fence.Resolve(path); rerr != nil || !inWS {
+					return nil
+				}
 			}
 			if d.IsDir() {
 				switch d.Name() {

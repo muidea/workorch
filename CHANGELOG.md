@@ -6,6 +6,7 @@ All notable changes to WorkOrch are documented in this file.
 
 ### Added
 - Built-in `workorch upgrade` subcommand (`--check`, `--version`, `--force`, `--repo`, `--from-dir`) with SHA-256 verification, proxy support, GitHub redirect fallback, semver selection for `--from-dir`, and Windows `.old` rename-swap self-replacement with startup cleanup.
+- TaskFlow / ACP v1 integration hardening (`v2.17`): multi-root `PathFence` with `ErrPathDenied` denylist (including dangling symlink resolution) via `WORKORCH_ALLOWED_ROOTS`, `WORKORCH_DENIED_PATHS`, and `_meta.additionalRoots`; `WORKORCH_MODE`, `WORKORCH_MAX_LOOPS`, `WORKORCH_MODELS`, and `WORKORCH_DISABLE_GIT_CHECKPOINT` / `--no-checkpoint`; `read_only` delegate hard locks preventing local write/shell fallback; optional `git` tool `dir` restricted to allowed roots; ACP `_session/steering` with `_meta.steering.supported`; and `/undo` guards in read-only / disabled-checkpoint sessions.
 
 ## [v0.1.0] - 2026-12-24
 

@@ -335,3 +335,127 @@ func TestFSDelegateErrorDoesNotSilentlyFallback(t *testing.T) {
 		t.Fatalf("expected fallback read on ErrDelegateUnavailable, got %+v", res)
 	}
 }
+
+func TestGlobGrepSkipDeniedRuntimeDirs(t *testing.T) {
+	ws := t.TempDir()
+	tmpDir := t.TempDir()
+	rtDir := filepath.Join(ws, ".taskflow", "runtime")
+	otherRT := filepath.Join(tmpDir, "runtime")
+	for _, d := range []string{rtDir, otherRT} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(ws, "ok.txt"), []byte("NEEDLE_SAFE\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	secretPath := filepath.Join(rtDir, "secret.txt")
+	if err := os.WriteFile(secretPath, []byte("NEEDLE_SECRET\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	otherSecret := filepath.Join(otherRT, "id_ed25519")
+	if err := os.WriteFile(otherSecret, []byte("NEEDLE_SSH\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkPath := filepath.Join(ws, "leak_link.txt")
+	if err := os.Symlink(otherSecret, linkPath); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink creation requires elevated privilege on Windows: %v", err)
+		}
+		t.Fatal(err)
+	}
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "outside.txt")
+	if err := os.WriteFile(outsideFile, []byte("NEEDLE_OUTSIDE\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outsideLink := filepath.Join(ws, "outside_link.txt")
+	if err := os.Symlink(outsideFile, outsideLink); err != nil {
+		t.Fatal(err)
+	}
+
+	fence, err := permission.NewPathFenceWithPolicy(ws, []string{tmpDir}, []string{rtDir, otherRT})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	globRes, _ := NewGlobTool(fence).Execute(context.Background(), json.RawMessage(`{"pattern":"**/*"}`))
+	if globRes.IsError || !strings.Contains(globRes.Output, "ok.txt") {
+		t.Fatalf("expected ok.txt in glob, got %+v", globRes)
+	}
+	if strings.Contains(globRes.Output, "secret.txt") || strings.Contains(globRes.Output, "leak_link.txt") || strings.Contains(globRes.Output, "outside_link.txt") {
+		t.Fatalf("glob leaked denied or external symlink path: %s", globRes.Output)
+	}
+
+	grepRes, _ := NewGrepTool(fence).Execute(context.Background(), json.RawMessage(`{"pattern":"NEEDLE_"}`))
+	if grepRes.IsError || !strings.Contains(grepRes.Output, "NEEDLE_SAFE") {
+		t.Fatalf("expected NEEDLE_SAFE in grep, got %+v", grepRes)
+	}
+	if strings.Contains(grepRes.Output, "NEEDLE_SECRET") || strings.Contains(grepRes.Output, "NEEDLE_SSH") || strings.Contains(grepRes.Output, "NEEDLE_OUTSIDE") {
+		t.Fatalf("grep leaked denied or external symlink content: %s", grepRes.Output)
+	}
+
+	// Direct read/write/edit targeting denied paths must fail.
+	rf := NewReadFileTool(fence, nil)
+	if res, _ := rf.Execute(context.Background(), json.RawMessage(`{"path":".taskflow/runtime/secret.txt"}`)); !res.IsError {
+		t.Fatalf("expected read_file denied for runtime secret, got %+v", res)
+	}
+	if res, _ := rf.Execute(context.Background(), json.RawMessage(`{"path":"leak_link.txt"}`)); !res.IsError {
+		t.Fatalf("expected read_file denied for symlink to denied path, got %+v", res)
+	}
+	wf := NewWriteFileTool(fence, nil)
+	if res, _ := wf.Execute(context.Background(), json.RawMessage(`{"path":".taskflow/runtime/pwn.txt","content":"x"}`)); !res.IsError {
+		t.Fatalf("expected write_file denied for runtime dir, got %+v", res)
+	}
+	ef := NewEditFileTool(fence, nil)
+	if res, _ := ef.Execute(context.Background(), json.RawMessage(`{"path":".taskflow/runtime/secret.txt","old_string":"NEEDLE","new_string":"X"}`)); !res.IsError {
+		t.Fatalf("expected edit_file denied for runtime secret, got %+v", res)
+	}
+}
+
+func TestGitToolOptionalDirInsideAllowedRootsOnly(t *testing.T) {
+	ws := t.TempDir()
+	dataRepo := t.TempDir()
+	outsideRepo := t.TempDir()
+
+	runGit := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	runGit(dataRepo, "init")
+	if err := os.WriteFile(filepath.Join(dataRepo, "hello.txt"), []byte("hello data\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(outsideRepo, "init")
+
+	fence, err := permission.NewPathFenceWithPolicy(ws, []string{dataRepo}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gt := NewGitTool(fence)
+
+	// Allowed root dir executes git status cleanly.
+	rawAllowed, _ := json.Marshal(map[string]any{"args": []string{"status", "-s"}, "dir": dataRepo})
+	prev, err := gt.Preview(context.Background(), rawAllowed)
+	if err != nil || prev.OutOfWorkspace {
+		t.Fatalf("expected dataRepo in-workspace preview, got %+v err=%v", prev, err)
+	}
+	res, _ := gt.Execute(context.Background(), rawAllowed)
+	if res.IsError || !strings.Contains(res.Output, "hello.txt") {
+		t.Fatalf("expected hello.txt in git status of dataRepo, got %+v", res)
+	}
+
+	// Outside root dir must be rejected.
+	rawOutside, _ := json.Marshal(map[string]any{"args": []string{"status", "-s"}, "dir": outsideRepo})
+	prevOut, err := gt.Preview(context.Background(), rawOutside)
+	if err != nil || !prevOut.OutOfWorkspace {
+		t.Fatalf("expected outsideRepo OutOfWorkspace=true, got %+v err=%v", prevOut, err)
+	}
+	resOut, _ := gt.Execute(context.Background(), rawOutside)
+	if !resOut.IsError || !strings.Contains(resOut.Output, "outside allowed workspace roots") {
+		t.Fatalf("expected outsideRepo rejected, got %+v", resOut)
+	}
+}

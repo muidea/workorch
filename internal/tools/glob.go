@@ -70,6 +70,9 @@ func (t *GlobTool) Execute(_ context.Context, args json.RawMessage) (ToolResult,
 	if err != nil {
 		return errorResult("%v", err), nil
 	}
+	if t.fence.IsDenied(base) {
+		return errorResult("%v", permission.ErrPathDenied), nil
+	}
 	re, err := globToRegexp(a.Pattern)
 	if err != nil {
 		return errorResult("invalid glob pattern: %v", err), nil
@@ -78,6 +81,17 @@ func (t *GlobTool) Execute(_ context.Context, args json.RawMessage) (ToolResult,
 	_ = filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
+		}
+		if t.fence.IsDenied(path) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			if _, inWS, rerr := t.fence.Resolve(path); rerr != nil || !inWS {
+				return nil
+			}
 		}
 		if d.IsDir() {
 			switch d.Name() {

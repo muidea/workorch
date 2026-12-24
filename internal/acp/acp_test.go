@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1011,4 +1012,470 @@ func TestACPDisconnectDuringPendingPermissionDoesNotDeadlock(t *testing.T) {
 func mustJSONString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+func startTestACPServer(t *testing.T, cfg config.Config, prov llm.Provider) (send func(any), readResp func(id string) RPCMessage, readNotifs func() []RPCMessage, cleanup func()) {
+	t.Helper()
+	c2sR, c2sW := io.Pipe()
+	s2cR, s2cW := io.Pipe()
+	srv := NewServer(ServerConfig{
+		Version:      "test-v2.17",
+		Config:       cfg,
+		Provider:     prov,
+		SessionStore: session.NewStore(cfg.SessionDir),
+		LogWriter:    io.Discard,
+	}, c2sR, s2cW)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	srvDone := make(chan error, 1)
+	go func() { srvDone <- srv.Serve(ctx) }()
+
+	var writeMu sync.Mutex
+	send = func(msg any) {
+		raw, err := json.Marshal(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeMu.Lock()
+		_, _ = c2sW.Write(append(raw, '\n'))
+		writeMu.Unlock()
+	}
+
+	var mu sync.Mutex
+	resps := make(map[string]RPCMessage)
+	respCh := make(chan struct{}, 64)
+	var notifs []RPCMessage
+	go func() {
+		sc := bufio.NewScanner(s2cR)
+		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for sc.Scan() {
+			var msg RPCMessage
+			if json.Unmarshal(sc.Bytes(), &msg) != nil {
+				continue
+			}
+			if msg.Method != "" && len(msg.ID) > 0 {
+				// Answer reverse fs/read_text_file requests in tests so Preview() never blocks.
+				if msg.Method == "fs/read_text_file" {
+					send(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(msg.ID), "result": map[string]any{"content": ""}})
+				} else {
+					send(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(msg.ID), "error": map[string]any{"code": ErrCodeMethodNotFound, "message": "unexpected reverse call: " + msg.Method}})
+				}
+				continue
+			}
+			mu.Lock()
+			if msg.Method == "" && len(msg.ID) > 0 {
+				resps[decodeIDKey(msg.ID)] = msg
+				select {
+				case respCh <- struct{}{}:
+				default:
+				}
+			} else if msg.Method != "" && len(msg.ID) == 0 {
+				notifs = append(notifs, msg)
+			}
+			mu.Unlock()
+		}
+	}()
+
+	readResp = func(id string) RPCMessage {
+		deadline := time.After(5 * time.Second)
+		for {
+			mu.Lock()
+			m, ok := resps[id]
+			if ok {
+				delete(resps, id)
+				mu.Unlock()
+				return m
+			}
+			mu.Unlock()
+			select {
+			case <-respCh:
+			case <-deadline:
+				t.Fatalf("timed out waiting for RPC response id=%s", id)
+			}
+		}
+	}
+	readNotifs = func() []RPCMessage {
+		mu.Lock()
+		defer mu.Unlock()
+		out := make([]RPCMessage, len(notifs))
+		copy(out, notifs)
+		return out
+	}
+	cleanup = func() {
+		_ = c2sW.Close()
+		cancel()
+		select {
+		case <-srvDone:
+		case <-time.After(3 * time.Second):
+		}
+	}
+	return send, readResp, readNotifs, cleanup
+}
+
+func TestACPReadOnlyBlocksLocalWriteAndShellFallback(t *testing.T) {
+	ws := t.TempDir()
+	sessDir := t.TempDir()
+	target := filepath.Join(ws, "blocked.txt")
+	shellMarker := filepath.Join(ws, "shell_ran.txt")
+
+	prov := &acpScriptProvider{
+		steps: []func(context.Context) (*llm.Message, llm.Usage, error){
+			func(context.Context) (*llm.Message, llm.Usage, error) {
+				return &llm.Message{
+					Role: llm.RoleAssistant,
+					Content: []llm.ContentBlock{
+						{Type: "tool_use", ToolCallID: "w1", ToolName: "write_file", Arguments: `{"path":"blocked.txt","content":"nope"}`},
+						{Type: "tool_use", ToolCallID: "s1", ToolName: "shell", Arguments: `{"command":"echo bad > shell_ran.txt"}`},
+					},
+				}, llm.Usage{InputTokens: 10, OutputTokens: 5}, nil
+			},
+			func(context.Context) (*llm.Message, llm.Usage, error) {
+				msg := llm.TextMessage(llm.RoleAssistant, "done")
+				return &msg, llm.Usage{InputTokens: 20, OutputTokens: 5}, nil
+			},
+		},
+	}
+
+	cfg := config.Default()
+	cfg.DefaultMode = "build" // Verify permission_mode=read_only still blocks even if mode is build
+	cfg.PermissionMode = "read_only"
+	cfg.SessionDir = sessDir
+
+	send, readResp, readNotifs, cleanup := startTestACPServer(t, cfg, prov)
+	defer cleanup()
+
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "initialize",
+		"params": map[string]any{
+			"protocolVersion":    1,
+			"clientCapabilities": map[string]any{"fs": map[string]any{"readTextFile": true, "writeTextFile": false}, "terminal": false},
+		},
+	})
+	if r := readResp("1"); r.Error != nil {
+		t.Fatalf("initialize error: %+v", r.Error)
+	}
+
+	send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": map[string]any{"cwd": ws}})
+	srResp := readResp("2")
+	var sr SessionResult
+	if err := json.Unmarshal(srResp.Result, &sr); err != nil {
+		t.Fatal(err)
+	}
+
+	// Process-level read_only must reject escalation to full_auto or ask, while accepting read_only idempotently.
+	send(map[string]any{"jsonrpc": "2.0", "id": 10, "method": "session/set_config_option", "params": map[string]any{"sessionId": sr.SessionID, "configId": "permission_mode", "value": "full_auto"}})
+	if r := readResp("10"); r.Error == nil || r.Error.Code != ErrCodeInvalidParams {
+		t.Fatalf("expected -32602 rejecting full_auto under read_only lock, got %+v", r)
+	}
+	send(map[string]any{"jsonrpc": "2.0", "id": 11, "method": "session/set_config_option", "params": map[string]any{"sessionId": sr.SessionID, "configId": "permission_mode", "value": "ask"}})
+	if r := readResp("11"); r.Error == nil || r.Error.Code != ErrCodeInvalidParams {
+		t.Fatalf("expected -32602 rejecting ask under read_only lock, got %+v", r)
+	}
+	send(map[string]any{"jsonrpc": "2.0", "id": 12, "method": "session/set_config_option", "params": map[string]any{"sessionId": sr.SessionID, "configId": "permission_mode", "value": "read_only"}})
+	if r := readResp("12"); r.Error != nil {
+		t.Fatalf("expected idempotent read_only config update to succeed, got %+v", r.Error)
+	}
+
+	// Verify delegate direct hard lock (never returns used=false / ErrDelegateUnavailable).
+	fsDel := NewClientFSDelegate(nil, sr.SessionID, ClientCapabilities{FS: &ClientFSCaps{WriteTextFile: false}}, func() bool { return true })
+	if used, err := fsDel.WriteTextFile(context.Background(), target, "x"); !used || err == nil {
+		t.Fatalf("expected FS delegate hard lock in read_only, got used=%v err=%v", used, err)
+	}
+	termDel := NewClientTerminalDelegate(nil, sr.SessionID, ClientCapabilities{Terminal: false}, func() bool { return true })
+	if _, _, used, err := termDel.RunCommand(context.Background(), "echo x", ws); !used || err == nil {
+		t.Fatalf("expected Terminal delegate hard lock in read_only, got used=%v err=%v", used, err)
+	}
+
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 3, "method": "session/prompt",
+		"params": map[string]any{"sessionId": sr.SessionID, "prompt": []map[string]any{{"type": "text", "text": "try write and shell"}}},
+	})
+	if r := readResp("3"); r.Error != nil {
+		t.Fatalf("prompt error: %+v", r.Error)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("blocked.txt must not be created in read_only mode")
+	}
+	if _, err := os.Stat(shellMarker); !os.IsNotExist(err) {
+		t.Fatalf("shell_ran.txt must not be created in read_only mode")
+	}
+
+	// /undo must also be rejected in read_only mode.
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 4, "method": "session/prompt",
+		"params": map[string]any{"sessionId": sr.SessionID, "prompt": []map[string]any{{"type": "text", "text": "/undo"}}},
+	})
+	if r := readResp("4"); r.Error != nil {
+		t.Fatalf("/undo RPC error: %+v", r.Error)
+	}
+
+	var w1Failed, s1Failed, undoDenied bool
+	for _, n := range readNotifs() {
+		raw := string(n.Params)
+		if strings.Contains(raw, `"tool_call_update"`) && strings.Contains(raw, `"toolCallId":"w1"`) && strings.Contains(raw, `"status":"failed"`) {
+			w1Failed = true
+		}
+		if strings.Contains(raw, `"tool_call_update"`) && strings.Contains(raw, `"toolCallId":"s1"`) && strings.Contains(raw, `"status":"failed"`) {
+			s1Failed = true
+		}
+		if strings.Contains(raw, "undo is disabled in read-only") {
+			undoDenied = true
+		}
+	}
+	if !w1Failed || !s1Failed {
+		t.Fatalf("expected w1 and s1 tool_call_update status=failed, got w1Failed=%v s1Failed=%v", w1Failed, s1Failed)
+	}
+	if !undoDenied {
+		t.Fatalf("expected /undo notification reporting read-only rejection")
+	}
+}
+
+func TestACPSessionSteeringInjectsWhileActiveAndRejectsWhenIdle(t *testing.T) {
+	ws := t.TempDir()
+	sessDir := t.TempDir()
+	step1Started := make(chan struct{})
+	releaseStep1 := make(chan struct{})
+	var seenSteering bool
+	var mu sync.Mutex
+
+	prov := &acpScriptProvider{}
+	prov.steps = []func(context.Context) (*llm.Message, llm.Usage, error){
+		func(ctx context.Context) (*llm.Message, llm.Usage, error) {
+			close(step1Started)
+			select {
+			case <-releaseStep1:
+			case <-ctx.Done():
+				return nil, llm.Usage{}, ctx.Err()
+			}
+			return &llm.Message{
+				Role: llm.RoleAssistant,
+				Content: []llm.ContentBlock{
+					{Type: "tool_use", ToolCallID: "t1", ToolName: "update_todo_list", Arguments: `{"todos":[{"id":"1","content":"work","status":"in_progress"}]}`},
+				},
+			}, llm.Usage{InputTokens: 10, OutputTokens: 5}, nil
+		},
+		func(context.Context) (*llm.Message, llm.Usage, error) {
+			prov.mu.Lock()
+			req := prov.lastRequest
+			prov.mu.Unlock()
+			if req != nil {
+				for _, m := range req.Messages {
+					if m.Role == llm.RoleUser && strings.Contains(m.PlainText(), "STEER_NOTE_42") {
+						mu.Lock()
+						seenSteering = true
+						mu.Unlock()
+					}
+				}
+			}
+			msg := llm.TextMessage(llm.RoleAssistant, "steered done")
+			return &msg, llm.Usage{InputTokens: 20, OutputTokens: 5}, nil
+		},
+	}
+
+	cfg := config.Default()
+	cfg.PermissionMode = "full_auto"
+	cfg.SessionDir = sessDir
+
+	send, readResp, _, cleanup := startTestACPServer(t, cfg, prov)
+	defer cleanup()
+
+	// initialize advertises _meta.steering.supported=true.
+	send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": 1}})
+	var initRes InitializeResult
+	if err := json.Unmarshal(readResp("1").Result, &initRes); err != nil {
+		t.Fatal(err)
+	}
+	steeringMeta, _ := initRes.AgentCapabilities.Meta["steering"].(map[string]any)
+	if steeringMeta == nil || steeringMeta["supported"] != true {
+		t.Fatalf("expected _meta.steering.supported=true, got %+v", initRes.AgentCapabilities.Meta)
+	}
+
+	send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": map[string]any{"cwd": ws}})
+	var sr SessionResult
+	if err := json.Unmarshal(readResp("2").Result, &sr); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unknown session -> -32602.
+	send(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "_session/steering", "params": map[string]any{"sessionId": "missing", "prompt": []map[string]any{{"type": "text", "text": "hi"}}}})
+	if r := readResp("3"); r.Error == nil || r.Error.Code != ErrCodeInvalidParams {
+		t.Fatalf("expected -32602 for unknown session, got %+v", r)
+	}
+
+	// Idle session -> -32600.
+	send(map[string]any{"jsonrpc": "2.0", "id": 4, "method": "_session/steering", "params": map[string]any{"sessionId": sr.SessionID, "prompt": []map[string]any{{"type": "text", "text": "hi"}}}})
+	if r := readResp("4"); r.Error == nil || r.Error.Code != ErrCodeInvalidRequest {
+		t.Fatalf("expected -32600 when idle, got %+v", r)
+	}
+
+	// Start active turn.
+	send(map[string]any{"jsonrpc": "2.0", "id": 5, "method": "session/prompt", "params": map[string]any{"sessionId": sr.SessionID, "prompt": []map[string]any{{"type": "text", "text": "start"}}}})
+	<-step1Started
+
+	// Empty prompt while active -> -32602.
+	send(map[string]any{"jsonrpc": "2.0", "id": 6, "method": "_session/steering", "params": map[string]any{"sessionId": sr.SessionID, "prompt": []map[string]any{}}})
+	if r := readResp("6"); r.Error == nil || r.Error.Code != ErrCodeInvalidParams {
+		t.Fatalf("expected -32602 for empty steering prompt, got %+v", r)
+	}
+
+	// Valid steering while active -> {"accepted": true}.
+	send(map[string]any{"jsonrpc": "2.0", "id": 7, "method": "_session/steering", "params": map[string]any{"sessionId": sr.SessionID, "prompt": []map[string]any{{"type": "text", "text": "STEER_NOTE_42"}}}})
+	steerResp := readResp("7")
+	if steerResp.Error != nil {
+		t.Fatalf("expected steering accepted, got error %+v", steerResp.Error)
+	}
+	var steerOut map[string]any
+	_ = json.Unmarshal(steerResp.Result, &steerOut)
+	if steerOut["accepted"] != true {
+		t.Fatalf("expected accepted=true, got %+v", steerOut)
+	}
+
+	close(releaseStep1)
+	if r := readResp("5"); r.Error != nil {
+		t.Fatalf("prompt failed: %+v", r.Error)
+	}
+	mu.Lock()
+	got := seenSteering
+	mu.Unlock()
+	if !got {
+		t.Fatalf("expected injected STEER_NOTE_42 in step 2 LLM request")
+	}
+}
+
+func TestDisableGitCheckpointLeavesBuiltinGitUntouched(t *testing.T) {
+	ws := t.TempDir()
+	sessDir := t.TempDir()
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", ws}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init")
+	runGit("config", "core.autocrlf", "false")
+	runGit("config", "user.email", "t@example.com")
+	runGit("config", "user.name", "Tester")
+	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "a.txt")
+	runGit("commit", "-m", "init")
+
+	countObjects := func() int {
+		t.Helper()
+		var n int
+		_ = filepath.Walk(filepath.Join(ws, ".git", "objects"), func(path string, info os.FileInfo, err error) error {
+			if err == nil && !info.IsDir() {
+				n++
+			}
+			return nil
+		})
+		return n
+	}
+	before := countObjects()
+
+	prov := &acpScriptProvider{
+		steps: []func(context.Context) (*llm.Message, llm.Usage, error){
+			func(context.Context) (*llm.Message, llm.Usage, error) {
+				return &llm.Message{
+					Role: llm.RoleAssistant,
+					Content: []llm.ContentBlock{
+						{Type: "tool_use", ToolCallID: "w1", ToolName: "write_file", Arguments: `{"path":"a.txt","content":"v2\n"}`},
+					},
+				}, llm.Usage{InputTokens: 10, OutputTokens: 5}, nil
+			},
+			func(context.Context) (*llm.Message, llm.Usage, error) {
+				msg := llm.TextMessage(llm.RoleAssistant, "updated")
+				return &msg, llm.Usage{InputTokens: 15, OutputTokens: 5}, nil
+			},
+		},
+	}
+
+	cfg := config.Default()
+	cfg.PermissionMode = "full_auto"
+	cfg.DisableGitCheckpoint = true
+	cfg.SessionDir = sessDir
+
+	send, readResp, readNotifs, cleanup := startTestACPServer(t, cfg, prov)
+	defer cleanup()
+
+	send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "session/new", "params": map[string]any{"cwd": ws}})
+	var sr SessionResult
+	if err := json.Unmarshal(readResp("1").Result, &sr); err != nil {
+		t.Fatal(err)
+	}
+	send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "session/prompt", "params": map[string]any{"sessionId": sr.SessionID, "prompt": []map[string]any{{"type": "text", "text": "update a.txt"}}}})
+	if r := readResp("2"); r.Error != nil {
+		t.Fatalf("prompt failed: %+v", r.Error)
+	}
+	if after := countObjects(); after != before {
+		t.Fatalf("expected .git/objects count unchanged (%d -> %d) when DisableGitCheckpoint=true", before, after)
+	}
+
+	send(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": map[string]any{"sessionId": sr.SessionID, "prompt": []map[string]any{{"type": "text", "text": "/undo"}}}})
+	_ = readResp("3")
+	foundMsg := false
+	for _, n := range readNotifs() {
+		if strings.Contains(string(n.Params), "git checkpointing is disabled in this session") {
+			foundMsg = true
+		}
+	}
+	if !foundMsg {
+		t.Fatalf("expected /undo to report git checkpointing is disabled")
+	}
+}
+
+func TestACPSessionConfigOptionsIncludesConfiguredModels(t *testing.T) {
+	ws := t.TempDir()
+	extraRoot := t.TempDir()
+	sessDir := t.TempDir()
+
+	cfg := config.Default()
+	cfg.SessionDir = sessDir
+	cfg.Provider.Model = "default-m"
+	cfg.Provider.Models = []string{"m-alpha", "default-m", "m-beta", "m-alpha"}
+
+	send, readResp, _, cleanup := startTestACPServer(t, cfg, &acpScriptProvider{})
+	defer cleanup()
+
+	// Invalid relative _meta.additionalRoots -> -32602.
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "session/new",
+		"params": map[string]any{"cwd": ws, "_meta": map[string]any{"additionalRoots": []string{"rel/path"}}},
+	})
+	if r := readResp("1"); r.Error == nil || r.Error.Code != ErrCodeInvalidParams {
+		t.Fatalf("expected -32602 for relative _meta.additionalRoots, got %+v", r)
+	}
+
+	// Valid absolute _meta.additionalRoots succeeds and returns deduplicated model options.
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "session/new",
+		"params": map[string]any{"cwd": ws, "_meta": map[string]any{"additionalRoots": []string{extraRoot}}},
+	})
+	var sr SessionResult
+	if err := json.Unmarshal(readResp("2").Result, &sr); err != nil {
+		t.Fatal(err)
+	}
+	var modelOpt *ConfigOption
+	for i := range sr.ConfigOptions {
+		if sr.ConfigOptions[i].ID == "model" {
+			modelOpt = &sr.ConfigOptions[i]
+			break
+		}
+	}
+	if modelOpt == nil {
+		t.Fatalf("model configOption missing: %+v", sr.ConfigOptions)
+	}
+	want := []string{"default-m", "m-alpha", "m-beta"}
+	if len(modelOpt.Options) != len(want) {
+		t.Fatalf("expected model options %v, got %+v", want, modelOpt.Options)
+	}
+	for i, w := range want {
+		if modelOpt.Options[i].Value != w {
+			t.Fatalf("expected modelOpt[%d]=%q, got %q", i, w, modelOpt.Options[i].Value)
+		}
+	}
 }

@@ -16,12 +16,12 @@ WorkOrch is a pure-Go (`Go 1.26.x`, `CGO_ENABLED=0`, zero Node/frontend) single-
 | `internal/agent` | Synchronous ReAct loop, 9 `EventType`s / `EventSink`, `errgroup` parallel read-only calls preserving order, serial write/shell through Permission Gate, Plan/Build modes, 80% auto-compaction, read-only `subagent`, KV-cache-stable system prompt |
 | `internal/llm` | Streaming providers (OpenAI Chat, OpenAI Responses, Anthropic, Gemini), `<=3` exponential backoff retries (`1s->3s->8s`, `<=60s`), `0600` HTTP error diagnostics |
 | `internal/tools` | `ToolRegistry` (unknown-tool `availableTools` self-heal), 10 builtin atomic tools (`read_file`, `glob`, `grep`, `edit_file`, `write_file`, `shell` with `Setpgid` + `LogBuffer`, `git`, `web_fetch` SSRF-safe, `update_todo_list`, `subagent`), dynamic `mcp_<server>_<tool>` bridge, optional ACP FS/Terminal delegates |
-| `internal/permission` | `read_only` / `ask` / `full_auto` Gate, `Approver` interface, symlink-safe `PathFence` anchored to `cwd` |
+| `internal/permission` | `read_only` / `ask` / `full_auto` Gate, `Approver` interface, multi-root symlink-safe `PathFence` with `ErrPathDenied` denylist |
 | `internal/session` | Append-only JSONL (`0600` under `~/.workorch/sessions/<workspace_hash>/<session_id>.jsonl`, lazily created via `NewLazy` on first record so idle startups leave no empty files), non-invasive Git `write-tree` checkpoint & `/undo` via temporary `GIT_INDEX_FILE`, compaction & trace stats |
 | `internal/config` | Single current `config.toml` / env / CLI loader, `AGENTS.md`/`CLAUDE.md` discovery (symlink deduplicated), `DiscoverSkills` Markdown loader (both live in `rules.go`) |
 | `internal/mcpclient` | Session-scoped stdio and HTTP/SSE MCP client `Manager` |
 | `internal/tui` | Bubbletea/Lipgloss/Glamour/Bubbles TUI, inline `y/a/n/r` `TerminalApprover` (with `Ctrl+Y` diff copy), non-blocking queued follow-up / mid-turn steering (`Enter` while running), local `!<cmd>` shell execution, clipboard support in `clipboard.go` (native tools + GTK3 read fallback + OSC 52 fallback, `Ctrl+Y` copy view, `Ctrl+V` / right-click paste, mouse drag selection in `selection.go`), slash commands (`/plan`, `/build`, `/perm`, `/model`, `/effort`, `/compact`, `/undo`, `/diff`, `/trace`, `/status`, `/skills`, `/mcp`, `/export`, `/init`, `/new`, `/sessions`, `/clear`, `/help`, `/exit`) |
-| `internal/acp` | ACP v1 stdio JSON-RPC 2.0 server (`initialize`, `session/*`, `session/update`, `session/request_permission`, optional `fs/*` and `terminal/*` client delegation) |
+| `internal/acp` | ACP v1 stdio JSON-RPC 2.0 server (`initialize` w/ `_meta.steering`, `session/*`, `_session/steering`, `_meta.additionalRoots`, `session/update`, `session/request_permission`, optional `fs/*` and `terminal/*` client delegation with `read_only` hard locks) |
 
 ## Rules
 

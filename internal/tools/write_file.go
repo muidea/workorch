@@ -101,6 +101,9 @@ func (t *WriteFileTool) Execute(ctx context.Context, args json.RawMessage) (Tool
 	if err != nil {
 		return errorResult("%v", err), nil
 	}
+	if t.fence.IsDenied(abs) {
+		return errorResult("%v", fmt.Errorf("%w: %s", permission.ErrPathDenied, a.Path)), nil
+	}
 	if t.delegate != nil {
 		used, derr := t.delegate.WriteTextFile(ctx, abs, a.Content)
 		if used && derr == nil {

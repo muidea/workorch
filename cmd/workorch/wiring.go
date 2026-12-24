@@ -90,7 +90,7 @@ func wireRuntime(
 	if err != nil {
 		return nil, err
 	}
-	fence, err := permission.NewPathFence(absCWD)
+	fence, err := permission.NewPathFenceWithPolicy(absCWD, cfg.AllowedRoots, cfg.DeniedPaths)
 	if err != nil {
 		return nil, err
 	}
@@ -146,6 +146,10 @@ func wireRuntime(
 		}
 	}
 
+	var checkpointer session.Checkpointer
+	if !cfg.DisableGitCheckpoint {
+		checkpointer = session.NewGitCheckpointManager(fence.Root())
+	}
 	gate := permission.NewGate(permission.Mode(cfg.PermissionMode), approver)
 	eng = agent.NewEngine(agent.Options{
 		CWD:          fence.Root(),
@@ -159,7 +163,7 @@ func wireRuntime(
 		Gate:         gate,
 		Session:      sess,
 		InitialState: state,
-		Checkpointer: session.NewGitCheckpointManager(fence.Root()),
+		Checkpointer: checkpointer,
 		Sink:         sink,
 		Reasoning:    cfg.Provider.ReasoningEffort,
 	})

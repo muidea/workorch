@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -22,26 +23,30 @@ const (
 
 // Config holds the single current runtime configuration for WorkOrch.
 type Config struct {
-	Provider       ProviderConfig    `toml:"provider" json:"provider"`
-	DefaultMode    string            `toml:"defaultMode" json:"defaultMode"`       // "build" | "plan"
-	PermissionMode string            `toml:"permissionMode" json:"permissionMode"` // "read_only" | "ask" | "full_auto"
-	MaxLoopCount   int               `toml:"maxLoopCount" json:"maxLoopCount"`
-	SessionDir     string            `toml:"sessionDir" json:"sessionDir"`
-	MCPServers     []MCPServerConfig `toml:"mcpServers" json:"mcpServers"`
+	Provider             ProviderConfig    `toml:"provider" json:"provider"`
+	DefaultMode          string            `toml:"defaultMode" json:"defaultMode"`       // "build" | "plan"
+	PermissionMode       string            `toml:"permissionMode" json:"permissionMode"` // "read_only" | "ask" | "full_auto"
+	MaxLoopCount         int               `toml:"maxLoopCount" json:"maxLoopCount"`
+	SessionDir           string            `toml:"sessionDir" json:"sessionDir"`
+	AllowedRoots         []string          `toml:"allowedRoots,omitempty" json:"allowedRoots,omitempty"`
+	DeniedPaths          []string          `toml:"deniedPaths,omitempty" json:"deniedPaths,omitempty"`
+	DisableGitCheckpoint bool              `toml:"disableGitCheckpoint,omitempty" json:"disableGitCheckpoint,omitempty"`
+	MCPServers           []MCPServerConfig `toml:"mcpServers" json:"mcpServers"`
 	// LoadedFrom records configuration files actually read (for diagnostics only).
 	LoadedFrom []string `toml:"-" json:"loadedFrom,omitempty"`
 }
 
 // ProviderConfig describes an LLM provider endpoint and model.
 type ProviderConfig struct {
-	Name            string `toml:"name" json:"name"` // "openai" | "openai-responses" | "deepseek" | "ai-proxy" | "anthropic" | "gemini"
-	BaseURL         string `toml:"baseURL" json:"baseURL"`
-	APIKey          string `toml:"apiKey" json:"-"`
-	Model           string `toml:"model" json:"model"`
-	ContextWindow   int    `toml:"contextWindow" json:"contextWindow"`
-	MaxTokens       int    `toml:"maxTokens" json:"maxTokens"`
-	TimeoutSeconds  int    `toml:"timeoutSeconds" json:"timeoutSeconds"`
-	ReasoningEffort string `toml:"reasoningEffort" json:"reasoningEffort,omitempty"`
+	Name            string   `toml:"name" json:"name"` // "openai" | "openai-responses" | "deepseek" | "ai-proxy" | "anthropic" | "gemini"
+	BaseURL         string   `toml:"baseURL" json:"baseURL"`
+	APIKey          string   `toml:"apiKey" json:"-"`
+	Model           string   `toml:"model" json:"model"`
+	Models          []string `toml:"models,omitempty" json:"models,omitempty"`
+	ContextWindow   int      `toml:"contextWindow" json:"contextWindow"`
+	MaxTokens       int      `toml:"maxTokens" json:"maxTokens"`
+	TimeoutSeconds  int      `toml:"timeoutSeconds" json:"timeoutSeconds"`
+	ReasoningEffort string   `toml:"reasoningEffort" json:"reasoningEffort,omitempty"`
 }
 
 // MCPServerConfig describes a statically configured MCP server.
@@ -57,14 +62,15 @@ type MCPServerConfig struct {
 
 // Overrides carries explicit CLI flag overrides applied with highest priority.
 type Overrides struct {
-	ConfigPath     string
-	Provider       string
-	BaseURL        string
-	APIKey         string
-	Model          string
-	PermissionMode string
-	Mode           string
-	MaxLoopCount   int
+	ConfigPath           string
+	Provider             string
+	BaseURL              string
+	APIKey               string
+	Model                string
+	PermissionMode       string
+	Mode                 string
+	MaxLoopCount         int
+	DisableGitCheckpoint bool
 }
 
 // DefaultHomeDir returns ~/.workorch (or empty string if home cannot be determined).
@@ -169,6 +175,9 @@ func (c *Config) normalize() {
 	default:
 		c.PermissionMode = "ask"
 	}
+	c.Provider.Models = dedupStrings(c.Provider.Models)
+	c.AllowedRoots = dedupStrings(c.AllowedRoots)
+	c.DeniedPaths = dedupStrings(c.DeniedPaths)
 }
 
 func normalizeProviderName(raw string) string {
@@ -214,6 +223,9 @@ func applyConfigTOML(path string, cfg *Config) (bool, error) {
 	if parsed.Provider.Model != "" {
 		cfg.Provider.Model = parsed.Provider.Model
 	}
+	if len(parsed.Provider.Models) > 0 {
+		cfg.Provider.Models = mergeStrings(cfg.Provider.Models, parsed.Provider.Models)
+	}
 	if parsed.Provider.ContextWindow > 0 {
 		cfg.Provider.ContextWindow = parsed.Provider.ContextWindow
 	}
@@ -238,6 +250,15 @@ func applyConfigTOML(path string, cfg *Config) (bool, error) {
 	if parsed.SessionDir != "" {
 		cfg.SessionDir = parsed.SessionDir
 	}
+	if len(parsed.AllowedRoots) > 0 {
+		cfg.AllowedRoots = mergeStrings(cfg.AllowedRoots, parsed.AllowedRoots)
+	}
+	if len(parsed.DeniedPaths) > 0 {
+		cfg.DeniedPaths = mergeStrings(cfg.DeniedPaths, parsed.DeniedPaths)
+	}
+	if parsed.DisableGitCheckpoint {
+		cfg.DisableGitCheckpoint = true
+	}
 	if len(parsed.MCPServers) > 0 {
 		cfg.MCPServers = mergeMCPServers(cfg.MCPServers, parsed.MCPServers)
 	}
@@ -254,11 +275,31 @@ func applyEnv(cfg *Config) {
 	if v := strings.TrimSpace(os.Getenv("WORKORCH_MODEL")); v != "" {
 		cfg.Provider.Model = v
 	}
+	if v := strings.TrimSpace(os.Getenv("WORKORCH_MODELS")); v != "" {
+		cfg.Provider.Models = dedupStrings(strings.Split(v, ","))
+	}
 	if v := strings.TrimSpace(os.Getenv("WORKORCH_SESSION_DIR")); v != "" {
 		cfg.SessionDir = v
 	}
+	if v := strings.TrimSpace(os.Getenv("WORKORCH_MODE")); v != "" {
+		cfg.DefaultMode = v
+	}
 	if v := strings.TrimSpace(os.Getenv("WORKORCH_PERMISSION_MODE")); v != "" {
 		cfg.PermissionMode = v
+	}
+	if v := strings.TrimSpace(os.Getenv("WORKORCH_MAX_LOOPS")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			cfg.MaxLoopCount = n
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("WORKORCH_ALLOWED_ROOTS")); v != "" {
+		cfg.AllowedRoots = dedupStrings(filepath.SplitList(v))
+	}
+	if v := strings.TrimSpace(os.Getenv("WORKORCH_DENIED_PATHS")); v != "" {
+		cfg.DeniedPaths = mergeStrings(cfg.DeniedPaths, filepath.SplitList(v))
+	}
+	if v, ok := parseEnvBool(os.Getenv("WORKORCH_DISABLE_GIT_CHECKPOINT")); ok {
+		cfg.DisableGitCheckpoint = v
 	}
 	if v := strings.TrimSpace(os.Getenv("WORKORCH_REASONING_EFFORT")); v != "" {
 		cfg.Provider.ReasoningEffort = v
@@ -335,6 +376,56 @@ func applyOverrides(cfg *Config, ov Overrides) {
 	if ov.MaxLoopCount > 0 {
 		cfg.MaxLoopCount = ov.MaxLoopCount
 	}
+	if ov.DisableGitCheckpoint {
+		cfg.DisableGitCheckpoint = true
+	}
+}
+
+func parseEnvBool(raw string) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes":
+		return true, true
+	case "0", "false", "no":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+func dedupStrings(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(in))
+	seen := make(map[string]struct{}, len(in))
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func mergeStrings(base, extra []string) []string {
+	if len(base) == 0 {
+		return dedupStrings(extra)
+	}
+	if len(extra) == 0 {
+		return dedupStrings(base)
+	}
+	combined := make([]string, 0, len(base)+len(extra))
+	combined = append(combined, base...)
+	combined = append(combined, extra...)
+	return dedupStrings(combined)
 }
 
 func mergeMCPServers(base, extra []MCPServerConfig) []MCPServerConfig {

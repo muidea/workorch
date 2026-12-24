@@ -79,6 +79,7 @@ type AgentCapabilities struct {
 	PromptCapabilities  PromptCapabilities  `json:"promptCapabilities"`
 	MCPCapabilities     MCPCapabilities     `json:"mcpCapabilities"`
 	SessionCapabilities SessionCapabilities `json:"sessionCapabilities"`
+	Meta                map[string]any      `json:"_meta,omitempty"`
 }
 
 type PromptCapabilities struct {
@@ -171,6 +172,7 @@ func toMCPServerConfig(p MCPServerParam) mcpclient.ServerConfig {
 type SessionNewParams struct {
 	CWD        string           `json:"cwd"`
 	MCPServers []MCPServerParam `json:"mcpServers,omitempty"`
+	Meta       map[string]any   `json:"_meta,omitempty"`
 }
 
 type ConfigOptionValue struct {
@@ -203,6 +205,7 @@ type SessionLoadParams struct {
 	SessionID  string           `json:"sessionId"`
 	CWD        string           `json:"cwd,omitempty"`
 	MCPServers []MCPServerParam `json:"mcpServers,omitempty"`
+	Meta       map[string]any   `json:"_meta,omitempty"`
 }
 
 type SessionListParams struct {

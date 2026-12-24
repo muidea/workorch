@@ -32,6 +32,10 @@ func (t *GitTool) JSONSchema() map[string]any {
 				"items":       map[string]any{"type": "string"},
 				"description": "Arguments passed to git, e.g. ['status', '-s'] or ['diff', '--stat'].",
 			},
+			"dir": map[string]any{
+				"type":        "string",
+				"description": "Optional repository directory inside allowed workspace roots (defaults to workspace cwd).",
+			},
 		},
 		"required": []string{"args"},
 	}
@@ -39,6 +43,11 @@ func (t *GitTool) JSONSchema() map[string]any {
 
 type gitArgs struct {
 	Args []string `json:"args"`
+	Dir  string   `json:"dir,omitempty"`
+}
+
+func (t *GitTool) resolveDir(rawDir string) (absDir string, inWS bool, err error) {
+	return t.fence.Resolve(strings.TrimSpace(rawDir))
 }
 
 func (t *GitTool) IsReadOnly(args json.RawMessage) bool {
@@ -71,6 +80,10 @@ func (t *GitTool) Preview(_ context.Context, args json.RawMessage) (PreviewInfo,
 	if err := json.Unmarshal(args, &a); err != nil {
 		return PreviewInfo{}, err
 	}
+	absDir, inWS, err := t.resolveDir(a.Dir)
+	if err != nil {
+		return PreviewInfo{}, err
+	}
 	risk := "low"
 	if !t.IsReadOnly(args) {
 		risk = "medium"
@@ -79,10 +92,14 @@ func (t *GitTool) Preview(_ context.Context, args json.RawMessage) (PreviewInfo,
 			risk = "high"
 		}
 	}
+	if !inWS {
+		risk = "high"
+	}
 	return PreviewInfo{
-		Summary:    "git " + strings.Join(a.Args, " "),
-		RiskLevel:  risk,
-		TargetPath: t.fence.Root(),
+		Summary:        "git " + strings.Join(a.Args, " "),
+		RiskLevel:      risk,
+		TargetPath:     absDir,
+		OutOfWorkspace: !inWS,
 	}, nil
 }
 
@@ -94,9 +111,19 @@ func (t *GitTool) Execute(ctx context.Context, args json.RawMessage) (ToolResult
 	if len(a.Args) == 0 {
 		return errorResult("args is required"), nil
 	}
+	absDir, inWS, err := t.resolveDir(a.Dir)
+	if err != nil {
+		return errorResult("%v", err), nil
+	}
+	if t.fence.IsDenied(absDir) {
+		return errorResult("%v", fmt.Errorf("%w: %s", permission.ErrPathDenied, a.Dir)), nil
+	}
+	if !inWS {
+		return errorResult("git dir %q is outside allowed workspace roots", a.Dir), nil
+	}
 	runCtx, cancel := context.WithTimeout(ctx, t.timeout)
 	defer cancel()
-	output, exitCode, timedOut, err := runProcessGroup(runCtx, t.fence.Root(), "git", a.Args...)
+	output, exitCode, timedOut, err := runProcessGroup(runCtx, absDir, "git", a.Args...)
 	if timedOut {
 		return errorResult("git command timed out or cancelled\n%s", output), nil
 	}

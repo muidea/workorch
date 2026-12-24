@@ -421,8 +421,11 @@ func (e *Engine) NotifyTodoUpdate(items []session.TodoItem) {
 
 // Undo restores the workspace to the latest recorded git checkpoint.
 func (e *Engine) Undo(ctx context.Context) (string, error) {
+	if e.gate.Mode() == permission.ModeReadOnly {
+		return "", fmt.Errorf("undo is disabled in read_only permission mode")
+	}
 	if e.checkpointer == nil {
-		return "", fmt.Errorf("checkpointer not configured")
+		return "", fmt.Errorf("git checkpointing is disabled in this session")
 	}
 	e.mu.Lock()
 	if len(e.checkpoints) == 0 {
@@ -789,13 +792,14 @@ func (e *Engine) executeToolBatch(
 
 	// Partition calls into contiguous runs of (in-workspace read-only) vs (serial write/shell/out-of-ws).
 	type preparedCall struct {
-		idx     int
-		block   llm.ContentBlock
-		args    json.RawMessage
-		tool    tools.Tool
-		exists  bool
-		preview tools.PreviewInfo
-		roFast  bool
+		idx        int
+		block      llm.ContentBlock
+		args       json.RawMessage
+		tool       tools.Tool
+		exists     bool
+		preview    tools.PreviewInfo
+		previewErr error
+		roFast     bool
 	}
 	prepared := make([]preparedCall, len(toolUses))
 	for i, tu := range toolUses {
@@ -808,8 +812,8 @@ func (e *Engine) executeToolBatch(
 			if t, ok := e.registry.Get(tu.ToolName); ok {
 				pc.tool = t
 				pc.exists = true
-				pc.preview, _ = t.Preview(ctx, rawArgs)
-				pc.roFast = t.IsReadOnly(rawArgs) && !pc.preview.OutOfWorkspace
+				pc.preview, pc.previewErr = t.Preview(ctx, rawArgs)
+				pc.roFast = t.IsReadOnly(rawArgs) && pc.previewErr == nil && !pc.preview.OutOfWorkspace
 			}
 		}
 		prepared[i] = pc
@@ -908,6 +912,26 @@ func (e *Engine) executeToolBatch(
 			continue
 		}
 
+		if pc.previewErr != nil && errors.Is(pc.previewErr, permission.ErrPathDenied) {
+			msg := pc.previewErr.Error()
+			results[pc.idx] = llm.ContentBlock{
+				Type:       "tool_result",
+				ToolCallID: pc.block.ToolCallID,
+				ToolName:   pc.block.ToolName,
+				Text:       msg,
+				IsError:    true,
+			}
+			emit(Event{
+				Type:       EventToolResult,
+				Step:       step,
+				ToolCallID: pc.block.ToolCallID,
+				ToolName:   pc.block.ToolName,
+				Output:     msg,
+				IsError:    true,
+			})
+			continue
+		}
+
 		isRO := pc.tool.IsReadOnly(pc.args)
 		if !isRO && e.Mode() == "plan" {
 			msg := "blocked: cannot execute write or mutating tool in plan (read-only) mode"
@@ -941,7 +965,7 @@ func (e *Engine) executeToolBatch(
 			NewText:     pc.preview.NewText,
 			HasFileDiff: pc.preview.HasFileDiff,
 		}
-		if e.gate.Mode() == permission.ModeAsk || pc.preview.OutOfWorkspace {
+		if e.gate.Mode() == permission.ModeAsk || (pc.preview.OutOfWorkspace && e.gate.Mode() != permission.ModeReadOnly) {
 			emit(Event{
 				Type:        EventApprovalRequired,
 				Step:        step,

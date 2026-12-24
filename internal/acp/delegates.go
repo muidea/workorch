@@ -200,17 +200,22 @@ type ClientFSDelegate struct {
 	sessionID  string
 	allowRead  bool
 	allowWrite bool
+	isReadOnly func() bool
 }
 
-func NewClientFSDelegate(tr *Transport, sessionID string, caps ClientCapabilities) *ClientFSDelegate {
-	if caps.FS == nil || (!caps.FS.ReadTextFile && !caps.FS.WriteTextFile) {
+func NewClientFSDelegate(tr *Transport, sessionID string, caps ClientCapabilities, isReadOnly func() bool) *ClientFSDelegate {
+	hasFS := caps.FS != nil && (caps.FS.ReadTextFile || caps.FS.WriteTextFile)
+	if !hasFS && isReadOnly == nil {
 		return nil
 	}
+	allowRead := caps.FS != nil && caps.FS.ReadTextFile
+	allowWrite := caps.FS != nil && caps.FS.WriteTextFile
 	return &ClientFSDelegate{
 		transport:  tr,
 		sessionID:  sessionID,
-		allowRead:  caps.FS.ReadTextFile,
-		allowWrite: caps.FS.WriteTextFile,
+		allowRead:  allowRead,
+		allowWrite: allowWrite,
+		isReadOnly: isReadOnly,
 	}
 }
 
@@ -242,6 +247,9 @@ func (d *ClientFSDelegate) ReadTextFile(ctx context.Context, absPath string, lin
 }
 
 func (d *ClientFSDelegate) WriteTextFile(ctx context.Context, absPath string, content string) (bool, error) {
+	if d != nil && d.isReadOnly != nil && d.isReadOnly() {
+		return true, errors.New("permission mode is read_only: write operations are disabled")
+	}
 	if d == nil || !d.allowWrite {
 		return false, nil
 	}
@@ -262,16 +270,22 @@ func (d *ClientFSDelegate) WriteTextFile(ctx context.Context, absPath string, co
 
 // ClientTerminalDelegate optionally delegates shell commands to ACP client terminal/* methods.
 type ClientTerminalDelegate struct {
-	transport *Transport
-	sessionID string
-	enabled   bool
+	transport  *Transport
+	sessionID  string
+	enabled    bool
+	isReadOnly func() bool
 }
 
-func NewClientTerminalDelegate(tr *Transport, sessionID string, caps ClientCapabilities) *ClientTerminalDelegate {
-	if !caps.Terminal {
+func NewClientTerminalDelegate(tr *Transport, sessionID string, caps ClientCapabilities, isReadOnly func() bool) *ClientTerminalDelegate {
+	if !caps.Terminal && isReadOnly == nil {
 		return nil
 	}
-	return &ClientTerminalDelegate{transport: tr, sessionID: sessionID, enabled: true}
+	return &ClientTerminalDelegate{
+		transport:  tr,
+		sessionID:  sessionID,
+		enabled:    caps.Terminal,
+		isReadOnly: isReadOnly,
+	}
 }
 
 func acpTerminalShell(command string) (string, []string) {
@@ -282,6 +296,9 @@ func acpTerminalShell(command string) (string, []string) {
 }
 
 func (d *ClientTerminalDelegate) RunCommand(ctx context.Context, command, cwd string) (string, int, bool, error) {
+	if d != nil && d.isReadOnly != nil && d.isReadOnly() {
+		return "", -1, true, errors.New("permission mode is read_only: shell execution is disabled")
+	}
 	if d == nil || !d.enabled {
 		return "", 0, false, nil
 	}

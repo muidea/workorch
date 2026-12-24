@@ -2,6 +2,7 @@ package permission
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -129,5 +130,95 @@ func TestGateModeMatrix(t *testing.T) {
 	tools, dirs = ask.SessionGrants()
 	if len(tools) != 0 || len(dirs) != 0 {
 		t.Fatalf("expected empty grants after reset, got tools=%v dirs=%v", tools, dirs)
+	}
+}
+
+func TestPathFenceMultiRootAndDeniedSymlinkEscape(t *testing.T) {
+	tmp := t.TempDir()
+	ws := filepath.Join(tmp, "ws")
+	dataDir := filepath.Join(tmp, "data")
+	tmpDir := filepath.Join(tmp, "tmp")
+	outside := filepath.Join(tmp, "outside")
+	runtimeSSH := filepath.Join(tmpDir, "runtime", "ssh")
+	wsRuntime := filepath.Join(ws, ".taskflow", "runtime")
+	wsState := filepath.Join(ws, ".taskflow", "runtime_state.json")
+
+	for _, d := range []string{ws, dataDir, tmpDir, outside, runtimeSSH, wsRuntime} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	idKey := filepath.Join(runtimeSSH, "id_ed25519")
+	if err := os.WriteFile(idKey, []byte("PRIVATE"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wsState, []byte(`{"secret":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	fence, err := NewPathFenceWithPolicy(
+		ws,
+		[]string{dataDir, tmpDir, dataDir, "relative/ignored"},
+		[]string{wsRuntime, wsState, filepath.Join(tmpDir, "runtime")},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fence.Roots()) != 3 {
+		t.Fatalf("expected 3 deduplicated absolute roots, got %v", fence.Roots())
+	}
+
+	// Primary root, DATA_DIR, and TMP_DIR attachments are in-workspace.
+	for _, p := range []string{
+		filepath.Join(ws, "README.md"),
+		filepath.Join(dataDir, "pkg", "main.go"),
+		filepath.Join(tmpDir, "chat-attachments", "a.png"),
+		"../data/pkg/main.go",
+	} {
+		if _, inWS, rerr := fence.Resolve(p); rerr != nil || !inWS {
+			t.Fatalf("expected %q allowed inside multi-root fence, inWS=%v err=%v", p, inWS, rerr)
+		}
+	}
+
+	// Completely external path is out-of-workspace.
+	if _, inWS, rerr := fence.Resolve(filepath.Join(outside, "x.txt")); rerr != nil || inWS {
+		t.Fatalf("expected outside path out-of-workspace, inWS=%v err=%v", inWS, rerr)
+	}
+
+	// Direct denied paths fail with ErrPathDenied and never report inWorkspace=true.
+	for _, p := range []string{wsRuntime, wsState, idKey, ".taskflow/runtime/token"} {
+		if _, inWS, rerr := fence.Resolve(p); !errors.Is(rerr, ErrPathDenied) || inWS {
+			t.Fatalf("expected ErrPathDenied for %q, got inWS=%v err=%v", p, inWS, rerr)
+		}
+		if !fence.IsDenied(p) {
+			t.Fatalf("expected IsDenied(%q) == true", p)
+		}
+	}
+
+	// Symlink escape and dangling symlink escape into denied runtime/ssh/id_ed25519.
+	linkToKey := filepath.Join(ws, "key_link")
+	if err := os.Symlink(idKey, linkToKey); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink creation requires elevated privilege on Windows: %v", err)
+		}
+		t.Fatal(err)
+	}
+	if _, inWS, rerr := fence.Resolve(linkToKey); !errors.Is(rerr, ErrPathDenied) || inWS {
+		t.Fatalf("expected symlink to denied key blocked, got inWS=%v err=%v", inWS, rerr)
+	}
+	if !fence.IsDenied(linkToKey) {
+		t.Fatalf("expected IsDenied on symlink to denied key == true")
+	}
+
+	danglingTarget := filepath.Join(runtimeSSH, "future_key")
+	danglingLink := filepath.Join(ws, "dangling_key_link")
+	if err := os.Symlink(danglingTarget, danglingLink); err != nil {
+		t.Fatal(err)
+	}
+	if _, inWS, rerr := fence.Resolve(danglingLink); !errors.Is(rerr, ErrPathDenied) || inWS {
+		t.Fatalf("expected dangling symlink to denied runtime path blocked, got inWS=%v err=%v", inWS, rerr)
+	}
+	if !fence.IsDenied(danglingLink) {
+		t.Fatalf("expected IsDenied on dangling symlink to denied path == true")
 	}
 }

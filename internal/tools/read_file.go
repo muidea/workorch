@@ -73,6 +73,9 @@ func (t *ReadFileTool) Execute(ctx context.Context, args json.RawMessage) (ToolR
 	if err != nil {
 		return errorResult("%v", err), nil
 	}
+	if t.fence.IsDenied(abs) {
+		return errorResult("%v", fmt.Errorf("%w: %s", permission.ErrPathDenied, a.Path)), nil
+	}
 
 	var data []byte
 	if t.delegate != nil {

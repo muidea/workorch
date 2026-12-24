@@ -34,18 +34,19 @@ func formatVersionString() string {
 }
 
 type cliFlags struct {
-	prompt     string
-	acpMode    bool
-	cwd        string
-	configPath string
-	provider   string
-	baseURL    string
-	model      string
-	permMode   string
-	planMode   bool
-	resume     string
-	maxLoops   int
-	showVer    bool
+	prompt       string
+	acpMode      bool
+	cwd          string
+	configPath   string
+	provider     string
+	baseURL      string
+	model        string
+	permMode     string
+	planMode     bool
+	resume       string
+	maxLoops     int
+	noCheckpoint bool
+	showVer      bool
 }
 
 func main() {
@@ -84,13 +85,14 @@ func newRootCmd() *cobra.Command {
 				mode = "plan"
 			}
 			cfg, err := config.Load(cwd, config.Overrides{
-				ConfigPath:     f.configPath,
-				Provider:       f.provider,
-				BaseURL:        f.baseURL,
-				Model:          f.model,
-				PermissionMode: f.permMode,
-				Mode:           mode,
-				MaxLoopCount:   f.maxLoops,
+				ConfigPath:           f.configPath,
+				Provider:             f.provider,
+				BaseURL:              f.baseURL,
+				Model:                f.model,
+				PermissionMode:       f.permMode,
+				Mode:                 mode,
+				MaxLoopCount:         f.maxLoops,
+				DisableGitCheckpoint: f.noCheckpoint,
 			})
 			if err != nil {
 				return err
@@ -119,6 +121,7 @@ func newRootCmd() *cobra.Command {
 	cmd.Flags().StringVar(&f.resume, "resume", "", "Resume a session ID (or 'latest')")
 	cmd.Flags().Lookup("resume").NoOptDefVal = "latest"
 	cmd.Flags().IntVar(&f.maxLoops, "max-loops", 0, "Maximum ReAct loop steps per turn (default 40)")
+	cmd.Flags().BoolVar(&f.noCheckpoint, "no-checkpoint", false, "Disable built-in git write-tree checkpointing")
 	cmd.Flags().BoolVar(&f.showVer, "version", false, "Print version and exit")
 	cmd.AddCommand(newDoctorCmd(&f))
 	cmd.AddCommand(newSessionsCmd(&f))

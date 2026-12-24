@@ -150,3 +150,55 @@ func TestDiscoverRulesDeduplicatesSymlinkAndSkills(t *testing.T) {
 		t.Fatalf("unexpected skills: %+v", skills)
 	}
 }
+
+func TestLoadV217EnvVarsAndPrecedence(t *testing.T) {
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	cwd := filepath.Join(tmp, "repo")
+	dataDir := filepath.Join(tmp, "data")
+	tmpDir := filepath.Join(tmp, "tmp")
+	denied1 := filepath.Join(cwd, ".taskflow", "runtime")
+	denied2 := filepath.Join(tmpDir, "runtime")
+	for _, d := range []string{home, cwd, dataDir, tmpDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Setenv("WORKORCH_HOME", home)
+	// Set WORKORCH_API_KEY concurrently to verify later env vars are not skipped by early return.
+	t.Setenv("WORKORCH_API_KEY", "secret-token")
+	t.Setenv("WORKORCH_MODE", "plan")
+	t.Setenv("WORKORCH_PERMISSION_MODE", "read_only")
+	t.Setenv("WORKORCH_MAX_LOOPS", "120")
+	t.Setenv("WORKORCH_ALLOWED_ROOTS", dataDir+string(os.PathListSeparator)+tmpDir+string(os.PathListSeparator)+dataDir)
+	t.Setenv("WORKORCH_DENIED_PATHS", denied1+string(os.PathListSeparator)+denied2)
+	t.Setenv("WORKORCH_DISABLE_GIT_CHECKPOINT", "1")
+	t.Setenv("WORKORCH_MODELS", "gpt-4.1, o3, gpt-4.1, claude-sonnet-4")
+
+	cfg, err := Load(cwd, Overrides{})
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if cfg.DefaultMode != "plan" || cfg.PermissionMode != "read_only" || cfg.MaxLoopCount != 120 {
+		t.Fatalf("unexpected mode/perm/loops: %+v", cfg)
+	}
+	if !cfg.DisableGitCheckpoint {
+		t.Fatalf("expected DisableGitCheckpoint=true")
+	}
+	if len(cfg.AllowedRoots) != 2 || cfg.AllowedRoots[0] != dataDir || cfg.AllowedRoots[1] != tmpDir {
+		t.Fatalf("unexpected AllowedRoots: %v", cfg.AllowedRoots)
+	}
+	if len(cfg.DeniedPaths) != 2 || cfg.DeniedPaths[0] != denied1 || cfg.DeniedPaths[1] != denied2 {
+		t.Fatalf("unexpected DeniedPaths: %v", cfg.DeniedPaths)
+	}
+	wantModels := []string{"gpt-4.1", "o3", "claude-sonnet-4"}
+	if len(cfg.Provider.Models) != len(wantModels) {
+		t.Fatalf("expected Models=%v, got %v", wantModels, cfg.Provider.Models)
+	}
+	for i, w := range wantModels {
+		if cfg.Provider.Models[i] != w {
+			t.Fatalf("expected Models[%d]=%q, got %q", i, w, cfg.Provider.Models[i])
+		}
+	}
+}

@@ -115,6 +115,8 @@ func (s *Server) HandleRequest(ctx context.Context, method string, params json.R
 		return s.handleSessionSetConfigOption(params)
 	case "session/prompt":
 		return s.handleSessionPrompt(ctx, params)
+	case "_session/steering":
+		return s.handleSessionSteering(params)
 	default:
 		return nil, &RPCError{Code: ErrCodeMethodNotFound, Message: "unknown method: " + method}
 	}
@@ -170,9 +172,66 @@ func (s *Server) handleInitialize(params json.RawMessage) (any, *RPCError) {
 				Resume: &struct{}{},
 				Close:  &struct{}{},
 			},
+			Meta: map[string]any{
+				"steering": map[string]any{"supported": true},
+			},
 		},
 		AuthMethods: []AuthMethod{},
 	}, nil
+}
+
+func extractAdditionalRoots(meta map[string]any) ([]string, error) {
+	if len(meta) == 0 {
+		return nil, nil
+	}
+	raw, ok := meta["additionalRoots"]
+	if !ok || raw == nil {
+		return nil, nil
+	}
+	items, ok := raw.([]any)
+	if !ok {
+		return nil, fmt.Errorf("_meta.additionalRoots must be an array of absolute path strings")
+	}
+	roots := make([]string, 0, len(items))
+	for _, it := range items {
+		str, ok := it.(string)
+		if !ok {
+			return nil, fmt.Errorf("_meta.additionalRoots entries must be strings")
+		}
+		str = strings.TrimSpace(str)
+		if str == "" || !filepath.IsAbs(str) {
+			return nil, fmt.Errorf("_meta.additionalRoots entry must be an absolute path: %q", str)
+		}
+		roots = append(roots, str)
+	}
+	return roots, nil
+}
+
+func mergeUniqueStrings(base, extra []string) []string {
+	out := make([]string, 0, len(base)+len(extra))
+	seen := make(map[string]struct{}, len(base)+len(extra))
+	for _, list := range [][]string{base, extra} {
+		for _, v := range list {
+			v = strings.TrimSpace(v)
+			if v == "" {
+				continue
+			}
+			if _, ok := seen[v]; ok {
+				continue
+			}
+			seen[v] = struct{}{}
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func (s *Server) isReadOnlyLocked() bool {
+	return permission.Mode(s.cfg.Config.PermissionMode) == permission.ModeReadOnly
+}
+
+func (s *Server) isPlanModeLocked() bool {
+	return s.isReadOnlyLocked() && s.cfg.Config.DefaultMode == "plan"
 }
 
 func (s *Server) buildSession(
@@ -182,8 +241,10 @@ func (s *Server) buildSession(
 	sess *session.Session,
 	initialState *session.ReplayedState,
 	mcpServers []MCPServerParam,
+	additionalRoots []string,
 ) (*acpSession, error) {
-	fence, err := permission.NewPathFence(cwd)
+	allowedRoots := mergeUniqueStrings(s.cfg.Config.AllowedRoots, additionalRoots)
+	fence, err := permission.NewPathFenceWithPolicy(cwd, allowedRoots, s.cfg.Config.DeniedPaths)
 	if err != nil {
 		return nil, err
 	}
@@ -205,10 +266,19 @@ func (s *Server) buildSession(
 		sess: sess,
 	}
 
-	gate := permission.NewGate(permMode, NewACPApprover(s.transport, sess.ID, as.cancelActiveTurn))
+	var approver permission.Approver
+	if permMode == permission.ModeReadOnly {
+		approver = permission.DenyApprover{Reason: "permission mode is read_only: write operations are disabled"}
+	} else {
+		approver = NewACPApprover(s.transport, sess.ID, as.cancelActiveTurn)
+	}
+	gate := permission.NewGate(permMode, approver)
+	isReadOnly := func() bool {
+		return gate.Mode() == permission.ModeReadOnly
+	}
 	sink := NewACPEventSink(s.transport, sess.ID)
-	fsDel := NewClientFSDelegate(s.transport, sess.ID, caps)
-	termDel := NewClientTerminalDelegate(s.transport, sess.ID, caps)
+	fsDel := NewClientFSDelegate(s.transport, sess.ID, caps, isReadOnly)
+	termDel := NewClientTerminalDelegate(s.transport, sess.ID, caps, isReadOnly)
 
 	rules := config.DiscoverRules(fence.Root())
 	skills := config.DiscoverSkills(fence.Root())
@@ -257,6 +327,11 @@ func (s *Server) buildSession(
 		model = initialState.Meta.Model
 	}
 
+	var checkpointer session.Checkpointer
+	if !s.cfg.Config.DisableGitCheckpoint {
+		checkpointer = session.NewGitCheckpointManager(fence.Root())
+	}
+
 	eng = agent.NewEngine(agent.Options{
 		CWD:          fence.Root(),
 		Model:        model,
@@ -269,7 +344,7 @@ func (s *Server) buildSession(
 		Gate:         gate,
 		Session:      sess,
 		InitialState: initialState,
-		Checkpointer: session.NewGitCheckpointManager(fence.Root()),
+		Checkpointer: checkpointer,
 		Sink:         sink,
 		Reasoning:    s.cfg.Config.Provider.ReasoningEffort,
 	})
@@ -287,6 +362,10 @@ func (s *Server) handleSessionNew(ctx context.Context, params json.RawMessage) (
 	if !filepath.IsAbs(p.CWD) {
 		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "cwd must be an absolute path"}
 	}
+	additionalRoots, rerr := extractAdditionalRoots(p.Meta)
+	if rerr != nil {
+		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: rerr.Error()}
+	}
 	mode := s.cfg.Config.DefaultMode
 	if mode != "plan" {
 		mode = "build"
@@ -297,7 +376,7 @@ func (s *Server) handleSessionNew(ctx context.Context, params json.RawMessage) (
 		Provider: s.cfg.Config.Provider.Name,
 		Mode:     mode,
 	})
-	as, err := s.buildSession(ctx, p.CWD, mode, sess, nil, p.MCPServers)
+	as, err := s.buildSession(ctx, p.CWD, mode, sess, nil, p.MCPServers, additionalRoots)
 	if err != nil {
 		_ = sess.Close()
 		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
@@ -322,11 +401,19 @@ func (s *Server) handleSessionLoad(ctx context.Context, params json.RawMessage, 
 	if p.CWD != "" && !filepath.IsAbs(p.CWD) {
 		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "cwd must be an absolute path"}
 	}
+	additionalRoots, rerr := extractAdditionalRoots(p.Meta)
+	if rerr != nil {
+		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: rerr.Error()}
+	}
 	sess, state, err := s.cfg.SessionStore.Open(p.CWD, p.SessionID)
 	if err != nil {
 		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
 	}
-	as, err := s.buildSession(ctx, sess.CWD, state.Meta.Mode, sess, state, p.MCPServers)
+	mode := state.Meta.Mode
+	if s.isPlanModeLocked() {
+		mode = "plan"
+	}
+	as, err := s.buildSession(ctx, sess.CWD, mode, sess, state, p.MCPServers, additionalRoots)
 	if err != nil {
 		_ = sess.Close()
 		return nil, &RPCError{Code: ErrCodeInternalError, Message: err.Error()}
@@ -527,6 +614,9 @@ func (s *Server) handleSessionSetMode(params json.RawMessage) (any, *RPCError) {
 	if p.ModeID != "build" && p.ModeID != "plan" {
 		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "modeId must be 'build' or 'plan'"}
 	}
+	if s.isPlanModeLocked() && p.ModeID != "plan" {
+		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "mode is locked to plan by read_only server policy"}
+	}
 	as.engine.SetMode(p.ModeID)
 	s.emitCurrentModeUpdate(as.id, p.ModeID)
 	s.emitConfigOptionUpdate(as)
@@ -549,11 +639,17 @@ func (s *Server) handleSessionSetConfigOption(params json.RawMessage) (any, *RPC
 		if p.Value != "build" && p.Value != "plan" {
 			return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "mode must be 'build' or 'plan'"}
 		}
+		if s.isPlanModeLocked() && p.Value != "plan" {
+			return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "mode is locked to plan by read_only server policy"}
+		}
 		as.engine.SetMode(p.Value)
 		s.emitCurrentModeUpdate(as.id, p.Value)
 	case "permission_mode":
 		switch permission.Mode(p.Value) {
 		case permission.ModeReadOnly, permission.ModeAsk, permission.ModeFullAuto:
+			if s.isReadOnlyLocked() && permission.Mode(p.Value) != permission.ModeReadOnly {
+				return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "permission_mode is locked to read_only by server policy"}
+			}
 			as.engine.SetPermissionMode(permission.Mode(p.Value))
 		default:
 			return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "invalid permission_mode"}
@@ -769,6 +865,39 @@ func (s *Server) handleSessionPrompt(ctx context.Context, params json.RawMessage
 	return SessionPromptResult{StopReason: mapACPStopReason(res.StopReason)}, nil
 }
 
+func (s *Server) handleSessionSteering(params json.RawMessage) (any, *RPCError) {
+	var p SessionPromptParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+	}
+	s.mu.Lock()
+	as := s.sessions[p.SessionID]
+	s.mu.Unlock()
+	if as == nil {
+		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "unknown sessionId"}
+	}
+	as.turnMu.Lock()
+	active := as.cancelTurn != nil
+	as.turnMu.Unlock()
+	if !active {
+		return nil, &RPCError{Code: ErrCodeInvalidRequest, Message: "no active prompt turn"}
+	}
+	promptText := strings.TrimSpace(extractPromptText(p.Prompt))
+	if promptText == "" {
+		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "prompt must contain at least one supported content block"}
+	}
+	as.turnMu.Lock()
+	active = as.cancelTurn != nil
+	if active {
+		as.engine.EnqueueInput(promptText)
+	}
+	as.turnMu.Unlock()
+	if !active {
+		return nil, &RPCError{Code: ErrCodeInvalidRequest, Message: "no active prompt turn"}
+	}
+	return map[string]any{"accepted": true}, nil
+}
+
 func (s *Server) emitAgentText(sessionID, text string) error {
 	return s.transport.Notify("session/update", SessionUpdateParams{
 		SessionID: sessionID,
@@ -792,6 +921,9 @@ func (s *Server) tryHandleSlashCommand(ctx context.Context, as *acpSession, trim
 		}
 		return "Compacted context:\n" + summary, true, nil
 	case "/undo":
+		if as.engine.PermissionMode() == permission.ModeReadOnly || as.engine.Mode() == "plan" {
+			return "", true, fmt.Errorf("undo is disabled in read-only / plan mode")
+		}
 		hash, err := as.engine.Undo(ctx)
 		if err != nil {
 			return "", true, err
@@ -876,12 +1008,13 @@ func (s *Server) sessionConfigOptions(as *acpSession) []ConfigOption {
 
 	curModel := as.engine.Model()
 	defaultModel := s.cfg.Config.Provider.Model
-	modelOpts := make([]ConfigOptionValue, 0, 2)
-	if curModel != "" {
-		modelOpts = append(modelOpts, ConfigOptionValue{Value: curModel, Name: curModel})
-	}
-	if defaultModel != "" && defaultModel != curModel {
-		modelOpts = append(modelOpts, ConfigOptionValue{Value: defaultModel, Name: defaultModel})
+	modelList := mergeUniqueStrings(
+		[]string{curModel, defaultModel},
+		s.cfg.Config.Provider.Models,
+	)
+	modelOpts := make([]ConfigOptionValue, 0, len(modelList))
+	for _, m := range modelList {
+		modelOpts = append(modelOpts, ConfigOptionValue{Value: m, Name: m})
 	}
 
 	return []ConfigOption{
