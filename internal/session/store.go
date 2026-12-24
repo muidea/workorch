@@ -116,6 +116,28 @@ func (s *Session) UpdatePendingMeta(fn func(*MetaPayload)) {
 	s.meta.CWD = s.CWD
 }
 
+// SetTitle updates the session title in memory and appends a RecordMeta entry
+// when the session has already been persisted to disk.
+func (s *Session) SetTitle(title string) error {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return nil
+	}
+	s.mu.Lock()
+	if s.closed || s.meta.Title == title {
+		s.mu.Unlock()
+		return nil
+	}
+	s.meta.Title = title
+	metaCopy := s.meta
+	persisted := s.persisted
+	s.mu.Unlock()
+	if persisted {
+		return s.Append(RecordMeta, metaCopy)
+	}
+	return nil
+}
+
 // Create initializes a new session file (0600 under 0700 dir) and writes the initial meta record.
 func (s *Store) Create(meta MetaPayload) (*Session, error) {
 	if strings.TrimSpace(meta.SessionID) == "" {
@@ -388,6 +410,7 @@ func readAndReplay(path string) (*ReplayedState, int64, error) {
 				state.Trace.InputTokens += tr.InputTokens
 				state.Trace.CachedInputTokens += tr.CachedInputTokens
 				state.Trace.OutputTokens += tr.OutputTokens
+				state.Trace.ReasoningTokens += tr.ReasoningTokens
 				state.Trace.TotalDurationMs += tr.DurationMs
 				state.Trace.ToolCalls += tr.ToolCalls
 			}

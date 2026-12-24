@@ -19,7 +19,7 @@ var slashCommands = []slashCommandDef{
 	{Name: "/build", Desc: "Switch to BUILD mode"},
 	{Name: "/perm", Args: "[read_only|ask|full_auto|reset]", Desc: "Adjust permission policy or grants"},
 	{Name: "/model", Args: "[id]", Desc: "View or switch active model"},
-	{Name: "/effort", Args: "[low|medium|high|off]", Desc: "View or set reasoning effort"},
+	{Name: "/effort", Args: "[none|low|medium|high|max|off]", Desc: "View or set reasoning effort"},
 	{Name: "/compact", Desc: "Summarize earlier conversation"},
 	{Name: "/undo", Desc: "Restore latest git checkpoint"},
 	{Name: "/diff", Desc: "Show current git diff summary"},
@@ -80,9 +80,11 @@ var reasoningArgOptions = []struct {
 	name string
 	desc string
 }{
+	{name: "none", desc: "Disable thinking mode explicitly"},
 	{name: "low", desc: "Faster responses, lower thinking budget"},
 	{name: "medium", desc: "Balanced reasoning effort"},
 	{name: "high", desc: "Deep reasoning for complex tasks"},
+	{name: "max", desc: "Maximum reasoning depth"},
 	{name: "off", desc: "Clear explicit reasoning effort override"},
 }
 

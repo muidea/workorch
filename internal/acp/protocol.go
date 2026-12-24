@@ -249,6 +249,8 @@ type PromptContentBlock struct {
 	Type        string            `json:"type"`
 	Text        string            `json:"text,omitempty"`
 	URI         string            `json:"uri,omitempty"`
+	Data        string            `json:"data,omitempty"`
+	Detail      string            `json:"detail,omitempty"`
 	Name        string            `json:"name,omitempty"`
 	Title       string            `json:"title,omitempty"`
 	Description string            `json:"description,omitempty"`

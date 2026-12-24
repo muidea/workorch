@@ -84,7 +84,39 @@ func (p *GeminiProvider) buildPayload(req ChatRequest) ([]byte, string, error) {
 	for _, m := range req.Messages {
 		switch m.Role {
 		case RoleUser:
-			appendUserParts([]map[string]any{{"text": m.PlainText()}})
+			var parts []map[string]any
+			for _, b := range m.Content {
+				switch b.Type {
+				case "text":
+					if b.Text != "" {
+						parts = append(parts, map[string]any{"text": b.Text})
+					}
+				case "image":
+					if mime, data, ok := b.Base64Parts(); ok {
+						parts = append(parts, map[string]any{
+							"inlineData": map[string]any{
+								"mimeType": mime,
+								"data":     data,
+							},
+						})
+					} else if u := strings.TrimSpace(b.ImageURL); u != "" {
+						mime := strings.TrimSpace(b.MIMEType)
+						if mime == "" {
+							mime = "image/png"
+						}
+						parts = append(parts, map[string]any{
+							"fileData": map[string]any{
+								"mimeType": mime,
+								"fileUri":  u,
+							},
+						})
+					}
+				}
+			}
+			if len(parts) == 0 {
+				parts = append(parts, map[string]any{"text": m.PlainText()})
+			}
+			appendUserParts(parts)
 		case RoleAssistant:
 			var parts []map[string]any
 			for _, b := range m.Content {

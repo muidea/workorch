@@ -106,7 +106,7 @@ func (ct *chunkTracker) callback() func(StreamChunk) error {
 		return nil
 	}
 	return func(c StreamChunk) error {
-		if c.TextDelta != "" || c.ToolCallDelta != nil {
+		if c.TextDelta != "" || c.RefusalDelta != "" || c.ToolCallDelta != nil {
 			ct.emittedVisible = true
 		}
 		if c.ThinkingDelta != "" {
@@ -117,7 +117,7 @@ func (ct *chunkTracker) callback() func(StreamChunk) error {
 					return err
 				}
 			}
-		} else if ct.needThinkReset && c.TextDelta != "" {
+		} else if ct.needThinkReset && (c.TextDelta != "" || c.RefusalDelta != "") {
 			ct.needThinkReset = false
 			if err := ct.onChunk(StreamChunk{ResetThinking: true}); err != nil {
 				return err

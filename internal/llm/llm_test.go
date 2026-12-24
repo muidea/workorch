@@ -521,3 +521,306 @@ func TestGeminiMergesAdjacentUserTurns(t *testing.T) {
 		t.Fatalf("expected merged user content with 2 parts, got %+v", last)
 	}
 }
+
+func TestDeepSeekThinkingEffortUserIDAndBetaEndpoint(t *testing.T) {
+	p := NewOpenAIChatProvider("deepseek", "https://api.deepseek.com/beta", "k", "deepseek-flash", 128000, 8192, 5*time.Second)
+	if got := p.endpoint(); got != "https://api.deepseek.com/beta/chat/completions" {
+		t.Fatalf("expected /beta/chat/completions, got %q", got)
+	}
+	p.SetChatOptions(OpenAIChatOptions{
+		StrictTools: true,
+		WebSearch:   true,
+		ReadURL:     true,
+		SafetyCheck: "high",
+		AutoTitle:   true,
+	})
+
+	// Turn 1 with reasoning_effort=none disables thinking and requests title.
+	origParams := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"path":       map[string]any{"type": "string"},
+			"start_line": map[string]any{"type": "integer"},
+		},
+		"required": []string{"path"},
+	}
+	raw, _, err := p.buildPayload(ChatRequest{
+		Messages:        []Message{TextMessage(RoleUser, "hello")},
+		Tools:           []ToolSpec{{Name: "read_file", Description: "read", Parameters: origParams}},
+		ReasoningEffort: "none",
+		PromptCacheKey:  "workorch:user/id!@#",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatal(err)
+	}
+	thinking, _ := body["thinking"].(map[string]any)
+	if thinking["type"] != "disabled" || body["reasoning_effort"] != "none" {
+		t.Fatalf("expected thinking.type=disabled and reasoning_effort=none, got thinking=%v effort=%v", thinking, body["reasoning_effort"])
+	}
+	if _, hasPK := body["prompt_cache_key"]; hasPK {
+		t.Fatalf("expected prompt_cache_key omitted for DeepSeek, got %v", body["prompt_cache_key"])
+	}
+	if uid, _ := body["user_id"].(string); uid != "workorch_user_id___" {
+		t.Fatalf("expected sanitized user_id, got %q", uid)
+	}
+	if sc, _ := body["safety_check"].(map[string]any); sc["level"] != "high" {
+		t.Fatalf("expected safety_check.level=high, got %v", sc)
+	}
+	if ti, _ := body["title"].(map[string]any); ti["enabled"] != true {
+		t.Fatalf("expected title.enabled=true on first turn, got %v", ti)
+	}
+	toolsList, _ := body["tools"].([]any)
+	if len(toolsList) != 3 {
+		t.Fatalf("expected 3 tools (function + web_search + read_url), got %v", toolsList)
+	}
+	fn := toolsList[0].(map[string]any)["function"].(map[string]any)
+	if fn["strict"] != true {
+		t.Fatalf("expected strict=true on function tool, got %v", fn)
+	}
+	normParams := fn["parameters"].(map[string]any)
+	if normParams["additionalProperties"] != false {
+		t.Fatalf("expected additionalProperties=false on strict schema, got %v", normParams)
+	}
+	normReq := normParams["required"].([]any)
+	if len(normReq) != 2 || normReq[0] != "path" || normReq[1] != "start_line" {
+		t.Fatalf("expected sorted strict required=[path, start_line], got %v", normReq)
+	}
+	startLineType := normParams["properties"].(map[string]any)["start_line"].(map[string]any)["type"].([]any)
+	if len(startLineType) != 2 || startLineType[0] != "integer" || startLineType[1] != "null" {
+		t.Fatalf("expected optional start_line nullable type [integer, null], got %v", startLineType)
+	}
+	// Original caller schema map must not be mutated.
+	if _, hasAP := origParams["additionalProperties"]; hasAP {
+		t.Fatalf("normalizeStrictSchema mutated caller's original Parameters map")
+	}
+	if origType, ok := origParams["properties"].(map[string]any)["start_line"].(map[string]any)["type"].(string); !ok || origType != "integer" {
+		t.Fatalf("normalizeStrictSchema mutated original start_line.type: %#v", origParams["properties"])
+	}
+	if toolsList[1].(map[string]any)["type"] != "deepseek_web_search" || toolsList[2].(map[string]any)["type"] != "deepseek_read_url" {
+		t.Fatalf("expected deepseek_web_search and deepseek_read_url tools, got %v", toolsList)
+	}
+
+	// Non-DeepSeek OpenAI provider must NOT emit user_id even when UserID is set.
+	oai := NewOpenAIChatProvider("openai", "https://api.openai.com/v1", "k", "gpt-4o", 128000, 8192, 5*time.Second)
+	oai.SetChatOptions(OpenAIChatOptions{UserID: "tenant_42"})
+	rawOAI, _, err := oai.buildPayload(ChatRequest{
+		Messages:       []Message{TextMessage(RoleUser, "hi")},
+		PromptCacheKey: "pk-1",
+		UserID:         "req-user",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var oaiBody map[string]any
+	if err := json.Unmarshal(rawOAI, &oaiBody); err != nil {
+		t.Fatal(err)
+	}
+	if _, hasUID := oaiBody["user_id"]; hasUID {
+		t.Fatalf("expected user_id omitted on non-DeepSeek OpenAI endpoint, got %v", oaiBody["user_id"])
+	}
+	if oaiBody["prompt_cache_key"] != "pk-1" {
+		t.Fatalf("expected prompt_cache_key preserved on OpenAI endpoint, got %v", oaiBody["prompt_cache_key"])
+	}
+
+	// Turn 2 with reasoning_effort=max enables thinking and does not auto-request title.
+	raw2, _, err := p.buildPayload(ChatRequest{
+		Messages: []Message{
+			TextMessage(RoleUser, "q1"),
+			{Role: RoleAssistant, Content: []ContentBlock{{Type: "tool_use", ToolCallID: "c1", ToolName: "read_file", Arguments: `{}`}}},
+		},
+		ReasoningEffort: "max",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body2 map[string]any
+	if err := json.Unmarshal(raw2, &body2); err != nil {
+		t.Fatal(err)
+	}
+	thinking2, _ := body2["thinking"].(map[string]any)
+	if thinking2["type"] != "enabled" || body2["reasoning_effort"] != "max" {
+		t.Fatalf("expected thinking.type=enabled and reasoning_effort=max, got thinking=%v effort=%v", thinking2, body2["reasoning_effort"])
+	}
+	if _, hasTitle := body2["title"]; hasTitle {
+		t.Fatalf("expected title omitted on turn > 1")
+	}
+	asstMsg := body2["messages"].([]any)[1].(map[string]any)
+	if contentVal, exists := asstMsg["content"]; !exists || contentVal != "" {
+		t.Fatalf("expected assistant content=\"\" present even for tool-only message, got exists=%v val=%v", exists, contentVal)
+	}
+}
+
+func TestDeepSeekFinishReasonRetryAndRefusal(t *testing.T) {
+	// 1. insufficient_system_resource before visible output retries cleanly and parses reasoning_tokens + server_tool_use.
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := attempts.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if n == 1 {
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"think\"},\"finish_reason\":\"insufficient_system_resource\"}]}\n\n")
+			fmt.Fprint(w, "data: [DONE]\n\n")
+			return
+		}
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"recovered\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":30,\"prompt_cache_hit_tokens\":80,\"completion_tokens_details\":{\"reasoning_tokens\":12},\"server_tool_use\":{\"tool_search\":2,\"tool_fetch\":1,\"tool_image_search\":3}}}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	p := NewOpenAIChatProvider("deepseek", srv.URL, "k", "deepseek-flash", 128000, 1024, 5*time.Second)
+	p.retry = RetryPolicy{Backoffs: []time.Duration{time.Millisecond}, Budget: time.Second}
+	msg, usage, err := p.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "hi")}}, nil)
+	if err != nil {
+		t.Fatalf("expected retry success, got %v", err)
+	}
+	if attempts.Load() != 2 || msg.PlainText() != "recovered" {
+		t.Fatalf("unexpected retry outcome: attempts=%d text=%q", attempts.Load(), msg.PlainText())
+	}
+	if usage.ReasoningTokens != 12 || usage.ServerToolSearch != 2 || usage.ServerToolFetch != 1 || usage.ServerToolImageSearch != 3 {
+		t.Fatalf("unexpected DeepSeek usage details: %+v", usage)
+	}
+
+	// 2. aborted after visible output must return an error instead of silent end_turn.
+	srvAbort := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"aborted\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srvAbort.Close()
+	pAbort := NewOpenAIChatProvider("deepseek", srvAbort.URL, "k", "deepseek-flash", 128000, 1024, 5*time.Second)
+	pAbort.retry = RetryPolicy{Backoffs: []time.Duration{time.Millisecond}, Budget: time.Second}
+	if _, _, err := pAbort.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "hi")}}, func(StreamChunk) error { return nil }); err == nil {
+		t.Fatalf("expected error on finish_reason=aborted after visible output")
+	}
+
+	// 3. content_filter / delta.refusal maps to stopReason="refusal".
+	srvRefusal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"refusal\":\"image blocked by safety\"},\"finish_reason\":\"content_filter\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srvRefusal.Close()
+	pRefusal := NewOpenAIChatProvider("deepseek", srvRefusal.URL, "k", "deepseek-flash", 128000, 1024, 5*time.Second)
+	var stop string
+	refMsg, _, err := pRefusal.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "hi")}}, func(c StreamChunk) error {
+		if c.StopReason != "" {
+			stop = c.StopReason
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("unexpected refusal error: %v", err)
+	}
+	if stop != "refusal" || refMsg.Refusal != "image blocked by safety" || refMsg.PlainText() != "image blocked by safety" {
+		t.Fatalf("unexpected refusal result: stop=%q msg=%+v", stop, refMsg)
+	}
+}
+
+func TestDeepSeekServerToolCallsVerbatimPassback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"server_tool_event\":{\"type\":\"search\",\"query\":\"golang\"}}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"answer\",\"title\":\"Go Search\",\"annotations\":[{\"url\":\"https://go.dev\"}],\"server_tool_calls\":[{\"id\":\"stc_1\",\"type\":\"deepseek_web_search\",\"raw_flag\":123}]},\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	p := NewOpenAIChatProvider("deepseek", srv.URL, "k", "deepseek-flash", 128000, 1024, 5*time.Second)
+	var sawEvent bool
+	var sawTitle string
+	msg, _, err := p.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "search")}}, func(c StreamChunk) error {
+		if len(c.ServerToolEvent) > 0 {
+			sawEvent = true
+		}
+		if c.Title != "" {
+			sawTitle = c.Title
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sawEvent || sawTitle != "Go Search" || msg.Title != "Go Search" || len(msg.Annotations) != 1 || len(msg.ServerToolCalls) != 1 {
+		t.Fatalf("missing server tool fields: sawEvent=%v sawTitle=%q msg=%+v", sawEvent, sawTitle, msg)
+	}
+
+	rawNext, _, err := p.buildPayload(ChatRequest{
+		Messages: []Message{
+			TextMessage(RoleUser, "search"),
+			*msg,
+			TextMessage(RoleUser, "follow up"),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawNext), `"server_tool_calls":[{"id":"stc_1","type":"deepseek_web_search","raw_flag":123}]`) {
+		t.Fatalf("expected verbatim server_tool_calls passback, got %s", string(rawNext))
+	}
+}
+
+func TestMultimodalImageSerializationAcrossProviders(t *testing.T) {
+	imgMsg := Message{
+		Role: RoleUser,
+		Content: []ContentBlock{
+			{Type: "text", Text: "inspect"},
+			{Type: "image", MIMEType: "image/png", ImageData: "AAAA", ImageDetail: "low"},
+			{Type: "file", FileID: "file-api-1", FileData: "data:image/png;base64,BBBB"}, // mutual exclusion: skipped
+			{Type: "file", FileID: "file-api-2"},
+		},
+	}
+	toolImgMsg := Message{
+		Role: RoleTool,
+		Content: []ContentBlock{
+			{Type: "tool_result", ToolCallID: "t1", ToolName: "shot", Text: "captured", MIMEType: "image/jpeg", ImageData: "CCCC"},
+		},
+	}
+
+	// OpenAI Chat
+	cp := NewOpenAIChatProvider("deepseek", "https://api.deepseek.com/v1", "k", "deepseek-flash", 128000, 1024, 5*time.Second)
+	rawChat, _, err := cp.buildPayload(ChatRequest{Messages: []Message{TextMessage(RoleUser, "plain"), imgMsg, toolImgMsg}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chatBody map[string]any
+	if err := json.Unmarshal(rawChat, &chatBody); err != nil {
+		t.Fatal(err)
+	}
+	chatMsgs := chatBody["messages"].([]any)
+	if _, isStr := chatMsgs[0].(map[string]any)["content"].(string); !isStr {
+		t.Fatalf("expected text-only user message serialized as string, got %T", chatMsgs[0].(map[string]any)["content"])
+	}
+	parts := chatMsgs[1].(map[string]any)["content"].([]any)
+	if len(parts) != 3 { // text + image_url + file-api-2 (conflicting file skipped)
+		t.Fatalf("expected 3 content parts (mutual exclusion enforced), got %+v", parts)
+	}
+	toolParts := chatMsgs[2].(map[string]any)["content"].([]any)
+	if len(toolParts) != 2 || toolParts[1].(map[string]any)["type"] != "image_url" {
+		t.Fatalf("expected tool message multimodal content parts, got %+v", toolParts)
+	}
+
+	// OpenAI Responses
+	rp := NewOpenAIResponsesProvider("openai-responses", "https://api.openai.com/v1", "k", "gpt-4o", 128000, 1024, 5*time.Second)
+	rawResp, _, err := rp.buildPayload(ChatRequest{Messages: []Message{imgMsg}})
+	if err != nil || !strings.Contains(string(rawResp), `"type":"input_image"`) || !strings.Contains(string(rawResp), `data:image/png;base64,AAAA`) {
+		t.Fatalf("unexpected responses multimodal payload: err=%v body=%s", err, string(rawResp))
+	}
+
+	// Anthropic
+	ap := NewAnthropicProvider("anthropic", "https://api.anthropic.com", "k", "claude-sonnet-4", 128000, 1024, 5*time.Second)
+	rawAnth, _, err := ap.buildPayload(ChatRequest{Messages: []Message{imgMsg}})
+	if err != nil || !strings.Contains(string(rawAnth), `"type":"base64"`) || !strings.Contains(string(rawAnth), `"media_type":"image/png"`) {
+		t.Fatalf("unexpected anthropic multimodal payload: err=%v body=%s", err, string(rawAnth))
+	}
+
+	// Gemini
+	gp := NewGeminiProvider("gemini", "https://generativelanguage.googleapis.com", "k", "gemini-2.5-pro", 128000, 1024, 5*time.Second)
+	rawGem, _, err := gp.buildPayload(ChatRequest{Messages: []Message{imgMsg}})
+	if err != nil || !strings.Contains(string(rawGem), `"inlineData"`) || !strings.Contains(string(rawGem), `"mimeType":"image/png"`) {
+		t.Fatalf("unexpected gemini multimodal payload: err=%v body=%s", err, string(rawGem))
+	}
+}

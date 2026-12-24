@@ -159,7 +159,7 @@ func (s *Server) handleInitialize(params json.RawMessage) (any, *RPCError) {
 		AgentCapabilities: AgentCapabilities{
 			LoadSession: true,
 			PromptCapabilities: PromptCapabilities{
-				Image:           false,
+				Image:           true,
 				Audio:           false,
 				EmbeddedContext: true,
 			},
@@ -438,13 +438,36 @@ func (s *Server) replaySessionState(sessionID string, state *session.ReplayedSta
 	for _, m := range state.AllMessages {
 		switch m.Role {
 		case llm.RoleUser:
-			_ = s.transport.Notify("session/update", SessionUpdateParams{
-				SessionID: sessionID,
-				Update: map[string]any{
-					"sessionUpdate": "user_message_chunk",
-					"content":       map[string]any{"type": "text", "text": m.PlainText()},
-				},
-			})
+			if txt := m.PlainText(); txt != "" {
+				_ = s.transport.Notify("session/update", SessionUpdateParams{
+					SessionID: sessionID,
+					Update: map[string]any{
+						"sessionUpdate": "user_message_chunk",
+						"content":       map[string]any{"type": "text", "text": txt},
+					},
+				})
+			}
+			for _, b := range m.Content {
+				if b.Type != "image" {
+					continue
+				}
+				content := map[string]any{"type": "image"}
+				if b.MIMEType != "" {
+					content["mimeType"] = b.MIMEType
+				}
+				if b.ImageData != "" {
+					content["data"] = b.ImageData
+				} else if b.ImageURL != "" {
+					content["uri"] = b.ImageURL
+				}
+				_ = s.transport.Notify("session/update", SessionUpdateParams{
+					SessionID: sessionID,
+					Update: map[string]any{
+						"sessionUpdate": "user_message_chunk",
+						"content":       content,
+					},
+				})
+			}
 		case llm.RoleAssistant:
 			for _, b := range m.Content {
 				switch b.Type {
@@ -751,24 +774,50 @@ func buildProviderForName(baseCfg config.ProviderConfig, name, model string) llm
 	return llm.NewProvider(resolveProviderConfig(baseCfg, name, model))
 }
 
-func extractPromptText(blocks []PromptContentBlock) string {
-	var prompt strings.Builder
-	appendPart := func(s string) {
+func extractPromptBlocks(blocks []PromptContentBlock) ([]llm.ContentBlock, string) {
+	var out []llm.ContentBlock
+	var textParts strings.Builder
+	appendText := func(s string) {
 		if s == "" {
 			return
 		}
-		if prompt.Len() > 0 {
-			prompt.WriteByte('\n')
+		if textParts.Len() > 0 {
+			textParts.WriteByte('\n')
 		}
-		prompt.WriteString(s)
+		textParts.WriteString(s)
+		if len(out) > 0 && out[len(out)-1].Type == "text" {
+			out[len(out)-1].Text += "\n" + s
+		} else {
+			out = append(out, llm.ContentBlock{Type: "text", Text: s})
+		}
 	}
 	for _, b := range blocks {
 		switch b.Type {
 		case "", "text":
-			appendPart(b.Text)
+			appendText(b.Text)
+		case "image":
+			if d := strings.TrimSpace(b.Data); d != "" {
+				mime := strings.TrimSpace(b.MIMEType)
+				if mime == "" {
+					mime = "image/png"
+				}
+				out = append(out, llm.ContentBlock{
+					Type:        "image",
+					MIMEType:    mime,
+					ImageData:   d,
+					ImageDetail: strings.TrimSpace(b.Detail),
+				})
+			} else if u := strings.TrimSpace(b.URI); u != "" {
+				out = append(out, llm.ContentBlock{
+					Type:        "image",
+					MIMEType:    strings.TrimSpace(b.MIMEType),
+					ImageURL:    u,
+					ImageDetail: strings.TrimSpace(b.Detail),
+				})
+			}
 		case "resource":
 			if b.Resource != nil && b.Resource.Text != "" {
-				appendPart(fmt.Sprintf("[Resource: %s]\n%s", b.Resource.URI, b.Resource.Text))
+				appendText(fmt.Sprintf("[Resource: %s]\n%s", b.Resource.URI, b.Resource.Text))
 			}
 		case "resource_link":
 			if b.URI == "" {
@@ -785,10 +834,15 @@ func extractPromptText(blocks []PromptContentBlock) string {
 			if b.Description != "" {
 				line += " - " + b.Description
 			}
-			appendPart(line)
+			appendText(line)
 		}
 	}
-	return prompt.String()
+	return out, textParts.String()
+}
+
+func extractPromptText(blocks []PromptContentBlock) string {
+	_, txt := extractPromptBlocks(blocks)
+	return txt
 }
 
 func mapACPStopReason(reason string) string {
@@ -820,9 +874,16 @@ func (s *Server) handleSessionPrompt(ctx context.Context, params json.RawMessage
 		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "unknown sessionId"}
 	}
 
-	promptText := extractPromptText(p.Prompt)
+	contentBlocks, promptText := extractPromptBlocks(p.Prompt)
 	trimmed := strings.TrimSpace(promptText)
-	if trimmed == "" {
+	hasImage := false
+	for _, b := range contentBlocks {
+		if b.Type == "image" {
+			hasImage = true
+			break
+		}
+	}
+	if len(contentBlocks) == 0 || (!hasImage && trimmed == "") {
 		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "prompt must contain at least one supported content block"}
 	}
 
@@ -843,19 +904,21 @@ func (s *Server) handleSessionPrompt(ctx context.Context, params json.RawMessage
 		cancel()
 	}()
 
-	if out, handled, err := s.tryHandleSlashCommand(turnCtx, as, trimmed); handled {
-		if err != nil {
-			if turnCtx.Err() != nil {
-				return SessionPromptResult{StopReason: "cancelled"}, nil
+	if !hasImage && trimmed != "" {
+		if out, handled, err := s.tryHandleSlashCommand(turnCtx, as, trimmed); handled {
+			if err != nil {
+				if turnCtx.Err() != nil {
+					return SessionPromptResult{StopReason: "cancelled"}, nil
+				}
+				_ = s.emitAgentText(as.id, "Error: "+err.Error())
+			} else if out != "" {
+				_ = s.emitAgentText(as.id, out)
 			}
-			_ = s.emitAgentText(as.id, "Error: "+err.Error())
-		} else if out != "" {
-			_ = s.emitAgentText(as.id, out)
+			return SessionPromptResult{StopReason: "end_turn"}, nil
 		}
-		return SessionPromptResult{StopReason: "end_turn"}, nil
 	}
 
-	res, err := as.engine.RunTurn(turnCtx, promptText)
+	res, err := as.engine.RunTurnBlocks(turnCtx, contentBlocks)
 	if err != nil {
 		if res.StopReason == "cancelled" || turnCtx.Err() != nil {
 			return SessionPromptResult{StopReason: "cancelled"}, nil
@@ -1048,9 +1111,11 @@ func (s *Server) sessionConfigOptions(as *acpSession) []ConfigOption {
 			CurrentValue: effort,
 			Options: []ConfigOptionValue{
 				{Value: "default", Name: "Default"},
+				{Value: "none", Name: "None (Disable thinking)"},
 				{Value: "low", Name: "Low"},
 				{Value: "medium", Name: "Medium"},
 				{Value: "high", Name: "High"},
+				{Value: "max", Name: "Max"},
 			},
 		},
 		{

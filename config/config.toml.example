@@ -2,24 +2,39 @@
 # Precedence: CLI flags > environment variables > --config > ~/.workorch/config.toml > defaults
 #
 # Supported environment variables:
-#   WORKORCH_PROVIDER, WORKORCH_BASE_URL, WORKORCH_API_KEY, WORKORCH_MODEL
-#   WORKORCH_PERMISSION_MODE, WORKORCH_REASONING_EFFORT, WORKORCH_SESSION_DIR
+#   WORKORCH_PROVIDER, WORKORCH_BASE_URL, WORKORCH_API_KEY, WORKORCH_MODEL, WORKORCH_MODELS
+#   WORKORCH_MODE, WORKORCH_PERMISSION_MODE, WORKORCH_MAX_LOOPS, WORKORCH_REASONING_EFFORT
+#   WORKORCH_SESSION_DIR, WORKORCH_ALLOWED_ROOTS, WORKORCH_DENIED_PATHS, WORKORCH_DISABLE_GIT_CHECKPOINT
+#   WORKORCH_STRICT_TOOLS, WORKORCH_USER_ID
+#   WORKORCH_DEEPSEEK_WEB_SEARCH, WORKORCH_DEEPSEEK_READ_URL, WORKORCH_DEEPSEEK_SAFETY_CHECK, WORKORCH_DEEPSEEK_AUTO_TITLE
 #   OPENAI_API_KEY, ANTHROPIC_API_KEY, DEEPSEEK_API_KEY, GEMINI_API_KEY
 
 defaultMode = "build"      # "build" | "plan"
 permissionMode = "ask"     # "read_only" | "ask" | "full_auto"
 maxLoopCount = 40
 # sessionDir = "~/.workorch/sessions"
+# allowedRoots = []                # additional workspace roots (absolute paths)
+# deniedPaths = []                 # sensitive path prefixes (always denied, overrides allowedRoots)
+# disableGitCheckpoint = false     # disable built-in git write-tree checkpoints (same as --no-checkpoint)
 
 [provider]
 name = "openai"            # "openai" | "openai-responses" | "deepseek" | "ai-proxy" | "anthropic" | "gemini"
 baseURL = "https://api.openai.com/v1"
 apiKey = ""
 model = "gpt-4o"
+# models = ["gpt-4o", "o3"]
 contextWindow = 128000
 maxTokens = 16384
 timeoutSeconds = 180
-# reasoningEffort = "medium"
+# reasoningEffort = "medium"       # "none" | "low" | "medium" | "high" | "max"
+# temperature = 0.2                # optional sampling temperature (ignored in thinking mode)
+# topP = 0.95                      # optional nucleus sampling
+# strictTools = false              # enable strict JSON schema mode (auto-normalizes object schemas)
+# webSearch = false                # DeepSeek: enable deepseek_web_search server tool
+# readURL = false                  # DeepSeek: enable deepseek_read_url server tool
+# safetyCheck = ""                 # DeepSeek: "" | "low" | "high"
+# autoTitle = false                # DeepSeek: auto-request session title on first turn
+# userID = ""                      # DeepSeek: KVCache/scheduling isolation user_id (<=512B, [A-Za-z0-9_-])
 
 # Optional static MCP servers (stdio / http / sse)
 # [[mcpServers]]

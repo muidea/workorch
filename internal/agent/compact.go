@@ -17,10 +17,15 @@ const (
 )
 
 // estimateMessageTokens gives a conservative token estimate (~4 bytes/token).
+// Image blocks use a fixed visual-token estimate instead of raw base64 length.
 func estimateMessageTokens(systemPrompt string, msgs []llm.Message) int {
 	total := len(systemPrompt)
 	for _, m := range msgs {
 		for _, b := range m.Content {
+			if b.Type == "image" {
+				total += 4096
+				continue
+			}
 			total += len(b.Text) + len(b.Arguments) + len(b.ToolName) + 16
 		}
 	}

@@ -490,3 +490,41 @@ func TestRunTurnMidTurnSteeringAndQueuedFollowUp(t *testing.T) {
 		}
 	}
 }
+
+type refusalProvider struct{}
+
+func (refusalProvider) Name() string       { return "refusal-mock" }
+func (refusalProvider) ContextWindow() int { return 100000 }
+func (refusalProvider) Stream(_ context.Context, _ llm.ChatRequest, onChunk func(llm.StreamChunk) error) (*llm.Message, llm.Usage, error) {
+	if onChunk != nil {
+		_ = onChunk(llm.StreamChunk{RefusalDelta: "blocked"})
+		_ = onChunk(llm.StreamChunk{StopReason: "refusal"})
+	}
+	msg := llm.Message{Role: llm.RoleAssistant, Refusal: "blocked", Content: []llm.ContentBlock{{Type: "text", Text: "blocked"}}}
+	return &msg, llm.Usage{}, nil
+}
+
+func TestRunTurnForwardsRefusalDelta(t *testing.T) {
+	var textDeltas strings.Builder
+	eng := NewEngine(Options{
+		CWD:      "/ws",
+		Model:    "deepseek-flash",
+		Provider: refusalProvider{},
+		Sink: FuncEventSink(func(_ context.Context, ev Event) error {
+			if ev.Type == EventTextDelta {
+				textDeltas.WriteString(ev.Text)
+			}
+			return nil
+		}),
+	})
+	res, err := eng.RunTurn(context.Background(), "trigger refusal")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res.StopReason != "refusal" {
+		t.Fatalf("expected StopReason=refusal, got %+v", res)
+	}
+	if textDeltas.String() != "blocked" {
+		t.Fatalf("expected RefusalDelta forwarded as EventTextDelta, got %q", textDeltas.String())
+	}
+}

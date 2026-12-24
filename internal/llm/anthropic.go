@@ -91,7 +91,35 @@ func (p *AnthropicProvider) buildPayload(req ChatRequest) ([]byte, string, error
 	for _, m := range req.Messages {
 		switch m.Role {
 		case RoleUser:
-			appendUserBlocks([]map[string]any{{"type": "text", "text": m.PlainText()}})
+			var blocks []map[string]any
+			for _, b := range m.Content {
+				switch b.Type {
+				case "text":
+					if b.Text != "" {
+						blocks = append(blocks, map[string]any{"type": "text", "text": b.Text})
+					}
+				case "image":
+					if mime, data, ok := b.Base64Parts(); ok {
+						blocks = append(blocks, map[string]any{
+							"type": "image",
+							"source": map[string]any{
+								"type":       "base64",
+								"media_type": mime,
+								"data":       data,
+							},
+						})
+					} else if u := strings.TrimSpace(b.ImageURL); u != "" {
+						blocks = append(blocks, map[string]any{
+							"type":   "image",
+							"source": map[string]any{"type": "url", "url": u},
+						})
+					}
+				}
+			}
+			if len(blocks) == 0 {
+				blocks = append(blocks, map[string]any{"type": "text", "text": m.PlainText()})
+			}
+			appendUserBlocks(blocks)
 		case RoleAssistant:
 			var blocks []map[string]any
 			for _, b := range m.Content {

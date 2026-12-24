@@ -75,7 +75,35 @@ func (p *OpenAIResponsesProvider) buildPayload(req ChatRequest) ([]byte, string,
 	for _, m := range req.Messages {
 		switch m.Role {
 		case RoleUser:
-			input = append(input, map[string]any{"role": "user", "content": m.PlainText()})
+			hasImg := false
+			for _, b := range m.Content {
+				if b.Type == "image" && b.DataURL() != "" {
+					hasImg = true
+					break
+				}
+			}
+			if !hasImg {
+				input = append(input, map[string]any{"role": "user", "content": m.PlainText()})
+			} else {
+				var parts []map[string]any
+				for _, b := range m.Content {
+					switch b.Type {
+					case "text":
+						if b.Text != "" {
+							parts = append(parts, map[string]any{"type": "input_text", "text": b.Text})
+						}
+					case "image":
+						if url := b.DataURL(); url != "" {
+							part := map[string]any{"type": "input_image", "image_url": url}
+							if d := strings.TrimSpace(b.ImageDetail); d != "" {
+								part["detail"] = d
+							}
+							parts = append(parts, part)
+						}
+					}
+				}
+				input = append(input, map[string]any{"role": "user", "content": parts})
+			}
 		case RoleAssistant:
 			if txt := m.PlainText(); txt != "" {
 				input = append(input, map[string]any{"role": "assistant", "content": txt})

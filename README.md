@@ -9,17 +9,17 @@ WorkOrch 是一个轻量、通用、纯 Go 单二进制（零 CGo、零前端构
 ## 架构概览
 
 ```text
-cmd/workorch/          # 单二进制入口（默认 TUI / -p 无头 / --acp / doctor / sessions）
+cmd/workorch/          # 单二进制入口（默认 TUI / -p 无头 / --acp / doctor / sessions / upgrade）
 internal/
-├── agent/             # 同步 ReAct Loop、Plan/Build、并发只读工具、上下文压缩、Subagent、9 种 EventSink 事件
-├── llm/               # OpenAI Chat/Responses、Anthropic、Gemini 流式 Provider + 退避重试 + 0600 错误诊断
+├── agent/             # 同步 ReAct Loop、Plan/Build、并发只读工具、上下文压缩、Subagent、多模态 RunTurnBlocks 与拒答转发
+├── llm/               # OpenAI Chat/Responses、Anthropic、Gemini 流式 Provider + DeepSeek 扩展与多模态视觉 + 退避重试
 ├── tools/             # ToolRegistry + 10 个内置原子工具 + 动态 MCP 工具桥接
-├── permission/        # read_only / ask / full_auto + symlink 安全的 cwd 路径围栏 + Approver 接口
-├── session/           # 惰性创建 Append-Only JSONL (~/.workorch/sessions/<ws_hash>/<id>.jsonl) + Git Checkpoint (/undo)
+├── permission/        # read_only / ask / full_auto + 多根 symlink 安全 PathFence 与敏感路径黑名单
+├── session/           # 惰性创建 Append-Only JSONL (~/.workorch/sessions/<ws_hash>/<id>.jsonl) + 可禁用 Git Checkpoint (/undo)
 ├── config/            # 唯一当前 config.toml / 环境变量配置加载、AGENTS.md/CLAUDE.md 与 Skills 发现（rules.go）
 ├── mcpclient/         # 会话级 stdio / HTTP / SSE MCP Client Manager
 ├── tui/               # Charm TUI（行内 y/a/n 审批、Diff 预览、Todo、斜杠命令、视图复制与剪贴板粘贴）
-└── acp/               # ACP v1（newline-delimited JSON-RPC 2.0 over stdio）
+└── acp/               # ACP v1（stdio JSON-RPC 2.0、_session/steering、_meta.additionalRoots、图片多模态、read_only 硬锁）
 scripts/
 ├── install.sh         # Linux / macOS / Git Bash 一键安装、检查更新与版本升级脚本
 └── install.ps1        # Windows PowerShell 一键安装、检查更新与版本升级脚本
@@ -109,6 +109,10 @@ export WORKORCH_MODEL=gpt-4o
 
 优先级：`CLI flags > 环境变量 > --config > ~/.workorch/config.toml > 默认值`。
 
+常用扩展环境变量：
+- 围栏与会话隔离：`WORKORCH_ALLOWED_ROOTS`、`WORKORCH_DENIED_PATHS`（`os.PathListSeparator` 分隔）、`WORKORCH_MODE`、`WORKORCH_MAX_LOOPS`、`WORKORCH_MODELS`（逗号分隔候选模型）、`WORKORCH_DISABLE_GIT_CHECKPOINT`（等价于 `--no-checkpoint`）；
+- DeepSeek 与工具扩展：`WORKORCH_STRICT_TOOLS`、`WORKORCH_DEEPSEEK_WEB_SEARCH`、`WORKORCH_DEEPSEEK_READ_URL`、`WORKORCH_DEEPSEEK_SAFETY_CHECK`（`low|high`）、`WORKORCH_DEEPSEEK_AUTO_TITLE`、`WORKORCH_USER_ID`。
+
 ### 使用示例
 
 ```bash
@@ -138,7 +142,7 @@ workorch --acp
 
 ### TUI 斜杠命令与快捷键
 
-内置斜杠命令：`/plan`、`/build`、`/perm`（支持 `read_only|ask|full_auto|reset`）、`/model`、`/effort [low|medium|high|off]`、`/compact`、`/undo`、`/diff`、`/trace`、`/status`、`/skills`、`/mcp [reload]`、`/export [path]`、`/init`、`/new`、`/sessions`、`/clear`、`/help`、`/exit`（`/quit`），以及 `!<cmd>` 本地直跑命令。
+内置斜杠命令：`/plan`、`/build`、`/perm`（支持 `read_only|ask|full_auto|reset`）、`/model`、`/effort [none|low|medium|high|max|off]`、`/compact`、`/undo`、`/diff`、`/trace`、`/status`、`/skills`、`/mcp [reload]`、`/export [path]`、`/init`、`/new`、`/sessions`、`/clear`、`/help`、`/exit`（`/quit`），以及 `!<cmd>` 本地直跑命令。
 
 | 快捷键 | 功能 |
 | --- | --- |
@@ -164,7 +168,7 @@ workorch --acp
 
 ## ACP v1 IDE 集成
 
-`workorch --acp` 实现标准 Agent Client Protocol v1（newline-delimited JSON-RPC 2.0 over `stdio`），支持 `initialize`、`session/{new,load,resume,list,close,set_mode,set_config_option,prompt,cancel}`、`session/update`（含 `plan`、`tool_call`/`tool_call_update`、结构化 `oldText`/`newText` diff、`available_commands_update`）、`session/request_permission` 以及可选的 `fs/*` / `terminal/*` 客户端委派。
+`workorch --acp` 实现标准 Agent Client Protocol v1（newline-delimited JSON-RPC 2.0 over `stdio`），支持 `initialize`（含 `_meta.steering.supported` 与 `promptCapabilities.image`）、`session/{new,load,resume,list,close,set_mode,set_config_option,prompt,cancel}`、`_session/steering` 轮中追加、`_meta.additionalRoots` 多根白名单、`session/update`（含 `plan`、`tool_call`/`tool_call_update`、结构化 `oldText`/`newText` diff、`available_commands_update`）、`session/request_permission` 以及可选的 `fs/*` / `terminal/*` 客户端委派（`read_only` 模式下硬锁禁止本地写与终端回退及权限提权）。配合 `WORKORCH_MODELS`、`WORKORCH_SESSION_DIR`、`--no-checkpoint` 可无缝接入多工作区编排宿主。
 
 以 Zed（`settings.json`）为例：
 

@@ -290,12 +290,16 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 		if win > 0 {
 			ctxInfo = fmt.Sprintf("%d/%d (%.0f%%)", used, win, float64(used)*100/float64(win))
 		}
+		reasoningPart := ""
+		if tr.ReasoningTokens > 0 {
+			reasoningPart = fmt.Sprintf("  reasoning=%d", tr.ReasoningTokens)
+		}
 		return slashOutcome{
 			handled: true,
 			notice: fmt.Sprintf(
-				"Trace: steps=%d  tools=%d  ctx=%s  input=%d  cached=%d (%.1f%%)  output=%d  duration=%.2fs",
+				"Trace: steps=%d  tools=%d  ctx=%s  input=%d  cached=%d (%.1f%%)  output=%d%s  duration=%.2fs",
 				tr.Steps, tr.ToolCalls, ctxInfo, tr.InputTokens, tr.CachedInputTokens,
-				tr.CacheHitRate()*100, tr.OutputTokens, float64(tr.TotalDurationMs)/1000,
+				tr.CacheHitRate()*100, tr.OutputTokens, reasoningPart, float64(tr.TotalDurationMs)/1000,
 			),
 		}
 
@@ -307,13 +311,13 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 			}
 			return slashOutcome{
 				handled: true,
-				notice:  fmt.Sprintf("Current reasoning effort: %s (usage: /effort low|medium|high|off)", cur),
+				notice:  fmt.Sprintf("Current reasoning effort: %s (usage: /effort none|low|medium|high|max|off)", cur),
 			}
 		}
 		if !m.engine.SetReasoningEffort(argLower) {
 			return slashOutcome{
 				handled: true,
-				notice:  fmt.Sprintf("Invalid reasoning effort %q (usage: /effort low|medium|high|off)", arg),
+				notice:  fmt.Sprintf("Invalid reasoning effort %q (usage: /effort none|low|medium|high|max|off)", arg),
 			}
 		}
 		cur := m.engine.ReasoningEffort()
@@ -424,7 +428,7 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 				"  /build                             Switch to BUILD mode",
 				"  /perm [read_only|ask|full_auto|reset]  Open permission picker or set policy",
 				"  /model [id]                        View or switch active model",
-				"  /effort [low|medium|high|off]      View or set reasoning effort",
+				"  /effort [none|low|medium|high|max|off]  View or set reasoning effort",
 				"  /compact                           Summarize earlier conversation (async)",
 				"  /undo                              Restore latest git checkpoint (async)",
 				"  /diff                              Show current git diff summary",

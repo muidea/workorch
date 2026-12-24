@@ -26,6 +26,17 @@ func NewProvider(cfg config.ProviderConfig) Provider {
 		if name == "" {
 			name = "openai"
 		}
-		return NewOpenAIChatProvider(name, cfg.BaseURL, cfg.APIKey, cfg.Model, cfg.ContextWindow, cfg.MaxTokens, timeout)
+		p := NewOpenAIChatProvider(name, cfg.BaseURL, cfg.APIKey, cfg.Model, cfg.ContextWindow, cfg.MaxTokens, timeout)
+		p.SetChatOptions(OpenAIChatOptions{
+			Temperature: cfg.Temperature,
+			TopP:        cfg.TopP,
+			StrictTools: cfg.StrictTools,
+			WebSearch:   cfg.WebSearch,
+			ReadURL:     cfg.ReadURL,
+			SafetyCheck: cfg.SafetyCheck,
+			AutoTitle:   cfg.AutoTitle,
+			UserID:      cfg.UserID,
+		})
+		return p
 	}
 }

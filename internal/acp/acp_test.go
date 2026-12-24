@@ -1479,3 +1479,105 @@ func TestACPSessionConfigOptionsIncludesConfiguredModels(t *testing.T) {
 		}
 	}
 }
+
+func TestACPMultimodalImagePromptAndEffortOptions(t *testing.T) {
+	ws := t.TempDir()
+	sessDir := t.TempDir()
+	prov := &acpScriptProvider{}
+	cfg := config.Default()
+	cfg.SessionDir = sessDir
+
+	send, readResp, _, cleanup := startTestACPServer(t, cfg, prov)
+	defer cleanup()
+
+	// initialize advertises promptCapabilities.image=true.
+	send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": 1}})
+	var initRes InitializeResult
+	if err := json.Unmarshal(readResp("1").Result, &initRes); err != nil {
+		t.Fatal(err)
+	}
+	if !initRes.AgentCapabilities.PromptCapabilities.Image {
+		t.Fatalf("expected promptCapabilities.image=true")
+	}
+
+	send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": map[string]any{"cwd": ws}})
+	var sr SessionResult
+	if err := json.Unmarshal(readResp("2").Result, &sr); err != nil {
+		t.Fatal(err)
+	}
+	var effortVals []string
+	for _, opt := range sr.ConfigOptions {
+		if opt.ID == "effort" {
+			for _, v := range opt.Options {
+				effortVals = append(effortVals, v.Value)
+			}
+		}
+	}
+	joined := strings.Join(effortVals, ",")
+	if !strings.Contains(joined, "none") || !strings.Contains(joined, "max") {
+		t.Fatalf("expected effort options to include none and max, got %v", effortVals)
+	}
+
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 3, "method": "session/prompt",
+		"params": map[string]any{
+			"sessionId": sr.SessionID,
+			"prompt": []map[string]any{
+				{"type": "text", "text": "describe this"},
+				{"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo=", "detail": "low"},
+			},
+		},
+	})
+	if r := readResp("3"); r.Error != nil {
+		t.Fatalf("multimodal prompt failed: %+v", r.Error)
+	}
+	prov.mu.Lock()
+	req := prov.lastRequest
+	prov.mu.Unlock()
+	if req == nil || len(req.Messages) == 0 {
+		t.Fatalf("expected provider to receive prompt request")
+	}
+	var sawImg bool
+	for _, b := range req.Messages[0].Content {
+		if b.Type == "image" && b.MIMEType == "image/png" && b.ImageData == "iVBORw0KGgo=" && b.ImageDetail == "low" {
+			sawImg = true
+		}
+	}
+	if !sawImg {
+		t.Fatalf("expected image ContentBlock forwarded to provider, got %+v", req.Messages[0].Content)
+	}
+
+	// Whitespace-only text prompt must be rejected with -32602.
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 4, "method": "session/prompt",
+		"params": map[string]any{
+			"sessionId": sr.SessionID,
+			"prompt":    []map[string]any{{"type": "text", "text": "   \n\t  "}},
+		},
+	})
+	if r := readResp("4"); r.Error == nil || r.Error.Code != ErrCodeInvalidParams {
+		t.Fatalf("expected -32602 for whitespace-only prompt, got %+v", r)
+	}
+
+	// Adjacent text blocks must be joined with newline.
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 5, "method": "session/prompt",
+		"params": map[string]any{
+			"sessionId": sr.SessionID,
+			"prompt": []map[string]any{
+				{"type": "text", "text": "line1"},
+				{"type": "text", "text": "line2"},
+			},
+		},
+	})
+	if r := readResp("5"); r.Error != nil {
+		t.Fatalf("multi-text prompt failed: %+v", r.Error)
+	}
+	prov.mu.Lock()
+	req2 := prov.lastRequest
+	prov.mu.Unlock()
+	lastMsg := req2.Messages[len(req2.Messages)-1]
+	if lastMsg.PlainText() != "line1\nline2" {
+		t.Fatalf("expected multi-text prompt joined with newline, got %q", lastMsg.PlainText())
+	}
+}

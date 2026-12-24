@@ -200,14 +200,14 @@ func (e *Engine) ReasoningEffort() string {
 	return e.reasoning
 }
 
-// SetReasoningEffort updates the reasoning effort level ("low", "medium", "high", or "" for default).
+// SetReasoningEffort updates the reasoning effort level ("none", "low", "medium", "high", "max", or ""/"off"/"default" to clear).
 // Returns false if effort is not a recognized value.
 func (e *Engine) SetReasoningEffort(effort string) bool {
 	norm := strings.ToLower(strings.TrimSpace(effort))
 	switch norm {
-	case "", "off", "none", "default":
+	case "", "off", "default":
 		norm = ""
-	case "low", "medium", "high":
+	case "none", "low", "medium", "high", "max":
 	default:
 		return false
 	}
@@ -580,8 +580,13 @@ func (e *Engine) SwitchSession(sess *session.Session, state *session.ReplayedSta
 	}
 }
 
-// RunTurn executes one full user turn through the synchronous ReAct loop.
+// RunTurn executes one full text user turn through the synchronous ReAct loop.
 func (e *Engine) RunTurn(ctx context.Context, userContent string) (RunTurnResult, error) {
+	return e.RunTurnBlocks(ctx, []llm.ContentBlock{{Type: "text", Text: userContent}})
+}
+
+// RunTurnBlocks executes one full multimodal user turn through the synchronous ReAct loop.
+func (e *Engine) RunTurnBlocks(ctx context.Context, userBlocks []llm.ContentBlock) (RunTurnResult, error) {
 	e.mu.Lock()
 	e.turnIndex++
 	turnIdx := e.turnIndex
@@ -619,9 +624,23 @@ func (e *Engine) RunTurn(ctx context.Context, userContent string) (RunTurnResult
 		_, _ = e.Compact(ctx)
 	}
 
-	userContent = e.consumeModeNotice(userContent)
+	blocks := make([]llm.ContentBlock, len(userBlocks))
+	copy(blocks, userBlocks)
+	appliedNotice := false
+	for i := range blocks {
+		if blocks[i].Type == "text" {
+			blocks[i].Text = e.consumeModeNotice(blocks[i].Text)
+			appliedNotice = true
+			break
+		}
+	}
+	if !appliedNotice {
+		if noticed := e.consumeModeNotice(""); noticed != "" {
+			blocks = append([]llm.ContentBlock{{Type: "text", Text: noticed}}, blocks...)
+		}
+	}
 
-	userMsg := llm.TextMessage(llm.RoleUser, userContent)
+	userMsg := llm.Message{Role: llm.RoleUser, Content: blocks}
 	e.appendMessage(userMsg)
 
 	injectQueued := func(step int) bool {
@@ -683,6 +702,9 @@ func (e *Engine) RunTurn(ctx context.Context, userContent string) (RunTurnResult
 			if chunk.TextDelta != "" {
 				emit(Event{Type: EventTextDelta, Step: step, Text: chunk.TextDelta})
 			}
+			if chunk.RefusalDelta != "" {
+				emit(Event{Type: EventTextDelta, Step: step, Text: chunk.RefusalDelta})
+			}
 			if chunk.StopReason != "" {
 				stopReason = chunk.StopReason
 			}
@@ -707,6 +729,7 @@ func (e *Engine) RunTurn(ctx context.Context, userContent string) (RunTurnResult
 		e.trace.InputTokens += usage.InputTokens
 		e.trace.CachedInputTokens += usage.CachedInputTokens
 		e.trace.OutputTokens += usage.OutputTokens
+		e.trace.ReasoningTokens += usage.ReasoningTokens
 		e.trace.TotalDurationMs += stepDur
 		e.trace.ToolCalls += len(toolUses)
 		e.mu.Unlock()
@@ -717,9 +740,13 @@ func (e *Engine) RunTurn(ctx context.Context, userContent string) (RunTurnResult
 				InputTokens:       usage.InputTokens,
 				CachedInputTokens: usage.CachedInputTokens,
 				OutputTokens:      usage.OutputTokens,
+				ReasoningTokens:   usage.ReasoningTokens,
 				DurationMs:        stepDur,
 				ToolCalls:         len(toolUses),
 			})
+			if assistantMsg.Title != "" {
+				_ = e.sess.SetTitle(assistantMsg.Title)
+			}
 		}
 
 		e.appendMessage(*assistantMsg)
@@ -731,6 +758,8 @@ func (e *Engine) RunTurn(ctx context.Context, userContent string) (RunTurnResult
 			finalStop := "end_turn"
 			if stopReason == "max_tokens" {
 				finalStop = "max_tokens"
+			} else if stopReason == "refusal" {
+				finalStop = "refusal"
 			}
 			emit(Event{Type: EventTurnEnd, StopReason: finalStop, Usage: totalUsage, Step: step})
 			return RunTurnResult{StopReason: finalStop, Usage: totalUsage, Steps: step}, nil

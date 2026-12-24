@@ -47,6 +47,14 @@ type ProviderConfig struct {
 	MaxTokens       int      `toml:"maxTokens" json:"maxTokens"`
 	TimeoutSeconds  int      `toml:"timeoutSeconds" json:"timeoutSeconds"`
 	ReasoningEffort string   `toml:"reasoningEffort" json:"reasoningEffort,omitempty"`
+	Temperature     *float64 `toml:"temperature,omitempty" json:"temperature,omitempty"`
+	TopP            *float64 `toml:"topP,omitempty" json:"topP,omitempty"`
+	StrictTools     bool     `toml:"strictTools,omitempty" json:"strictTools,omitempty"`
+	WebSearch       bool     `toml:"webSearch,omitempty" json:"webSearch,omitempty"`
+	ReadURL         bool     `toml:"readURL,omitempty" json:"readURL,omitempty"`
+	SafetyCheck     string   `toml:"safetyCheck,omitempty" json:"safetyCheck,omitempty"` // "" | "low" | "high"
+	AutoTitle       bool     `toml:"autoTitle,omitempty" json:"autoTitle,omitempty"`
+	UserID          string   `toml:"userID,omitempty" json:"userID,omitempty"`
 }
 
 // MCPServerConfig describes a statically configured MCP server.
@@ -178,6 +186,15 @@ func (c *Config) normalize() {
 	c.Provider.Models = dedupStrings(c.Provider.Models)
 	c.AllowedRoots = dedupStrings(c.AllowedRoots)
 	c.DeniedPaths = dedupStrings(c.DeniedPaths)
+	switch strings.ToLower(strings.TrimSpace(c.Provider.SafetyCheck)) {
+	case "low":
+		c.Provider.SafetyCheck = "low"
+	case "high":
+		c.Provider.SafetyCheck = "high"
+	default:
+		c.Provider.SafetyCheck = ""
+	}
+	c.Provider.UserID = strings.TrimSpace(c.Provider.UserID)
 }
 
 func normalizeProviderName(raw string) string {
@@ -237,6 +254,30 @@ func applyConfigTOML(path string, cfg *Config) (bool, error) {
 	}
 	if parsed.Provider.ReasoningEffort != "" {
 		cfg.Provider.ReasoningEffort = parsed.Provider.ReasoningEffort
+	}
+	if parsed.Provider.Temperature != nil {
+		cfg.Provider.Temperature = parsed.Provider.Temperature
+	}
+	if parsed.Provider.TopP != nil {
+		cfg.Provider.TopP = parsed.Provider.TopP
+	}
+	if parsed.Provider.StrictTools {
+		cfg.Provider.StrictTools = true
+	}
+	if parsed.Provider.WebSearch {
+		cfg.Provider.WebSearch = true
+	}
+	if parsed.Provider.ReadURL {
+		cfg.Provider.ReadURL = true
+	}
+	if parsed.Provider.SafetyCheck != "" {
+		cfg.Provider.SafetyCheck = parsed.Provider.SafetyCheck
+	}
+	if parsed.Provider.AutoTitle {
+		cfg.Provider.AutoTitle = true
+	}
+	if parsed.Provider.UserID != "" {
+		cfg.Provider.UserID = parsed.Provider.UserID
 	}
 	if parsed.DefaultMode != "" {
 		cfg.DefaultMode = parsed.DefaultMode
@@ -303,6 +344,24 @@ func applyEnv(cfg *Config) {
 	}
 	if v := strings.TrimSpace(os.Getenv("WORKORCH_REASONING_EFFORT")); v != "" {
 		cfg.Provider.ReasoningEffort = v
+	}
+	if v, ok := parseEnvBool(os.Getenv("WORKORCH_STRICT_TOOLS")); ok {
+		cfg.Provider.StrictTools = v
+	}
+	if v, ok := parseEnvBool(os.Getenv("WORKORCH_DEEPSEEK_WEB_SEARCH")); ok {
+		cfg.Provider.WebSearch = v
+	}
+	if v, ok := parseEnvBool(os.Getenv("WORKORCH_DEEPSEEK_READ_URL")); ok {
+		cfg.Provider.ReadURL = v
+	}
+	if v := strings.TrimSpace(os.Getenv("WORKORCH_DEEPSEEK_SAFETY_CHECK")); v != "" {
+		cfg.Provider.SafetyCheck = v
+	}
+	if v, ok := parseEnvBool(os.Getenv("WORKORCH_DEEPSEEK_AUTO_TITLE")); ok {
+		cfg.Provider.AutoTitle = v
+	}
+	if v := strings.TrimSpace(os.Getenv("WORKORCH_USER_ID")); v != "" {
+		cfg.Provider.UserID = v
 	}
 
 	if v := strings.TrimSpace(os.Getenv("WORKORCH_API_KEY")); v != "" {

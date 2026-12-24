@@ -202,3 +202,27 @@ func TestLoadV217EnvVarsAndPrecedence(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadDeepSeekEnvVars(t *testing.T) {
+	home := t.TempDir()
+	cwd := t.TempDir()
+	t.Setenv("WORKORCH_HOME", home)
+	t.Setenv("WORKORCH_API_KEY", "ds-key")
+	t.Setenv("WORKORCH_STRICT_TOOLS", "1")
+	t.Setenv("WORKORCH_DEEPSEEK_WEB_SEARCH", "true")
+	t.Setenv("WORKORCH_DEEPSEEK_READ_URL", "yes")
+	t.Setenv("WORKORCH_DEEPSEEK_SAFETY_CHECK", "HIGH")
+	t.Setenv("WORKORCH_DEEPSEEK_AUTO_TITLE", "1")
+	t.Setenv("WORKORCH_USER_ID", "tenant_42")
+
+	cfg, err := Load(cwd, Overrides{})
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if !cfg.Provider.StrictTools || !cfg.Provider.WebSearch || !cfg.Provider.ReadURL || !cfg.Provider.AutoTitle {
+		t.Fatalf("expected DeepSeek boolean flags enabled, got %+v", cfg.Provider)
+	}
+	if cfg.Provider.SafetyCheck != "high" || cfg.Provider.UserID != "tenant_42" {
+		t.Fatalf("unexpected safetyCheck/userID: %+v", cfg.Provider)
+	}
+}

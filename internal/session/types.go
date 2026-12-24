@@ -57,6 +57,7 @@ type TracePayload struct {
 	InputTokens       int   `json:"input_tokens"`
 	CachedInputTokens int   `json:"cached_input_tokens"`
 	OutputTokens      int   `json:"output_tokens"`
+	ReasoningTokens   int   `json:"reasoning_tokens,omitempty"`
 	DurationMs        int64 `json:"duration_ms"`
 	ToolCalls         int   `json:"tool_calls"`
 }
@@ -74,6 +75,7 @@ type TraceSummary struct {
 	InputTokens       int
 	CachedInputTokens int
 	OutputTokens      int
+	ReasoningTokens   int
 	TotalDurationMs   int64
 	ToolCalls         int
 }
