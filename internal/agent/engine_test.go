@@ -168,12 +168,19 @@ func TestWriteApprovalCheckpointDenyAndUndo(t *testing.T) {
 		t.Fatalf("Undo failed: hash=%q err=%v", hash, err)
 	}
 
-	// Plan mode blocks writes cleanly.
+	// Plan mode blocks writes cleanly and preserves system prompt prefix mid-session.
+	buildSysPrompt := prov.reqs[0].SystemPrompt
 	eng.SetMode("plan")
 	prov.calls = 0
 	prov.reqs = nil
 	if _, err := eng.RunTurn(context.Background(), "write in plan"); err != nil {
 		t.Fatal(err)
+	}
+	if prov.reqs[0].SystemPrompt != buildSysPrompt {
+		t.Fatalf("expected mid-session SetMode to keep system prompt unchanged for KV cache")
+	}
+	if !strings.Contains(prov.reqs[0].Messages[len(prov.reqs[0].Messages)-1].PlainText(), "Mode switched to PLAN") {
+		t.Fatalf("expected mode-switch reminder in user message, got %q", prov.reqs[0].Messages[len(prov.reqs[0].Messages)-1].PlainText())
 	}
 	lastTool := prov.reqs[1].Messages[len(prov.reqs[1].Messages)-1]
 	if !lastTool.Content[0].IsError || !strings.Contains(lastTool.Content[0].Text, "plan") {
@@ -199,6 +206,7 @@ func TestMaxLoopSoftPauseAndCompaction(t *testing.T) {
 
 	eng := NewEngine(Options{
 		CWD:          "/tmp/ws",
+		Model:        "deepseek-flash",
 		MaxLoopCount: 2,
 		Provider:     prov,
 		Registry:     reg,
@@ -209,9 +217,135 @@ func TestMaxLoopSoftPauseAndCompaction(t *testing.T) {
 		t.Fatalf("expected paused_max_loop at step 2, got %+v err=%v", res, err)
 	}
 
-	// Test explicit compaction keeps recent tail.
+	// Test explicit compaction keeps recent tail and reuses hot KV prefix.
+	priorReq := prov.reqs[len(prov.reqs)-1]
+	prov.usages = []llm.Usage{{InputTokens: 100}, {InputTokens: 120}, {InputTokens: 150, CachedInputTokens: 128, OutputTokens: 30}}
 	summary, err := eng.Compact(context.Background())
 	if err != nil || summary == "" {
 		t.Fatalf("Compact failed: summary=%q err=%v", summary, err)
+	}
+	compactReq := prov.reqs[len(prov.reqs)-1]
+	if compactReq.SystemPrompt != priorReq.SystemPrompt {
+		t.Fatalf("expected Compact to reuse SystemPrompt prefix")
+	}
+	if compactReq.PromptCacheKey != priorReq.PromptCacheKey || compactReq.PromptCacheKey == "" {
+		t.Fatalf("expected Compact to reuse PromptCacheKey, got %q vs %q", compactReq.PromptCacheKey, priorReq.PromptCacheKey)
+	}
+	if len(compactReq.Tools) != len(priorReq.Tools) || len(compactReq.Tools) == 0 {
+		t.Fatalf("expected Compact to reuse ToolSpecs, got %d vs %d", len(compactReq.Tools), len(priorReq.Tools))
+	}
+	if len(compactReq.Messages) < 2 || compactReq.Messages[0].Role != llm.RoleUser || compactReq.Messages[0].PlainText() != "loop" {
+		t.Fatalf("expected Compact to send head prefix before instruction, got %+v", compactReq.Messages)
+	}
+	if !strings.Contains(compactReq.Messages[len(compactReq.Messages)-1].PlainText(), "Do NOT call any tools") {
+		t.Fatalf("expected compaction instruction at tail, got %q", compactReq.Messages[len(compactReq.Messages)-1].PlainText())
+	}
+	if tr := eng.TraceSummary(); tr.CachedInputTokens != 128 || tr.OutputTokens != 30 {
+		t.Fatalf("expected compaction usage recorded in trace, got %+v", tr)
+	}
+	if compactReq.MaxTokens != 4096 {
+		t.Fatalf("expected compaction MaxTokens=4096, got %d", compactReq.MaxTokens)
+	}
+}
+
+func TestModeSwitchSyncAcrossToggleResetAndCompact(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(sleepReadTool{name: "r", delay: 0, out: "ok"})
+
+	var loops []*llm.Message
+	for i := 0; i < 4; i++ {
+		loops = append(loops, &llm.Message{
+			Role:    llm.RoleAssistant,
+			Content: []llm.ContentBlock{{Type: "tool_use", ToolCallID: "c", ToolName: "r", Arguments: "{}"}},
+		})
+	}
+	prov := &scriptProvider{win: 100000, replies: loops}
+	eng := NewEngine(Options{
+		CWD:          "/ws",
+		Model:        "deepseek-flash",
+		Mode:         "build",
+		MaxLoopCount: 2,
+		Provider:     prov,
+		Registry:     reg,
+	})
+	if _, err := eng.RunTurn(context.Background(), "start"); err != nil {
+		t.Fatal(err)
+	}
+
+	// (a) Toggling build -> plan -> build before sending emits no redundant notice.
+	eng.SetMode("plan")
+	eng.SetMode("build")
+	prov.calls = 0
+	prov.reqs = nil
+	prov.replies = nil
+	if _, err := eng.RunTurn(context.Background(), "stay build"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(prov.reqs[0].Messages[len(prov.reqs[0].Messages)-1].PlainText(), "Mode switched") {
+		t.Fatalf("expected no redundant mode notice after toggling back to build, got %q", prov.reqs[0].Messages[len(prov.reqs[0].Messages)-1].PlainText())
+	}
+
+	// (b) Mid-session SetMode("plan") followed by Compact() syncs systemPrompt to Mode: PLAN.
+	eng.SetMode("plan")
+	if _, err := eng.Compact(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(eng.systemPromptLocked(), "Mode: PLAN") {
+		t.Fatalf("expected Compact to sync systemPrompt to Mode: PLAN, got %q", eng.systemPromptLocked())
+	}
+	prov.reqs = nil
+	if _, err := eng.RunTurn(context.Background(), "after compact"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(prov.reqs[0].Messages[len(prov.reqs[0].Messages)-1].PlainText(), "Mode switched") {
+		t.Fatalf("expected pending mode notice cleared after Compact sync")
+	}
+
+	// (c) Mid-session SetMode("build") followed by ResetMessages() rebuilds systemPrompt to Mode: BUILD.
+	eng.SetMode("build")
+	eng.ResetMessages()
+	if !strings.Contains(eng.systemPromptLocked(), "Mode: BUILD") {
+		t.Fatalf("expected ResetMessages to rebuild systemPrompt to Mode: BUILD, got %q", eng.systemPromptLocked())
+	}
+	prov.reqs = nil
+	if _, err := eng.RunTurn(context.Background(), "fresh"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(prov.reqs[0].Messages[len(prov.reqs[0].Messages)-1].PlainText(), "Mode switched") {
+		t.Fatalf("expected pending mode notice cleared after ResetMessages")
+	}
+}
+
+func TestPromptCacheKeyAndSystemPromptPrefixStability(t *testing.T) {
+	pBuild := BuildSystemPrompt(SystemPromptOptions{CWD: "/ws", Mode: "build"})
+	pPlan := BuildSystemPrompt(SystemPromptOptions{CWD: "/ws", Mode: "plan"})
+	sharedIdx := strings.Index(pBuild, "Mode: BUILD.")
+	if sharedIdx <= 0 || !strings.HasPrefix(pPlan, pBuild[:sharedIdx]) {
+		t.Fatalf("expected build and plan prompts to share identical prefix before mode line")
+	}
+
+	prov1 := &scriptProvider{win: 100000}
+	prov2 := &scriptProvider{win: 100000}
+	eng1 := NewEngine(Options{CWD: "/ws", Model: "deepseek-flash", Provider: prov1})
+	eng2 := NewEngine(Options{CWD: "/ws", Model: "deepseek-flash", Provider: prov2})
+	if _, err := eng1.RunTurn(context.Background(), "one"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng2.RunTurn(context.Background(), "two"); err != nil {
+		t.Fatal(err)
+	}
+	k1 := prov1.reqs[0].PromptCacheKey
+	k2 := prov2.reqs[0].PromptCacheKey
+	if k1 == "" || k1 != k2 {
+		t.Fatalf("expected identical non-empty PromptCacheKey for same CWD+Model, got %q vs %q", k1, k2)
+	}
+
+	prov3 := &scriptProvider{win: 100000}
+	eng3 := NewEngine(Options{CWD: "/ws", Model: "other-model", Provider: prov3})
+	if _, err := eng3.RunTurn(context.Background(), "three"); err != nil {
+		t.Fatal(err)
+	}
+	if prov3.reqs[0].PromptCacheKey == k1 {
+		t.Fatalf("expected distinct PromptCacheKey for different model, both %q", k1)
 	}
 }

@@ -152,6 +152,16 @@ func NewModelWithStore(engine *agent.Engine, cwd string, store *session.Store, c
 	ta.SetHeight(3)
 	ta.ShowLineNumbers = false
 	ta.Prompt = "› "
+	ta.FocusedStyle.Base = lipgloss.NewStyle()
+	ta.FocusedStyle.CursorLine = lipgloss.NewStyle()
+	ta.FocusedStyle.CursorLineNumber = lipgloss.NewStyle()
+	ta.FocusedStyle.EndOfBuffer = lipgloss.NewStyle().Foreground(colorMuted)
+	ta.FocusedStyle.LineNumber = lipgloss.NewStyle().Foreground(colorMuted)
+	ta.FocusedStyle.Placeholder = lipgloss.NewStyle().Foreground(colorMuted)
+	ta.FocusedStyle.Prompt = lipgloss.NewStyle().Foreground(colorUserBar)
+	ta.FocusedStyle.Text = lipgloss.NewStyle()
+	ta.BlurredStyle = ta.FocusedStyle
+	ta.BlurredStyle.Prompt = lipgloss.NewStyle().Foreground(colorMuted)
 
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
@@ -190,9 +200,10 @@ func (m *Model) rebuildRenderer(width int) {
 	if style != "light" {
 		style = "dark"
 	}
-	// Use WithStandardStyle instead of WithAutoStyle so WindowSizeMsg never sends
-	// OSC 11 / reads stdin while Bubbletea's raw-mode cancelreader is active.
-	r, err := glamour.NewTermRenderer(glamour.WithStandardStyle(style), glamour.WithWordWrap(wrap))
+	// Use WithStyles (built from standard Light/Dark configs with backgrounds cleared)
+	// instead of WithAutoStyle so WindowSizeMsg never sends OSC 11 / reads stdin while
+	// Bubbletea's raw-mode cancelreader is active.
+	r, err := glamour.NewTermRenderer(glamour.WithStyles(buildGlamourStyle(style)), glamour.WithWordWrap(wrap))
 	if err == nil {
 		m.renderer = r
 		m.renderWidth = wrap
@@ -958,7 +969,7 @@ func (m *Model) renderHeader() string {
 	switch {
 	case w >= 100:
 		text = fmt.Sprintf("%s  %s  %s  %s  %s  %s · cache %.0f%%",
-			brandStyle.Render("WorkOrch"),
+			brandStyle.Render("◆ WorkOrch"),
 			repo,
 			m.engine.Model(),
 			modeBadge,
@@ -968,7 +979,7 @@ func (m *Model) renderHeader() string {
 		)
 	case w >= 68:
 		text = fmt.Sprintf("%s %s %s %s %s",
-			brandStyle.Render("WorkOrch"),
+			brandStyle.Render("◆ WorkOrch"),
 			filepath.Base(m.cwd),
 			m.engine.Model(),
 			modeBadge,
@@ -976,7 +987,7 @@ func (m *Model) renderHeader() string {
 		)
 	default:
 		text = fmt.Sprintf("%s %s %s",
-			brandStyle.Render("WorkOrch"),
+			brandStyle.Render("◆ WorkOrch"),
 			modeBadge,
 			m.engine.Model(),
 		)

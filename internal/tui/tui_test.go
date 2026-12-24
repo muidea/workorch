@@ -4,12 +4,15 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
@@ -421,5 +424,149 @@ func TestResponsiveLayoutAcrossResolutions(t *testing.T) {
 	}
 	if time.Since(start) > time.Second {
 		t.Fatalf("rapid WindowSizeMsg resize took too long: %v", time.Since(start))
+	}
+}
+
+var sgrRegexp = regexp.MustCompile(`\x1b\[([0-9;]*)m`)
+
+// findBackgroundSGR returns the first ANSI SGR sequence that sets a background color
+// (40-47, 100-107, or 48;5;/48;2;), properly skipping foreground 38;5;/38;2; payloads.
+func findBackgroundSGR(s string) string {
+	matches := sgrRegexp.FindAllStringSubmatch(s, -1)
+	for _, m := range matches {
+		if m[1] == "" {
+			continue
+		}
+		parts := strings.Split(m[1], ";")
+		for i := 0; i < len(parts); i++ {
+			code, err := strconv.Atoi(parts[i])
+			if err != nil {
+				continue
+			}
+			switch {
+			case code == 38 || code == 58: // foreground or underline color
+				if i+1 < len(parts) && parts[i+1] == "5" {
+					i += 2
+				} else if i+1 < len(parts) && parts[i+1] == "2" {
+					i += 4
+				}
+			case code == 48, (code >= 40 && code <= 47), (code >= 100 && code <= 107):
+				return m[0]
+			}
+		}
+	}
+	return ""
+}
+
+func TestNoHardcodedBackgroundColors(t *testing.T) {
+	// Force lipgloss to emit ANSI colors (0 = termenv.TrueColor, 1 = termenv.ANSI256)
+	// without promoting indirect dependency github.com/muesli/termenv in go.mod.
+	prevProfile := lipgloss.ColorProfile()
+	t.Cleanup(func() { lipgloss.SetColorProfile(prevProfile) })
+
+	dir := t.TempDir()
+	eng := agent.NewEngine(agent.Options{CWD: dir, Model: "deepseek-flash", Provider: noopProvider{}})
+	mdSample := "# Heading One\n\nParagraph with `inlineCode`.\n\n```go\nfunc main() {\n\tprintln(\"hi\")\n}\n```\n"
+
+	for _, profile := range []struct {
+		name string
+		val  int
+	}{
+		{"TrueColor", 0}, // termenv.TrueColor
+		{"ANSI256", 1},   // termenv.ANSI256
+	} {
+		switch profile.val {
+		case 0:
+			lipgloss.SetColorProfile(0)
+		case 1:
+			lipgloss.SetColorProfile(1)
+		}
+
+		for _, styleMode := range []string{"light", "dark"} {
+			m := NewModel(eng, dir, nil)
+			m.glamourStyle = styleMode
+			m.renderer = nil
+			m.renderWidth = 0
+			m.applyWindowSize(120, 36)
+
+			// Verify standalone glamour rendering emits no background colors.
+			var gr *glamour.TermRenderer
+			var err error
+			if profile.val == 0 {
+				gr, err = glamour.NewTermRenderer(glamour.WithStyles(buildGlamourStyle(styleMode)), glamour.WithColorProfile(0), glamour.WithWordWrap(80))
+			} else {
+				gr, err = glamour.NewTermRenderer(glamour.WithStyles(buildGlamourStyle(styleMode)), glamour.WithColorProfile(1), glamour.WithWordWrap(80))
+			}
+			if err != nil {
+				t.Fatalf("glamour(%s/%s): %v", profile.name, styleMode, err)
+			}
+			mdOut, err := gr.Render(mdSample)
+			if err != nil {
+				t.Fatalf("glamour.Render(%s/%s): %v", profile.name, styleMode, err)
+			}
+			if !strings.Contains(mdOut, "\x1b[") {
+				t.Fatalf("expected colored ANSI output for glamour(%s/%s)", profile.name, styleMode)
+			}
+			if bg := findBackgroundSGR(mdOut); bg != "" {
+				t.Fatalf("glamour(%s/%s) emitted background SGR %q in markdown output", profile.name, styleMode, bg)
+			}
+
+			// Verify full TUI states (idle + markdown entry + completion popup + picker + approval + feedback).
+			m.renderer = gr
+			m.renderWidth = 80
+			m.entries = []entry{
+				{role: "user", content: "hello user"},
+				{role: "assistant", content: mdSample},
+			}
+			m.streamText = "streaming reply"
+			m.layoutViewport()
+
+			checkView := func(label string) {
+				v := m.View()
+				if !strings.Contains(v, "\x1b[") {
+					t.Fatalf("%s(%s/%s): expected colored ANSI output", label, profile.name, styleMode)
+				}
+				if bg := findBackgroundSGR(v); bg != "" {
+					t.Fatalf("%s(%s/%s) emitted background SGR %q", label, profile.name, styleMode, bg)
+				}
+			}
+
+			checkView("idle+md+stream")
+
+			m.input.SetValue("/")
+			m.updateCompletion()
+			m.layoutViewport()
+			checkView("completion")
+			m.input.SetValue("")
+			m.updateCompletion()
+
+			m.pickerOpen = true
+			m.pickerItems = []session.SessionInfo{
+				{SessionID: "12345678-aaaa-bbbb", Title: "Session One", UpdatedAt: time.Now()},
+				{SessionID: "87654321-cccc-dddd", Title: "Session Two", UpdatedAt: time.Now()},
+			}
+			m.layoutViewport()
+			checkView("picker")
+			m.pickerOpen = false
+
+			m.pending = &pendingApproval{
+				req: permission.ApprovalRequest{
+					ToolName:    "edit_file",
+					Summary:     "a.go",
+					RiskLevel:   "low",
+					DiffPreview: "-old\n+new\n",
+				},
+			}
+			m.layoutViewport()
+			checkView("approval")
+
+			m.pending.feedback = true
+			m.feedbackInput.SetValue("keep compat")
+			m.feedbackInput.Focus()
+			m.layoutViewport()
+			checkView("approval+feedback")
+			m.feedbackInput.Blur()
+			m.pending = nil
+		}
 	}
 }

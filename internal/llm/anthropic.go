@@ -73,13 +73,25 @@ func (p *AnthropicProvider) buildPayload(req ChatRequest) ([]byte, string, error
 		model = p.model
 	}
 	var msgs []map[string]any
+	appendUserBlocks := func(blocks []map[string]any) {
+		if len(blocks) == 0 {
+			return
+		}
+		if len(msgs) > 0 && msgs[len(msgs)-1]["role"] == "user" {
+			if prev, ok := msgs[len(msgs)-1]["content"].([]map[string]any); ok {
+				msgs[len(msgs)-1]["content"] = append(prev, blocks...)
+				return
+			}
+		}
+		msgs = append(msgs, map[string]any{
+			"role":    "user",
+			"content": blocks,
+		})
+	}
 	for _, m := range req.Messages {
 		switch m.Role {
 		case RoleUser:
-			msgs = append(msgs, map[string]any{
-				"role":    "user",
-				"content": []map[string]any{{"type": "text", "text": m.PlainText()}},
-			})
+			appendUserBlocks([]map[string]any{{"type": "text", "text": m.PlainText()}})
 		case RoleAssistant:
 			var blocks []map[string]any
 			for _, b := range m.Content {
@@ -116,7 +128,31 @@ func (p *AnthropicProvider) buildPayload(req ChatRequest) ([]byte, string, error
 					})
 				}
 			}
-			msgs = append(msgs, map[string]any{"role": "user", "content": blocks})
+			appendUserBlocks(blocks)
+		}
+	}
+	// Mark the latest cacheable message block ephemeral so multi-step conversations
+	// reuse the entire prior history prefix alongside system and tool definitions.
+	// Skip thinking and empty text blocks per Anthropic's cache_control rules.
+	markTailDone := false
+	for i := len(msgs) - 1; i >= 0 && !markTailDone; i-- {
+		blocks, ok := msgs[i]["content"].([]map[string]any)
+		if !ok {
+			continue
+		}
+		for j := len(blocks) - 1; j >= 0; j-- {
+			bt, _ := blocks[j]["type"].(string)
+			if bt == "thinking" {
+				continue
+			}
+			if bt == "text" {
+				if txt, _ := blocks[j]["text"].(string); txt == "" {
+					continue
+				}
+			}
+			blocks[j]["cache_control"] = map[string]any{"type": "ephemeral"}
+			markTailDone = true
+			break
 		}
 	}
 	var tools []map[string]any

@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,18 +59,32 @@ type Engine struct {
 	checkpointer session.Checkpointer
 	sink         EventSink
 
-	mu               sync.Mutex
-	mode             string
-	maxLoopCount     int
-	systemPrompt     string
-	messages         []llm.Message
-	todos            []session.TodoItem
-	checkpoints      []session.CheckpointPayload
-	trace            session.TraceSummary
-	turnIndex        int
-	metaEmitted      bool
-	lastPromptTokens int
-	sessionID        string
+	mu                sync.Mutex
+	mode              string
+	effectiveMode     string
+	pendingModeNotice string
+	maxLoopCount      int
+	systemPrompt      string
+	messages          []llm.Message
+	todos             []session.TodoItem
+	checkpoints       []session.CheckpointPayload
+	trace             session.TraceSummary
+	turnIndex         int
+	metaEmitted       bool
+	lastPromptTokens  int
+	sessionID         string
+}
+
+func computePromptCacheKey(cwd, model, fallbackSID string) string {
+	if cwd == "" && model == "" {
+		return fallbackSID
+	}
+	sum := sha256.Sum256([]byte(cwd + "\x00" + model))
+	return "workorch-" + hex.EncodeToString(sum[:8])
+}
+
+func (e *Engine) promptCacheKeyLocked() string {
+	return computePromptCacheKey(e.cwd, e.model, e.sessionID)
 }
 
 // NewEngine constructs an Engine from Options.
@@ -130,6 +146,7 @@ func (e *Engine) rebuildSystemPromptLocked() {
 		Override: e.sysOverride,
 		Append:   e.sysAppend,
 	})
+	e.effectiveMode = e.mode
 }
 
 func (e *Engine) systemPromptLocked() string {
@@ -153,13 +170,26 @@ func (e *Engine) Mode() string {
 }
 
 // SetMode switches between "build" and "plan" modes.
+// If conversation history already exists, the static system prompt prefix is preserved
+// to avoid invalidating the active KV cache, and a compact reminder is prepended to the next user turn.
 func (e *Engine) SetMode(mode string) {
 	if mode != "plan" {
 		mode = "build"
 	}
 	e.mu.Lock()
+	if e.mode == mode {
+		e.mu.Unlock()
+		return
+	}
 	e.mode = mode
-	e.rebuildSystemPromptLocked()
+	if len(e.messages) == 0 {
+		e.rebuildSystemPromptLocked()
+		e.pendingModeNotice = ""
+	} else if mode == e.effectiveMode {
+		e.pendingModeNotice = ""
+	} else {
+		e.pendingModeNotice = mode
+	}
 	e.mu.Unlock()
 }
 
@@ -314,6 +344,8 @@ func (e *Engine) ResetMessages() {
 	e.todos = nil
 	e.checkpoints = nil
 	e.lastPromptTokens = 0
+	e.pendingModeNotice = ""
+	e.rebuildSystemPromptLocked()
 	e.mu.Unlock()
 	e.gate.ResetSessionGrants()
 }
@@ -357,6 +389,7 @@ func (e *Engine) SwitchSession(sess *session.Session, state *session.ReplayedSta
 	e.lastPromptTokens = 0
 	e.turnIndex = 0
 	e.metaEmitted = false
+	e.pendingModeNotice = ""
 	if state != nil {
 		e.messages = append([]llm.Message(nil), state.ActiveMessages...)
 		e.todos = append([]session.TodoItem(nil), state.Todos...)
@@ -364,12 +397,12 @@ func (e *Engine) SwitchSession(sess *session.Session, state *session.ReplayedSta
 		e.trace = state.Trace
 		if state.Meta.Mode == "plan" || state.Meta.Mode == "build" {
 			e.mode = state.Meta.Mode
-			e.rebuildSystemPromptLocked()
 		}
 		if state.Meta.Model != "" {
 			e.model = state.Meta.Model
 		}
 	}
+	e.rebuildSystemPromptLocked()
 	e.mu.Unlock()
 	e.gate.ResetSessionGrants()
 	if old != nil && old != sess {
@@ -411,12 +444,26 @@ func (e *Engine) RunTurn(ctx context.Context, userContent string) (RunTurnResult
 	}
 	emit(Event{Type: EventTurnStart})
 
-	userMsg := llm.TextMessage(llm.RoleUser, userContent)
-	e.appendMessage(userMsg)
-
+	// Compact before appending the new user message so Compact() reuses the hot prior prefix.
 	if e.shouldAutoCompact(lastTokens) {
 		_, _ = e.Compact(ctx)
 	}
+
+	e.mu.Lock()
+	notice := e.pendingModeNotice
+	e.pendingModeNotice = ""
+	if notice != "" {
+		e.effectiveMode = notice
+	}
+	e.mu.Unlock()
+	if notice == "plan" {
+		userContent = "[Mode switched to PLAN (read-only): do not modify files or run mutating commands.]\n\n" + userContent
+	} else if notice == "build" {
+		userContent = "[Mode switched to BUILD: edits and verification commands are permitted.]\n\n" + userContent
+	}
+
+	userMsg := llm.TextMessage(llm.RoleUser, userContent)
+	e.appendMessage(userMsg)
 
 	var totalUsage llm.Usage
 	checkpointedThisTurn := false
@@ -431,6 +478,7 @@ func (e *Engine) RunTurn(ctx context.Context, userContent string) (RunTurnResult
 		sysPrompt := e.systemPrompt
 		model := e.model
 		reasoning := e.reasoning
+		cacheKey := e.promptCacheKeyLocked()
 		msgs := append([]llm.Message(nil), e.messages...)
 		e.mu.Unlock()
 
@@ -445,7 +493,7 @@ func (e *Engine) RunTurn(ctx context.Context, userContent string) (RunTurnResult
 			Messages:        msgs,
 			Tools:           specs,
 			ReasoningEffort: reasoning,
-			PromptCacheKey:  sid,
+			PromptCacheKey:  cacheKey,
 		}
 
 		stepStart := time.Now()

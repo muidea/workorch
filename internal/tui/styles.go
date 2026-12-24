@@ -1,35 +1,33 @@
 package tui
 
-import "github.com/charmbracelet/lipgloss"
+import (
+	glamouransi "github.com/charmbracelet/glamour/ansi"
+	glamourstyles "github.com/charmbracelet/glamour/styles"
+	"github.com/charmbracelet/lipgloss"
+)
 
 var (
-	colorAccent   = lipgloss.AdaptiveColor{Light: "55", Dark: "63"}
-	colorBorder   = lipgloss.AdaptiveColor{Light: "250", Dark: "238"}
-	colorMuted    = lipgloss.AdaptiveColor{Light: "244", Dark: "243"}
-	colorText     = lipgloss.AdaptiveColor{Light: "235", Dark: "252"}
-	colorUserBar  = lipgloss.AdaptiveColor{Light: "31", Dark: "81"}
-	colorBuild    = lipgloss.AdaptiveColor{Light: "28", Dark: "42"}
-	colorPlan     = lipgloss.AdaptiveColor{Light: "130", Dark: "214"}
-	colorWarn     = lipgloss.AdaptiveColor{Light: "166", Dark: "214"}
-	colorError    = lipgloss.AdaptiveColor{Light: "160", Dark: "196"}
-	colorSuccess  = lipgloss.AdaptiveColor{Light: "28", Dark: "42"}
-	colorTodo     = lipgloss.AdaptiveColor{Light: "25", Dark: "110"}
-	colorPopupBg  = lipgloss.AdaptiveColor{Light: "254", Dark: "236"}
-	colorSelectBg = lipgloss.AdaptiveColor{Light: "153", Dark: "60"}
-	colorBadgeBg  = lipgloss.AdaptiveColor{Light: "252", Dark: "237"}
+	colorAccent  = lipgloss.AdaptiveColor{Light: "55", Dark: "63"}
+	colorBorder  = lipgloss.AdaptiveColor{Light: "250", Dark: "238"}
+	colorMuted   = lipgloss.AdaptiveColor{Light: "244", Dark: "243"}
+	colorUserBar = lipgloss.AdaptiveColor{Light: "31", Dark: "81"}
+	colorBuild   = lipgloss.AdaptiveColor{Light: "28", Dark: "42"}
+	colorPlan    = lipgloss.AdaptiveColor{Light: "130", Dark: "214"}
+	colorWarn    = lipgloss.AdaptiveColor{Light: "166", Dark: "214"}
+	colorError   = lipgloss.AdaptiveColor{Light: "160", Dark: "196"}
+	colorSuccess = lipgloss.AdaptiveColor{Light: "28", Dark: "42"}
+	colorTodo    = lipgloss.AdaptiveColor{Light: "25", Dark: "110"}
 )
 
 var (
 	headerBarStyle = lipgloss.NewStyle().
-			Foreground(colorText).
-			Background(colorBadgeBg).
+			Border(lipgloss.NormalBorder(), false, false, true, false).
+			BorderForeground(colorBorder).
 			Padding(0, 1)
 
 	brandStyle = lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.AdaptiveColor{Light: "15", Dark: "15"}).
-			Background(colorAccent).
-			Padding(0, 1)
+			Foreground(colorAccent)
 
 	buildBadgeStyle = lipgloss.NewStyle().
 			Bold(true).
@@ -45,8 +43,7 @@ var (
 	userBlockStyle = lipgloss.NewStyle().
 			Border(lipgloss.NormalBorder(), false, false, false, true).
 			BorderForeground(colorUserBar).
-			PaddingLeft(1).
-			Foreground(colorText)
+			PaddingLeft(1)
 
 	userLabelStyle = lipgloss.NewStyle().
 			Bold(true).
@@ -100,13 +97,11 @@ var (
 	popupBoxStyle = lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(colorBorder).
-			Background(colorPopupBg).
 			Padding(0, 1)
 
 	popupSelectedStyle = lipgloss.NewStyle().
 				Bold(true).
-				Background(colorSelectBg).
-				Foreground(lipgloss.AdaptiveColor{Light: "235", Dark: "255"})
+				Foreground(colorAccent)
 
 	hintStyle = lipgloss.NewStyle().
 			Foreground(colorMuted)
@@ -124,3 +119,39 @@ var (
 			BorderForeground(colorBorder).
 			Padding(0, 1)
 )
+
+func strPtr(s string) *string { return &s }
+
+// buildGlamourStyle returns a copy of Glamour's light/dark StyleConfig with all
+// hardcoded background fills removed so rendered markdown inherits the terminal background.
+func buildGlamourStyle(mode string) glamouransi.StyleConfig {
+	var cfg glamouransi.StyleConfig
+	if mode == "light" {
+		cfg = glamourstyles.LightStyleConfig
+		cfg.H1.Color = strPtr("55")
+		cfg.Code.Color = strPtr("166")
+	} else {
+		cfg = glamourstyles.DarkStyleConfig
+		cfg.H1.Color = strPtr("63")
+		cfg.Code.Color = strPtr("203")
+	}
+	cfg.Document.Color = nil
+	cfg.H1.BackgroundColor = nil
+	cfg.H1.Prefix = "# "
+	cfg.H1.Suffix = ""
+	cfg.Code.BackgroundColor = nil
+	cfg.Code.Prefix = ""
+	cfg.Code.Suffix = ""
+	if cfg.CodeBlock.Chroma != nil {
+		c := *cfg.CodeBlock.Chroma
+		c.Background.BackgroundColor = nil
+		c.Error.BackgroundColor = nil
+		if mode == "light" {
+			c.Error.Color = strPtr("#D70000")
+		} else {
+			c.Error.Color = strPtr("#FF5F5F")
+		}
+		cfg.CodeBlock.Chroma = &c
+	}
+	return cfg
+}

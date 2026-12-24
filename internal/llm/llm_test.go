@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -370,5 +371,150 @@ func TestThinkingOnlyDropRetriesWithResetAndResponsesFallbacks(t *testing.T) {
 	uses := msg.ToolUses()
 	if len(uses) != 1 || uses[0].ToolCallID != "call_9" || uses[0].ToolName != "shell" || uses[0].Arguments != `{"command":"ls"}` {
 		t.Fatalf("unexpected tool uses from output_item.done: %+v", uses)
+	}
+}
+
+func TestAnthropicCacheControlBreakpoints(t *testing.T) {
+	p := NewAnthropicProvider("anthropic", "https://api.anthropic.com", "k", "claude-sonnet-4", 200000, 1024, 5*time.Second)
+
+	hasEphemeral := func(m map[string]any) bool {
+		cc, ok := m["cache_control"].(map[string]any)
+		return ok && cc["type"] == "ephemeral"
+	}
+
+	cases := []struct {
+		name string
+		msgs []Message
+	}{
+		{
+			name: "user-last",
+			msgs: []Message{TextMessage(RoleUser, "hello")},
+		},
+		{
+			name: "tool-result-last",
+			msgs: []Message{
+				TextMessage(RoleUser, "read"),
+				{Role: RoleAssistant, Content: []ContentBlock{{Type: "tool_use", ToolCallID: "t1", ToolName: "read_file", Arguments: `{"path":"a.go"}`}}},
+				{Role: RoleTool, Content: []ContentBlock{
+					{Type: "tool_result", ToolCallID: "t1", Text: "package a"},
+					{Type: "tool_result", ToolCallID: "t2", Text: "package b"},
+				}},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		raw, _, err := p.buildPayload(ChatRequest{
+			SystemPrompt: "sys prompt",
+			Tools: []ToolSpec{
+				{Name: "a", Parameters: map[string]any{"type": "object"}},
+				{Name: "b", Parameters: map[string]any{"type": "object"}},
+			},
+			Messages: tc.msgs,
+		})
+		if err != nil {
+			t.Fatalf("%s: buildPayload failed: %v", tc.name, err)
+		}
+		var body map[string]any
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatalf("%s: unmarshal failed: %v", tc.name, err)
+		}
+		sysBlocks := body["system"].([]any)
+		if !hasEphemeral(sysBlocks[0].(map[string]any)) {
+			t.Fatalf("%s: expected cache_control on system block", tc.name)
+		}
+		tools := body["tools"].([]any)
+		if hasEphemeral(tools[0].(map[string]any)) || !hasEphemeral(tools[1].(map[string]any)) {
+			t.Fatalf("%s: expected cache_control only on last tool", tc.name)
+		}
+		msgs := body["messages"].([]any)
+		lastMsg := msgs[len(msgs)-1].(map[string]any)
+		content := lastMsg["content"].([]any)
+		if !hasEphemeral(content[len(content)-1].(map[string]any)) {
+			t.Fatalf("%s: expected cache_control on last content block of last message", tc.name)
+		}
+		if len(content) > 1 && hasEphemeral(content[0].(map[string]any)) {
+			t.Fatalf("%s: expected cache_control only on last block of last message", tc.name)
+		}
+	}
+
+	// Merging consecutive tool_result + user messages into one user turn (compact path).
+	rawMerged, _, err := p.buildPayload(ChatRequest{
+		Messages: []Message{
+			TextMessage(RoleUser, "start"),
+			{Role: RoleAssistant, Content: []ContentBlock{{Type: "tool_use", ToolCallID: "t1", ToolName: "read_file", Arguments: `{}`}}},
+			{Role: RoleTool, Content: []ContentBlock{{Type: "tool_result", ToolCallID: "t1", Text: "ok"}}},
+			TextMessage(RoleUser, "summarize"),
+		},
+	})
+	if err != nil {
+		t.Fatalf("anthropic merge buildPayload failed: %v", err)
+	}
+	var mergedBody map[string]any
+	if err := json.Unmarshal(rawMerged, &mergedBody); err != nil {
+		t.Fatalf("anthropic merge unmarshal failed: %v", err)
+	}
+	mMsgs := mergedBody["messages"].([]any)
+	if len(mMsgs) != 3 {
+		t.Fatalf("expected 3 alternating messages after merging tool+user, got %d: %+v", len(mMsgs), mMsgs)
+	}
+	lastContent := mMsgs[2].(map[string]any)["content"].([]any)
+	if len(lastContent) != 2 || !hasEphemeral(lastContent[1].(map[string]any)) {
+		t.Fatalf("expected merged user message with 2 blocks and ephemeral on last, got %+v", lastContent)
+	}
+
+	// Skip thinking and empty text blocks when placing tail cache_control.
+	rawSkip, _, err := p.buildPayload(ChatRequest{
+		Messages: []Message{
+			TextMessage(RoleUser, "hello"),
+			{Role: RoleAssistant, Content: []ContentBlock{
+				{Type: "text", Text: "answer"},
+				{Type: "thinking", Text: "thought", Signature: "sig"},
+				{Type: "text", Text: ""},
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("anthropic skip buildPayload failed: %v", err)
+	}
+	var skipBody map[string]any
+	if err := json.Unmarshal(rawSkip, &skipBody); err != nil {
+		t.Fatalf("anthropic skip unmarshal failed: %v", err)
+	}
+	sMsgs := skipBody["messages"].([]any)
+	aContent := sMsgs[1].(map[string]any)["content"].([]any)
+	if !hasEphemeral(aContent[0].(map[string]any)) {
+		t.Fatalf("expected cache_control on non-empty text block, got %+v", aContent)
+	}
+	if hasEphemeral(aContent[1].(map[string]any)) || hasEphemeral(aContent[2].(map[string]any)) {
+		t.Fatalf("expected thinking/empty text blocks skipped for cache_control, got %+v", aContent)
+	}
+}
+
+func TestGeminiMergesAdjacentUserTurns(t *testing.T) {
+	p := NewGeminiProvider("gemini", "https://generativelanguage.googleapis.com", "k", "gemini-2.5-pro", 1000000, 1024, 5*time.Second)
+	raw, _, err := p.buildPayload(ChatRequest{
+		Messages: []Message{
+			TextMessage(RoleUser, "start"),
+			{Role: RoleAssistant, Content: []ContentBlock{{Type: "tool_use", ToolCallID: "t1", ToolName: "read_file", Arguments: `{}`}}},
+			{Role: RoleTool, Content: []ContentBlock{{Type: "tool_result", ToolCallID: "t1", ToolName: "read_file", Text: "ok"}}},
+			TextMessage(RoleUser, "summarize"),
+		},
+	})
+	if err != nil {
+		t.Fatalf("gemini buildPayload failed: %v", err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatalf("gemini unmarshal failed: %v", err)
+	}
+	contents := body["contents"].([]any)
+	if len(contents) != 3 {
+		t.Fatalf("expected 3 alternating contents after merging tool+user, got %d: %+v", len(contents), contents)
+	}
+	last := contents[2].(map[string]any)
+	parts := last["parts"].([]any)
+	if last["role"] != "user" || len(parts) != 2 {
+		t.Fatalf("expected merged user content with 2 parts, got %+v", last)
 	}
 }

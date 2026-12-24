@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/muidea/workorch/internal/llm"
 	"github.com/muidea/workorch/internal/session"
@@ -12,6 +13,7 @@ import (
 const (
 	compactionThresholdRatio = 0.80
 	defaultKeepTailMessages  = 4
+	compactInstruction       = "Do NOT call any tools. Respond with plain text only: summarize the conversation so far into concise factual bullet points covering user goals, key findings, files modified, decisions made, and open tasks. Preserve exact file paths, identifiers, and error messages."
 )
 
 // estimateMessageTokens gives a conservative token estimate (~4 bytes/token).
@@ -46,12 +48,16 @@ func (e *Engine) shouldAutoCompact(lastPromptTokens int) bool {
 }
 
 // Compact summarizes earlier conversation messages into a structured compact record
-// while keeping the static system prefix untouched and preserving the most recent tail.
+// while reusing the active static system prompt, tool specs, cache key, and head prefix
+// so the compaction call hits the hot KV cache.
 func (e *Engine) Compact(ctx context.Context) (string, error) {
 	e.mu.Lock()
 	msgs := append([]llm.Message(nil), e.messages...)
 	prov := e.provider
 	model := e.model
+	sysPrompt := e.systemPrompt
+	cacheKey := e.promptCacheKeyLocked()
+	sess := e.sess
 	e.mu.Unlock()
 
 	if len(msgs) <= defaultKeepTailMessages {
@@ -69,39 +75,52 @@ func (e *Engine) Compact(ctx context.Context) (string, error) {
 	head := msgs[:split]
 	tail := msgs[split:]
 
-	var transcript strings.Builder
-	for _, m := range head {
-		fmt.Fprintf(&transcript, "[%s]\n", m.Role)
-		for _, b := range m.Content {
-			switch b.Type {
-			case "text":
-				transcript.WriteString(b.Text)
-				transcript.WriteByte('\n')
-			case "tool_use":
-				fmt.Fprintf(&transcript, "tool_use %s(%s)\n", b.ToolName, truncateForSummary(b.Arguments, 300))
-			case "tool_result":
-				fmt.Fprintf(&transcript, "tool_result(%s): %s\n", b.ToolCallID, truncateForSummary(b.Text, 300))
-			}
-		}
+	var specs []llm.ToolSpec
+	if e.registry != nil {
+		specs = e.registry.ToolSpecs()
 	}
 
+	compactMsgs := make([]llm.Message, 0, len(head)+1)
+	compactMsgs = append(compactMsgs, head...)
+	compactMsgs = append(compactMsgs, llm.TextMessage(llm.RoleUser, compactInstruction))
+
 	req := llm.ChatRequest{
-		Model:        model,
-		SystemPrompt: "Summarize the conversation history below into concise factual bullet points covering: user goals, key findings, files modified, decisions made, and open tasks. Preserve exact file paths, identifiers, and error messages.",
-		Messages:     []llm.Message{llm.TextMessage(llm.RoleUser, transcript.String())},
-		MaxTokens:    1024,
+		Model:          model,
+		SystemPrompt:   sysPrompt,
+		Messages:       compactMsgs,
+		Tools:          specs,
+		PromptCacheKey: cacheKey,
+		MaxTokens:      4096,
 	}
-	summaryMsg, _, err := prov.Stream(ctx, req, nil)
+	start := time.Now()
+	summaryMsg, usage, err := prov.Stream(ctx, req, nil)
+	dur := time.Since(start).Milliseconds()
 	if err != nil {
 		return "", fmt.Errorf("compact conversation: %w", err)
+	}
+	e.mu.Lock()
+	e.trace.InputTokens += usage.InputTokens
+	e.trace.CachedInputTokens += usage.CachedInputTokens
+	e.trace.OutputTokens += usage.OutputTokens
+	e.trace.TotalDurationMs += dur
+	e.mu.Unlock()
+	if sess != nil {
+		_ = sess.Append(session.RecordTrace, session.TracePayload{
+			Step:              0,
+			InputTokens:       usage.InputTokens,
+			CachedInputTokens: usage.CachedInputTokens,
+			OutputTokens:      usage.OutputTokens,
+			DurationMs:        dur,
+			ToolCalls:         0,
+		})
 	}
 	summary := strings.TrimSpace(summaryMsg.PlainText())
 	if summary == "" {
 		summary = "Earlier conversation condensed."
 	}
 
-	if e.sess != nil {
-		_ = e.sess.Append(session.RecordCompact, session.CompactPayload{
+	if sess != nil {
+		_ = sess.Append(session.RecordCompact, session.CompactPayload{
 			Summary:       summary,
 			DroppedCount:  len(head),
 			KeepTailCount: len(tail),
@@ -111,14 +130,9 @@ func (e *Engine) Compact(ctx context.Context) (string, error) {
 	summaryUserMsg := llm.TextMessage(llm.RoleUser, "[Previous conversation summary]\n"+summary)
 	e.mu.Lock()
 	e.messages = append([]llm.Message{summaryUserMsg}, tail...)
+	e.pendingModeNotice = ""
+	e.rebuildSystemPromptLocked()
 	e.lastPromptTokens = estimateMessageTokens(e.systemPrompt, e.messages)
 	e.mu.Unlock()
 	return summary, nil
-}
-
-func truncateForSummary(s string, limit int) string {
-	if len(s) <= limit {
-		return s
-	}
-	return s[:limit] + "..."
 }

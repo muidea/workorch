@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/muidea/workorch/internal/permission"
 )
@@ -62,6 +63,9 @@ func newFeedbackInput() textinput.Model {
 	ti := textinput.New()
 	ti.Placeholder = "Tell the agent why you denied and what to do instead..."
 	ti.CharLimit = 512
+	ti.PromptStyle = lipgloss.NewStyle().Foreground(colorUserBar)
+	ti.TextStyle = lipgloss.NewStyle()
+	ti.PlaceholderStyle = lipgloss.NewStyle().Foreground(colorMuted)
 	return ti
 }
 

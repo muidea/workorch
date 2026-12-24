@@ -66,13 +66,25 @@ func (p *GeminiProvider) buildPayload(req ChatRequest) ([]byte, string, error) {
 		model = p.model
 	}
 	var contents []map[string]any
+	appendUserParts := func(parts []map[string]any) {
+		if len(parts) == 0 {
+			return
+		}
+		if len(contents) > 0 && contents[len(contents)-1]["role"] == "user" {
+			if prev, ok := contents[len(contents)-1]["parts"].([]map[string]any); ok {
+				contents[len(contents)-1]["parts"] = append(prev, parts...)
+				return
+			}
+		}
+		contents = append(contents, map[string]any{
+			"role":  "user",
+			"parts": parts,
+		})
+	}
 	for _, m := range req.Messages {
 		switch m.Role {
 		case RoleUser:
-			contents = append(contents, map[string]any{
-				"role":  "user",
-				"parts": []map[string]any{{"text": m.PlainText()}},
-			})
+			appendUserParts([]map[string]any{{"text": m.PlainText()}})
 		case RoleAssistant:
 			var parts []map[string]any
 			for _, b := range m.Content {
@@ -101,7 +113,7 @@ func (p *GeminiProvider) buildPayload(req ChatRequest) ([]byte, string, error) {
 					})
 				}
 			}
-			contents = append(contents, map[string]any{"role": "user", "parts": parts})
+			appendUserParts(parts)
 		}
 	}
 	body := map[string]any{"contents": contents}
