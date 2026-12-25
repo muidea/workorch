@@ -1,7 +1,7 @@
 BINARY    := ./bin/workorch
 CMD       := ./cmd/workorch
 DIST      := ./dist
-VERSION   ?= $(shell git describe --tags --exact-match 2>/dev/null || echo v0.3.0)
+VERSION   ?= $(shell git describe --tags --exact-match 2>/dev/null || echo v0.3.1)
 COMMIT    ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 DATE      ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS   := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildDate=$(DATE)
