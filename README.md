@@ -128,7 +128,7 @@ workorch --resume
 # 环境与配置体检（自动脱敏 API Key）
 workorch doctor
 
-# 检查或原地升级当前版本
+# 检查或原地升级当前版本（优先使用 HTTP_PROXY/HTTPS_PROXY/ALL_PROXY，未设置时自动读取系统代理：Linux GNOME/KDE、macOS scutil、Windows WinHTTP 手动/PAC/WPAD 及注册表回退）
 workorch upgrade --check
 workorch upgrade
 

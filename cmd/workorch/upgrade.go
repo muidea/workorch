@@ -18,7 +18,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -151,7 +150,7 @@ func runUpgrade(ctx context.Context, cfg upgradeConfig) error {
 		cfg.Out = os.Stdout
 	}
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = &http.Client{Timeout: 2 * time.Minute}
+		cfg.HTTPClient = newUpgradeHTTPClient(ctx)
 	}
 
 	ext, binName, err := platformArchiveSpec(cfg.GOOS, cfg.GOARCH)
@@ -275,14 +274,16 @@ func runUpgrade(ctx context.Context, cfg upgradeConfig) error {
 
 func resolveLatestReleaseTag(ctx context.Context, cfg upgradeConfig) (string, error) {
 	apiURL := fmt.Sprintf("%s/repos/%s/releases/latest", strings.TrimRight(cfg.APIBaseURL, "/"), cfg.Repo)
-	if tag, err := fetchLatestTagFromAPI(ctx, cfg.HTTPClient, apiURL, cfg.CurrentVersion); err == nil && tag != "" {
+	tag, apiErr := fetchLatestTagFromAPI(ctx, cfg.HTTPClient, apiURL, cfg.CurrentVersion)
+	if apiErr == nil && tag != "" {
 		return normalizeReleaseTag(tag), nil
 	}
 	webURL := fmt.Sprintf("%s/%s/releases/latest", strings.TrimRight(cfg.WebBaseURL, "/"), cfg.Repo)
-	if tag, err := fetchLatestTagFromRedirect(ctx, cfg.HTTPClient, webURL, cfg.CurrentVersion); err == nil && tag != "" {
+	tag, webErr := fetchLatestTagFromRedirect(ctx, cfg.HTTPClient, webURL, cfg.CurrentVersion)
+	if webErr == nil && tag != "" {
 		return normalizeReleaseTag(tag), nil
 	}
-	return "", fmt.Errorf("failed to resolve latest release tag for %s (pass --version <vX.Y.Z> explicitly)", cfg.Repo)
+	return "", fmt.Errorf("failed to resolve latest release tag for %s (api: %v; redirect: %v; pass --version <vX.Y.Z> explicitly)", cfg.Repo, apiErr, webErr)
 }
 
 func fetchLatestTagFromAPI(ctx context.Context, client *http.Client, apiURL, curVer string) (string, error) {

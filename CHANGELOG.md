@@ -2,6 +2,11 @@
 
 All notable changes to WorkOrch are documented in this file.
 
+## [Unreleased]
+
+### Added
+- Automatic cross-platform system proxy detection for `workorch upgrade` (respects `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` first; falls back to Linux GNOME/KDE, macOS `scutil --proxy`, and Windows WinHTTP manual/PAC/WPAD with loopback short-circuit, 2s timeouts, and `reg query` fallback), plus underlying `api`/`redirect` error details when release lookup fails.
+
 ## [v0.3.0] - 2026-12-25
 
 ### Added
