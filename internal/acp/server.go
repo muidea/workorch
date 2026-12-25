@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -32,14 +33,29 @@ type ServerConfig struct {
 }
 
 type acpSession struct {
-	id         string
-	cwd        string
-	engine     *agent.Engine
-	sess       *session.Session
-	mcpMgr     *mcpclient.Manager
-	turnMu     sync.Mutex
-	cancelTurn context.CancelFunc
-	closed     bool
+	id             string
+	cwd            string
+	engine         *agent.Engine
+	sess           *session.Session
+	mcpMgr         *mcpclient.Manager
+	providers      map[string]config.ProviderConfig // runtime-only effective provider map
+	cfgMu          sync.RWMutex
+	activeProvider string
+	turnMu         sync.Mutex
+	cancelTurn     context.CancelFunc
+	closed         bool
+}
+
+func (as *acpSession) getActiveProvider() string {
+	as.cfgMu.RLock()
+	defer as.cfgMu.RUnlock()
+	return as.activeProvider
+}
+
+func (as *acpSession) setActiveProvider(name string) {
+	as.cfgMu.Lock()
+	as.activeProvider = name
+	as.cfgMu.Unlock()
 }
 
 // Server serves the Agent Client Protocol v1 over newline-delimited JSON-RPC 2.0 stdio.
@@ -48,9 +64,11 @@ type Server struct {
 	transport *Transport
 	logWriter io.Writer
 
-	mu         sync.Mutex
-	clientCaps ClientCapabilities
-	sessions   map[string]*acpSession
+	mu                  sync.Mutex
+	clientCaps          ClientCapabilities
+	initProviders       map[string]config.ProviderConfig // runtime-only from initialize._meta
+	initDefaultProvider string
+	sessions            map[string]*acpSession
 }
 
 func NewServer(cfg ServerConfig, r io.Reader, w io.Writer) *Server {
@@ -145,9 +163,35 @@ func (s *Server) handleInitialize(params json.RawMessage) (any, *RPCError) {
 			return nil, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
 		}
 	}
+	initProvs, initDefault, _, perr := extractMetaProviders(p.Meta)
+	if perr != nil {
+		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: perr.Error()}
+	}
 	s.mu.Lock()
 	s.clientCaps = p.ClientCapabilities
+	if len(initProvs) > 0 {
+		s.initProviders = initProvs
+	}
+	if initDefault != "" {
+		s.initDefaultProvider = initDefault
+	}
+	mergedInitProvs := s.baselineProvidersLocked()
+	defaultProv := strings.TrimSpace(s.initDefaultProvider)
 	s.mu.Unlock()
+	if defaultProv == "" {
+		defaultProv = strings.TrimSpace(s.cfg.Config.DefaultProvider)
+	}
+	if defaultProv == "" {
+		defaultProv = strings.TrimSpace(s.cfg.Config.Provider.Name)
+	}
+	initMeta := map[string]any{
+		"steering":          map[string]any{"supported": true},
+		"providerInjection": map[string]any{"supported": true},
+		"providers":         buildProviderDescriptors(mergedInitProvs, defaultProv),
+	}
+	if defaultProv != "" {
+		initMeta["defaultProvider"] = defaultProv
+	}
 
 	return InitializeResult{
 		ProtocolVersion: ProtocolVersion,
@@ -172,12 +216,55 @@ func (s *Server) handleInitialize(params json.RawMessage) (any, *RPCError) {
 				Resume: &struct{}{},
 				Close:  &struct{}{},
 			},
-			Meta: map[string]any{
-				"steering": map[string]any{"supported": true},
-			},
+			Meta: initMeta,
 		},
 		AuthMethods: []AuthMethod{},
 	}, nil
+}
+
+func extractMetaProviders(meta map[string]any) (providers map[string]config.ProviderConfig, activeName string, injected bool, err error) {
+	if len(meta) == 0 {
+		return nil, "", false, nil
+	}
+	if rawList, ok := meta["providers"]; ok && rawList != nil {
+		rawBytes, merr := json.Marshal(rawList)
+		if merr != nil {
+			return nil, "", false, fmt.Errorf("encode _meta.providers: %w", merr)
+		}
+		list, perr := config.ParseProviderSpecsJSON(rawBytes)
+		if perr != nil {
+			return nil, "", false, fmt.Errorf("_meta.providers: %w", perr)
+		}
+		if len(list) > 0 {
+			providers = make(map[string]config.ProviderConfig, len(list))
+			for _, pc := range list {
+				providers[pc.Name] = pc
+			}
+			injected = true
+		}
+	}
+	if rawDef, ok := meta["defaultProvider"].(string); ok {
+		if d := strings.TrimSpace(rawDef); d != "" {
+			activeName = d
+		}
+	}
+	if rawSingle, ok := meta["provider"]; ok && rawSingle != nil {
+		m, ok := rawSingle.(map[string]any)
+		if !ok {
+			return nil, "", false, fmt.Errorf("_meta.provider must be an object")
+		}
+		pc, perr := config.ParseProviderSpecMap(m, "")
+		if perr != nil {
+			return nil, "", false, fmt.Errorf("_meta.provider: %w", perr)
+		}
+		if providers == nil {
+			providers = make(map[string]config.ProviderConfig, 1)
+		}
+		providers[pc.Name] = pc
+		activeName = pc.Name
+		injected = true
+	}
+	return providers, activeName, injected, nil
 }
 
 func extractAdditionalRoots(meta map[string]any) ([]string, error) {
@@ -242,6 +329,9 @@ func (s *Server) buildSession(
 	initialState *session.ReplayedState,
 	mcpServers []MCPServerParam,
 	additionalRoots []string,
+	sessProviders map[string]config.ProviderConfig,
+	sessActiveProvider string,
+	sessInjected bool,
 ) (*acpSession, error) {
 	allowedRoots := mergeUniqueStrings(s.cfg.Config.AllowedRoots, additionalRoots)
 	fence, err := permission.NewPathFenceWithPolicy(cwd, allowedRoots, s.cfg.Config.DeniedPaths)
@@ -250,7 +340,66 @@ func (s *Server) buildSession(
 	}
 	s.mu.Lock()
 	caps := s.clientCaps
+	initProvs := s.initProviders
+	initDef := s.initDefaultProvider
 	s.mu.Unlock()
+
+	// Build runtime-only provider snapshot: persisted config fallback <- initialize._meta <- session._meta.
+	effProviders := make(map[string]config.ProviderConfig, len(s.cfg.Config.Providers)+len(initProvs)+len(sessProviders)+1)
+	for k, v := range s.cfg.Config.Providers {
+		effProviders[k] = v
+	}
+	if startupName := strings.TrimSpace(s.cfg.Config.Provider.Name); startupName != "" {
+		if _, exists := effProviders[startupName]; !exists {
+			effProviders[startupName] = s.cfg.Config.Provider
+		}
+	}
+	for k, v := range initProvs {
+		effProviders[k] = v
+	}
+	for k, v := range sessProviders {
+		effProviders[k] = v
+	}
+
+	activeName := strings.TrimSpace(sessActiveProvider)
+	metaActiveOverrode := sessInjected && activeName != ""
+	if activeName == "" && initDef != "" {
+		activeName = initDef
+		metaActiveOverrode = true
+	}
+	if activeName == "" && initialState != nil && strings.TrimSpace(initialState.Meta.Provider) != "" {
+		if _, ok := effProviders[initialState.Meta.Provider]; ok {
+			activeName = initialState.Meta.Provider
+		}
+	}
+	if activeName == "" {
+		activeName = strings.TrimSpace(s.cfg.Config.DefaultProvider)
+	}
+	if activeName == "" {
+		activeName = strings.TrimSpace(s.cfg.Config.Provider.Name)
+	}
+
+	modelHint := ""
+	if !metaActiveOverrode && initialState != nil && strings.TrimSpace(initialState.Meta.Model) != "" {
+		modelHint = initialState.Meta.Model
+	}
+	tempCfg := config.Config{Providers: effProviders, DefaultProvider: activeName}
+	resolvedProv, _ := tempCfg.ResolveProvider(activeName, modelHint)
+	if modelHint == "" && resolvedProv.Model == "" {
+		resolvedProv.Model = s.cfg.Config.Provider.Model
+	}
+
+	var activeLLM llm.Provider
+	useStartupMock := s.cfg.Provider != nil && !metaActiveOverrode &&
+		!sessInjected && len(initProvs) == 0 &&
+		(activeName == s.cfg.Config.Provider.Name || activeName == "")
+	if useStartupMock {
+		activeLLM = s.cfg.Provider
+	} else {
+		activeLLM = llm.NewProvider(resolvedProv)
+	}
+	model := resolvedProv.Model
+	reasoning := resolvedProv.ReasoningEffort
 
 	if mode == "" {
 		mode = s.cfg.Config.DefaultMode
@@ -261,9 +410,11 @@ func (s *Server) buildSession(
 	}
 
 	as := &acpSession{
-		id:   sess.ID,
-		cwd:  fence.Root(),
-		sess: sess,
+		id:             sess.ID,
+		cwd:            fence.Root(),
+		sess:           sess,
+		providers:      effProviders,
+		activeProvider: activeName,
 	}
 
 	var approver permission.Approver
@@ -322,11 +473,6 @@ func (s *Server) buildSession(
 		}
 	}
 
-	model := s.cfg.Config.Provider.Model
-	if initialState != nil && strings.TrimSpace(initialState.Meta.Model) != "" {
-		model = initialState.Meta.Model
-	}
-
 	var checkpointer session.Checkpointer
 	if !s.cfg.Config.DisableGitCheckpoint {
 		checkpointer = session.NewGitCheckpointManager(fence.Root())
@@ -339,14 +485,14 @@ func (s *Server) buildSession(
 		MaxLoopCount: s.cfg.Config.MaxLoopCount,
 		Rules:        rules,
 		Skills:       skills,
-		Provider:     s.cfg.Provider,
+		Provider:     activeLLM,
 		Registry:     reg,
 		Gate:         gate,
 		Session:      sess,
 		InitialState: initialState,
 		Checkpointer: checkpointer,
 		Sink:         sink,
-		Reasoning:    s.cfg.Config.Provider.ReasoningEffort,
+		Reasoning:    reasoning,
 	})
 
 	as.engine = eng
@@ -366,6 +512,10 @@ func (s *Server) handleSessionNew(ctx context.Context, params json.RawMessage) (
 	if rerr != nil {
 		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: rerr.Error()}
 	}
+	sessProvs, sessActive, sessInjected, perr := extractMetaProviders(p.Meta)
+	if perr != nil {
+		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: perr.Error()}
+	}
 	mode := s.cfg.Config.DefaultMode
 	if mode != "plan" {
 		mode = "build"
@@ -376,11 +526,15 @@ func (s *Server) handleSessionNew(ctx context.Context, params json.RawMessage) (
 		Provider: s.cfg.Config.Provider.Name,
 		Mode:     mode,
 	})
-	as, err := s.buildSession(ctx, p.CWD, mode, sess, nil, p.MCPServers, additionalRoots)
+	as, err := s.buildSession(ctx, p.CWD, mode, sess, nil, p.MCPServers, additionalRoots, sessProvs, sessActive, sessInjected)
 	if err != nil {
 		_ = sess.Close()
 		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
 	}
+	sess.UpdatePendingMeta(func(m *session.MetaPayload) {
+		m.Model = as.engine.Model()
+		m.Provider = as.getActiveProvider()
+	})
 	s.mu.Lock()
 	s.sessions[as.id] = as
 	s.mu.Unlock()
@@ -405,6 +559,10 @@ func (s *Server) handleSessionLoad(ctx context.Context, params json.RawMessage, 
 	if rerr != nil {
 		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: rerr.Error()}
 	}
+	sessProvs, sessActive, sessInjected, perr := extractMetaProviders(p.Meta)
+	if perr != nil {
+		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: perr.Error()}
+	}
 	sess, state, err := s.cfg.SessionStore.Open(p.CWD, p.SessionID)
 	if err != nil {
 		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
@@ -413,7 +571,7 @@ func (s *Server) handleSessionLoad(ctx context.Context, params json.RawMessage, 
 	if s.isPlanModeLocked() {
 		mode = "plan"
 	}
-	as, err := s.buildSession(ctx, sess.CWD, mode, sess, state, p.MCPServers, additionalRoots)
+	as, err := s.buildSession(ctx, sess.CWD, mode, sess, state, p.MCPServers, additionalRoots, sessProvs, sessActive, sessInjected)
 	if err != nil {
 		_ = sess.Close()
 		return nil, &RPCError{Code: ErrCodeInternalError, Message: err.Error()}
@@ -580,6 +738,7 @@ func (s *Server) emitConfigOptionUpdate(as *acpSession) {
 		Update: map[string]any{
 			"sessionUpdate": "config_option_update",
 			"configOptions": s.sessionConfigOptions(as),
+			"_meta":         s.sessionMeta(as),
 		},
 	})
 }
@@ -678,6 +837,14 @@ func (s *Server) handleSessionSetConfigOption(params json.RawMessage) (any, *RPC
 			return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "invalid permission_mode"}
 		}
 	case "effort":
+		activePC := s.activeProviderConfig(as)
+		normEffort := strings.ToLower(strings.TrimSpace(p.Value))
+		if len(activePC.Capabilities().ReasoningEffort) == 0 && normEffort != "" && normEffort != "default" && normEffort != "off" {
+			return nil, &RPCError{
+				Code:    ErrCodeInvalidParams,
+				Message: fmt.Sprintf("reasoning effort is not adjustable for provider %q (%s)", activePC.Name, activePC.EffectiveType()),
+			}
+		}
 		if !as.engine.SetReasoningEffort(p.Value) {
 			return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "invalid effort value"}
 		}
@@ -687,6 +854,15 @@ func (s *Server) handleSessionSetConfigOption(params json.RawMessage) (any, *RPC
 			return nil, &RPCError{Code: ErrCodeInvalidParams, Message: "model value must not be empty"}
 		}
 		as.engine.SetModel(val)
+		activeProv := as.getActiveProvider()
+		if s.cfg.ProviderFactory == nil && activeProv != "" {
+			if _, ok := as.providers[activeProv]; ok {
+				tempCfg := config.Config{Providers: as.providers, DefaultProvider: activeProv}
+				resolved, _ := tempCfg.ResolveProvider(activeProv, val)
+				as.engine.SetProvider(llm.NewProvider(resolved))
+				as.engine.SetReasoningEffort(resolved.ReasoningEffort)
+			}
+		}
 	case "provider":
 		name := strings.TrimSpace(p.Value)
 		if name == "" {
@@ -699,8 +875,28 @@ func (s *Server) handleSessionSetConfigOption(params json.RawMessage) (any, *RPC
 			if err != nil {
 				return nil, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
 			}
+			as.setActiveProvider(name)
 		} else {
-			newProv = buildProviderForName(s.cfg.Config.Provider, name, as.engine.Model())
+			tempCfg := config.Config{Providers: as.providers, DefaultProvider: name}
+			if pcfg, matched := tempCfg.ResolveProvider(name, ""); matched {
+				newProv = llm.NewProvider(pcfg)
+				as.setActiveProvider(pcfg.Name)
+				if pcfg.Model != "" {
+					as.engine.SetModel(pcfg.Model)
+				}
+				as.engine.SetReasoningEffort(pcfg.ReasoningEffort)
+			} else {
+				defModel := config.DefaultModelForType(name)
+				if defModel == "" {
+					defModel = as.engine.Model()
+				}
+				newProv = buildProviderForName(s.cfg.Config.Provider, name, defModel)
+				as.setActiveProvider(name)
+				if defModel != "" {
+					as.engine.SetModel(defModel)
+				}
+				as.engine.SetReasoningEffort("")
+			}
 		}
 		as.engine.SetProvider(newProv)
 	default:
@@ -708,7 +904,7 @@ func (s *Server) handleSessionSetConfigOption(params json.RawMessage) (any, *RPC
 	}
 	opts := s.sessionConfigOptions(as)
 	s.emitConfigOptionUpdate(as)
-	return SetConfigOptionResult{ConfigOptions: opts}, nil
+	return SetConfigOptionResult{ConfigOptions: opts, Meta: s.sessionMeta(as)}, nil
 }
 
 func isOpenAIVendor(name string) bool {
@@ -1051,36 +1247,298 @@ func availableModes() []ModeInfo {
 	}
 }
 
+func (s *Server) baselineProvidersLocked() map[string]config.ProviderConfig {
+	out := make(map[string]config.ProviderConfig, len(s.cfg.Config.Providers)+len(s.initProviders)+1)
+	for k, v := range s.cfg.Config.Providers {
+		out[k] = v
+	}
+	if startupName := strings.TrimSpace(s.cfg.Config.Provider.Name); startupName != "" {
+		if _, exists := out[startupName]; !exists {
+			out[startupName] = s.cfg.Config.Provider
+		}
+	}
+	for k, v := range s.initProviders {
+		out[k] = v
+	}
+	return out
+}
+
+func buildProviderDescriptor(pc config.ProviderConfig) ProviderDescriptor {
+	ids := mergeUniqueStrings([]string{pc.Model}, pc.ModelIDs())
+	models := make([]ModelDescriptor, 0, len(ids))
+	for _, id := range ids {
+		eff := pc.ApplyModel(id)
+		models = append(models, ModelDescriptor{
+			ID:              id,
+			ContextWindow:   eff.ContextWindow,
+			MaxTokens:       eff.MaxTokens,
+			ReasoningEffort: eff.ReasoningEffort,
+		})
+	}
+	return ProviderDescriptor{
+		Name:         pc.Name,
+		DefaultModel: pc.Model,
+		Models:       models,
+		Capabilities: pc.Capabilities(),
+	}
+}
+
+func buildProviderDescriptors(provs map[string]config.ProviderConfig, preferred string) []ProviderDescriptor {
+	if len(provs) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(provs))
+	preferred = strings.TrimSpace(preferred)
+	if preferred != "" {
+		if _, ok := provs[preferred]; ok {
+			keys = append(keys, preferred)
+		}
+	}
+	rest := make([]string, 0, len(provs))
+	for k := range provs {
+		if k == preferred {
+			continue
+		}
+		rest = append(rest, k)
+	}
+	sort.Strings(rest)
+	keys = append(keys, rest...)
+	out := make([]ProviderDescriptor, 0, len(keys))
+	for _, k := range keys {
+		pc := provs[k]
+		if strings.TrimSpace(pc.Name) == "" {
+			pc.Name = k
+		}
+		out = append(out, buildProviderDescriptor(pc))
+	}
+	return out
+}
+
+func (s *Server) activeProviderBaseConfig(as *acpSession) config.ProviderConfig {
+	curProv := strings.TrimSpace(as.engine.ProviderName())
+	activeProv := as.getActiveProvider()
+	var pc config.ProviderConfig
+	var found bool
+	if activeProv != "" {
+		pc, found = as.providers[activeProv]
+	}
+	if !found && curProv != "" {
+		pc, found = as.providers[curProv]
+	}
+	if !found {
+		name := activeProv
+		if name == "" {
+			name = curProv
+		}
+		cw := config.DefaultContextWindow
+		if p := as.engine.Provider(); p != nil && p.ContextWindow() > 0 {
+			cw = p.ContextWindow()
+		}
+		pc = config.ProviderConfig{
+			Name:          name,
+			Type:          name,
+			Model:         strings.TrimSpace(as.engine.Model()),
+			ContextWindow: cw,
+			MaxTokens:     config.DefaultMaxTokens,
+		}
+	}
+	if strings.TrimSpace(pc.Name) == "" {
+		if activeProv != "" {
+			pc.Name = activeProv
+		} else {
+			pc.Name = curProv
+		}
+	}
+	return pc
+}
+
+func (s *Server) activeProviderConfig(as *acpSession) config.ProviderConfig {
+	return s.activeProviderBaseConfig(as).ApplyModel(strings.TrimSpace(as.engine.Model()))
+}
+
+func formatTokenCount(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if n >= 1000 && n%1000 == 0 {
+		return fmt.Sprintf("%dk", n/1000)
+	}
+	return fmt.Sprintf("%d", n)
+}
+
+func formatProviderDescription(pc config.ProviderConfig) string {
+	caps := pc.Capabilities()
+	parts := []string{caps.Protocol}
+	if m := strings.TrimSpace(pc.Model); m != "" {
+		parts = append(parts, m)
+	}
+	var tags []string
+	if len(caps.ReasoningEffort) > 0 {
+		tags = append(tags, "effort")
+	}
+	if caps.ImageInput {
+		tags = append(tags, "image")
+	}
+	if caps.PromptCache {
+		tags = append(tags, "cache")
+	}
+	if caps.WebSearch {
+		tags = append(tags, "web_search")
+	}
+	if caps.ReadURL {
+		tags = append(tags, "read_url")
+	}
+	if caps.StrictTools {
+		tags = append(tags, "strict_tools")
+	}
+	if caps.AutoTitle {
+		tags = append(tags, "auto_title")
+	}
+	if caps.SafetyCheck != "" {
+		tags = append(tags, "safety="+caps.SafetyCheck)
+	}
+	if len(tags) > 0 {
+		parts = append(parts, strings.Join(tags, ", "))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func formatModelDescription(pc config.ProviderConfig, modelID string) string {
+	eff := pc.ApplyModel(modelID)
+	var parts []string
+	if cw := formatTokenCount(eff.ContextWindow); cw != "" {
+		parts = append(parts, "ctx "+cw)
+	}
+	if mt := formatTokenCount(eff.MaxTokens); mt != "" {
+		parts = append(parts, "max "+mt)
+	}
+	if re := strings.TrimSpace(eff.ReasoningEffort); re != "" {
+		parts = append(parts, "effort="+re)
+	}
+	return strings.Join(parts, " · ")
+}
+
+func effortOptionValues(levels []string) []ConfigOptionValue {
+	if len(levels) == 0 {
+		return nil
+	}
+	labels := map[string]string{
+		"none":   "None (Disable thinking)",
+		"low":    "Low",
+		"medium": "Medium",
+		"high":   "High",
+		"max":    "Max",
+	}
+	opts := make([]ConfigOptionValue, 0, len(levels)+1)
+	opts = append(opts, ConfigOptionValue{Value: "default", Name: "Default"})
+	for _, lv := range levels {
+		label := labels[lv]
+		if label == "" {
+			label = lv
+		}
+		opts = append(opts, ConfigOptionValue{Value: lv, Name: label})
+	}
+	return opts
+}
+
+func (s *Server) sessionMeta(as *acpSession) map[string]any {
+	activePC := s.activeProviderConfig(as)
+	provs := make(map[string]config.ProviderConfig, len(as.providers)+1)
+	for k, v := range as.providers {
+		provs[k] = v
+	}
+	if activePC.Name != "" {
+		if _, ok := provs[activePC.Name]; !ok {
+			provs[activePC.Name] = activePC
+		}
+	}
+	return map[string]any{
+		"activeProvider": activePC.Name,
+		"activeModel":    as.engine.Model(),
+		"capabilities":   activePC.Capabilities(),
+		"providers":      buildProviderDescriptors(provs, activePC.Name),
+	}
+}
+
 func (s *Server) sessionConfigOptions(as *acpSession) []ConfigOption {
 	effort := as.engine.ReasoningEffort()
 	if effort == "" {
 		effort = "default"
 	}
 
+	activeProv := as.getActiveProvider()
 	curProvider := as.engine.ProviderName()
-	providerChoices := []string{"openai", "openai-responses", "deepseek", "ai-proxy", "anthropic", "gemini"}
-	provOpts := make([]ConfigOptionValue, 0, len(providerChoices)+1)
-	seenProv := make(map[string]bool, len(providerChoices)+1)
-	for _, p := range providerChoices {
-		provOpts = append(provOpts, ConfigOptionValue{Value: p, Name: p})
-		seenProv[p] = true
+	if curProvider == "" {
+		curProvider = activeProv
 	}
-	if curProvider != "" && !seenProv[curProvider] {
-		provOpts = append([]ConfigOptionValue{{Value: curProvider, Name: curProvider}}, provOpts...)
+	baseActivePC := s.activeProviderBaseConfig(as)
+	activePC := baseActivePC.ApplyModel(strings.TrimSpace(as.engine.Model()))
+	provChoices := make([]string, 0, len(as.providers)+len(config.KnownProviderTypes())+1)
+	seenProv := make(map[string]bool)
+	addProv := func(name string) {
+		name = strings.TrimSpace(name)
+		if name == "" || seenProv[name] {
+			return
+		}
+		seenProv[name] = true
+		provChoices = append(provChoices, name)
+	}
+	addProv(curProvider)
+	addProv(activeProv)
+	if len(as.providers) > 0 {
+		keys := make([]string, 0, len(as.providers))
+		for k := range as.providers {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			addProv(k)
+		}
+	}
+	for _, p := range config.KnownProviderTypes() {
+		addProv(p)
+	}
+	provOpts := make([]ConfigOptionValue, 0, len(provChoices))
+	for _, p := range provChoices {
+		pc, ok := as.providers[p]
+		if !ok {
+			pc = config.ProviderConfig{Name: p, Type: p}
+		} else if strings.TrimSpace(pc.Name) == "" {
+			pc.Name = p
+		}
+		provOpts = append(provOpts, ConfigOptionValue{
+			Value:       p,
+			Name:        p,
+			Description: formatProviderDescription(pc),
+		})
 	}
 
 	curModel := as.engine.Model()
-	defaultModel := s.cfg.Config.Provider.Model
+	var defaultModel string
+	var configuredModels []string
+	if pc, ok := as.providers[activeProv]; ok {
+		defaultModel = pc.Model
+		configuredModels = pc.ModelIDs()
+	} else if strings.EqualFold(activeProv, s.cfg.Config.Provider.Name) {
+		defaultModel = s.cfg.Config.Provider.Model
+		configuredModels = s.cfg.Config.Provider.ModelIDs()
+	} else {
+		defaultModel = config.DefaultModelForType(activeProv)
+	}
 	modelList := mergeUniqueStrings(
 		[]string{curModel, defaultModel},
-		s.cfg.Config.Provider.Models,
+		configuredModels,
 	)
 	modelOpts := make([]ConfigOptionValue, 0, len(modelList))
 	for _, m := range modelList {
-		modelOpts = append(modelOpts, ConfigOptionValue{Value: m, Name: m})
+		modelOpts = append(modelOpts, ConfigOptionValue{
+			Value:       m,
+			Name:        m,
+			Description: formatModelDescription(baseActivePC, m),
+		})
 	}
 
-	return []ConfigOption{
+	opts := []ConfigOption{
 		{
 			ID:           "mode",
 			Name:         "Session Mode",
@@ -1103,29 +1561,26 @@ func (s *Server) sessionConfigOptions(as *acpSession) []ConfigOption {
 				{Value: "full_auto", Name: "Full Auto", Description: "Auto-approve in-workspace mutations"},
 			},
 		},
-		{
+	}
+	if effortVals := effortOptionValues(activePC.Capabilities().ReasoningEffort); len(effortVals) > 0 {
+		opts = append(opts, ConfigOption{
 			ID:           "effort",
 			Name:         "Reasoning Effort",
 			Category:     "thought_level",
 			Type:         "select",
 			CurrentValue: effort,
-			Options: []ConfigOptionValue{
-				{Value: "default", Name: "Default"},
-				{Value: "none", Name: "None (Disable thinking)"},
-				{Value: "low", Name: "Low"},
-				{Value: "medium", Name: "Medium"},
-				{Value: "high", Name: "High"},
-				{Value: "max", Name: "Max"},
-			},
-		},
-		{
+			Options:      effortVals,
+		})
+	}
+	opts = append(opts,
+		ConfigOption{
 			ID:           "provider",
 			Name:         "Provider",
 			Type:         "select",
 			CurrentValue: curProvider,
 			Options:      provOpts,
 		},
-		{
+		ConfigOption{
 			ID:           "model",
 			Name:         "Model",
 			Category:     "model",
@@ -1133,7 +1588,8 @@ func (s *Server) sessionConfigOptions(as *acpSession) []ConfigOption {
 			CurrentValue: curModel,
 			Options:      modelOpts,
 		},
-	}
+	)
+	return opts
 }
 
 func (s *Server) sessionResult(as *acpSession) SessionResult {
@@ -1144,6 +1600,7 @@ func (s *Server) sessionResult(as *acpSession) SessionResult {
 			AvailableModes: availableModes(),
 		},
 		ConfigOptions: s.sessionConfigOptions(as),
+		Meta:          s.sessionMeta(as),
 	}
 }
 

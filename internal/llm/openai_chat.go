@@ -20,6 +20,7 @@ const (
 
 // OpenAIChatOptions holds optional sampling and DeepSeek Chat Completions extensions.
 type OpenAIChatOptions struct {
+	Protocol    string // wire protocol ("openai" | "deepseek" | "ai-proxy")
 	Temperature *float64
 	TopP        *float64
 	StrictTools bool
@@ -51,7 +52,9 @@ func (p *OpenAIChatProvider) SetChatOptions(opts OpenAIChatOptions) {
 }
 
 func (p *OpenAIChatProvider) isDeepSeek() bool {
-	return strings.EqualFold(p.name, "deepseek") || strings.Contains(strings.ToLower(p.baseURL), "deepseek.com")
+	return strings.EqualFold(p.opts.Protocol, "deepseek") ||
+		strings.EqualFold(p.name, "deepseek") ||
+		strings.Contains(strings.ToLower(p.baseURL), "deepseek.com")
 }
 
 // NewOpenAIChatProvider constructs a chat-completions streaming provider.

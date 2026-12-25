@@ -217,7 +217,7 @@ func TestCompletionHistoryAndAutoFollow(t *testing.T) {
 	// Slash completion
 	m.input.SetValue("/mo")
 	m.updateCompletion()
-	if m.completion.kind != completionSlash || len(m.completion.items) != 1 || m.completion.items[0].Label != "/model [id]" {
+	if m.completion.kind != completionSlash || len(m.completion.items) != 1 || !strings.HasPrefix(m.completion.items[0].Label, "/model ") {
 		t.Fatalf("expected single /model match for /mo, got %+v", m.completion)
 	}
 	m.applySelectedCompletion()
@@ -1589,4 +1589,111 @@ func TestTUIBatch2Commands(t *testing.T) {
 	if out := m.handleSlashCommand("/init"); !out.handled || !strings.Contains(out.startPrompt, "AGENTS.md") {
 		t.Fatalf("expected /init startPrompt in build mode, got %+v", out)
 	}
+}
+
+func TestTUIProviderAndModelConfigCommandsAndSecretRedaction(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.toml")
+	cfg := config.Default()
+	cfg.ConfigFile = cfgPath
+
+	eng := agent.NewEngine(agent.Options{
+		CWD:      dir,
+		Model:    "gpt-4o",
+		Provider: noopProvider{},
+	})
+	m := NewModel(eng, dir, nil)
+	m.cfg = &cfg
+	m.configPath = cfgPath
+	m.applyWindowSize(100, 30)
+
+	const secret = "sk-super-secret-value-1234"
+
+	// 1. /provider add writes 0600 config.toml without echoing plaintext secret.
+	out := m.handleSlashCommand("/provider add ds deepseek https://api.deepseek.com/v1 deepseek-flash key=" + secret)
+	if !out.handled || strings.Contains(out.notice, secret) || !strings.Contains(out.notice, "sk-...1234") {
+		t.Fatalf("unexpected /provider add notice (must redact secret): %+v", out)
+	}
+	if st, serr := os.Stat(cfgPath); serr != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0o600) {
+		t.Fatalf("expected 0600 config file, stat=%v err=%v", st, serr)
+	}
+
+	// 2. /provider add second provider and test /provider set + masked /provider key overlay.
+	out = m.handleSlashCommand("/provider add oai openai https://api.openai.com/v1 gpt-4o")
+	if !out.handled || !strings.Contains(out.notice, `"oai"`) {
+		t.Fatalf("unexpected second /provider add notice: %+v", out)
+	}
+	out = m.handleSlashCommand("/provider key oai")
+	if !out.handled || !m.secretPromptOpen || m.secretTarget != "oai" {
+		t.Fatalf("expected masked secret prompt opened for oai, got open=%v target=%q", m.secretPromptOpen, m.secretTarget)
+	}
+	m.secretInput.SetValue("sk-masked-oai-5678")
+	if _, _ = m.handleKey(tea.KeyMsg{Type: tea.KeyEnter}); m.secretPromptOpen {
+		t.Fatalf("expected secret prompt closed after Enter")
+	}
+	if last := m.entries[len(m.entries)-1].content; strings.Contains(last, "sk-masked-oai-5678") || !strings.Contains(last, "sk-...5678") {
+		t.Fatalf("masked key save leaked secret or lacked redacted marker: %q", last)
+	}
+
+	// 3. /model add structured model, switch via /model <provider>/<id>, set default, remove.
+	out = m.handleSlashCommand("/model add ds/deepseek-v4-pro context=256000 max_tokens=65536 effort=max")
+	if !out.handled || !strings.Contains(out.notice, "ds/deepseek-v4-pro") {
+		t.Fatalf("unexpected /model add notice: %+v", out)
+	}
+	out = m.handleSlashCommand("/model ds/deepseek-v4-pro")
+	if !out.handled || eng.Model() != "deepseek-v4-pro" || eng.ReasoningEffort() != "max" || cfg.Provider.ContextWindow != 256000 {
+		t.Fatalf("expected switch to ds/deepseek-v4-pro with overrides, notice=%q model=%q effort=%q ctx=%d", out.notice, eng.Model(), eng.ReasoningEffort(), cfg.Provider.ContextWindow)
+	}
+	out = m.handleSlashCommand("/provider default oai")
+	if !out.handled || m.activeProviderName() != "oai" {
+		t.Fatalf("unexpected /provider default notice: %+v active=%q", out, m.activeProviderName())
+	}
+	// Cannot remove active provider; can remove inactive one.
+	if out = m.handleSlashCommand("/provider remove oai"); !strings.Contains(out.notice, "currently active") {
+		t.Fatalf("expected active provider removal blocked, got %+v", out)
+	}
+	if out = m.handleSlashCommand("/provider remove ds"); !strings.Contains(out.notice, "Removed provider") {
+		t.Fatalf("expected inactive provider removal success, got %+v", out)
+	}
+
+	// 4. redactSensitiveCommand strips plaintext keys from history.
+	if r := redactSensitiveCommand("/provider key oai " + secret); strings.Contains(r, secret) {
+		t.Fatalf("expected key redacted in history, got %q", r)
+	}
+	if r := redactSensitiveCommand("/provider set oai key " + secret); strings.Contains(r, secret) {
+		t.Fatalf("expected set key redacted in history, got %q", r)
+	}
+	if r := redactSensitiveCommand("/provider key oai ${OPENAI_API_KEY}"); !strings.Contains(r, "${OPENAI_API_KEY}") {
+		t.Fatalf("expected env ref preserved in history, got %q", r)
+	}
+	if r := redactSensitiveCommand("/provider add ds deepseek https://api.deepseek.com/v1 deepseek-flash key=" + secret); strings.Contains(r, secret) {
+		t.Fatalf("expected add key= redacted in history, got %q", r)
+	}
+	if r := redactSensitiveCommand("/provider add ds deepseek https://api.deepseek.com/v1 deepseek-flash api_key=" + secret); strings.Contains(r, secret) {
+		t.Fatalf("expected add api_key= redacted in history, got %q", r)
+	}
+
+	// 5. Gateway model IDs containing '/' must stay on the active provider instead of mis-splitting.
+	out = m.handleSlashCommand("/model add deepseek-ai/DeepSeek-V3 context=128000")
+	if !out.handled || !strings.Contains(out.notice, "oai/deepseek-ai/DeepSeek-V3") {
+		t.Fatalf("expected slash model ID added under active provider oai, got %+v", out)
+	}
+	out = m.handleSlashCommand("/model deepseek-ai/DeepSeek-V3")
+	if !out.handled || m.activeProviderName() != "oai" || eng.Model() != "deepseek-ai/DeepSeek-V3" {
+		t.Fatalf("expected slash model ID to stay on oai, active=%q model=%q notice=%q", m.activeProviderName(), eng.Model(), out.notice)
+	}
+
+	// 6. /provider set <nonexistent> key validates existence before opening secret prompt.
+	out = m.handleSlashCommand("/provider set nonexistent key")
+	if m.secretPromptOpen || !strings.Contains(out.notice, "not found") {
+		t.Fatalf("expected not found error without opening secret prompt, open=%v notice=%q", m.secretPromptOpen, out.notice)
+	}
+
+	// 7. Mouse drag/wheel events are ignored while secretPromptOpen is true.
+	m.openSecretPrompt("oai")
+	m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 2, Y: 2})
+	if m.sel.active {
+		t.Fatalf("expected mouse drag selection ignored while secret prompt is open")
+	}
+	_, _ = m.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
 }

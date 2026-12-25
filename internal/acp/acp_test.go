@@ -4,7 +4,10 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -343,9 +346,26 @@ func TestACPEndToEndStdioRegression(t *testing.T) {
 	if r := waitResp(); r.Error != nil || strings.TrimSpace(string(r.Result)) != `{}` {
 		t.Fatalf("session/set_mode expected empty object result, got %+v", r)
 	}
+	send(map[string]any{"jsonrpc": "2.0", "id": 14, "method": "session/set_config_option", "params": map[string]any{"sessionId": sr.SessionID, "configId": "effort", "value": "high"}})
+	if r := waitResp(); r.Error != nil || !strings.Contains(string(r.Result), `"currentValue":"high"`) {
+		t.Fatalf("session/set_config_option effort failed: %+v", r)
+	}
 	send(map[string]any{"jsonrpc": "2.0", "id": 11, "method": "session/set_config_option", "params": map[string]any{"sessionId": sr.SessionID, "configId": "provider", "value": "anthropic"}})
-	if r := waitResp(); r.Error != nil || !strings.Contains(string(r.Result), `"currentValue":"anthropic"`) {
-		t.Fatalf("session/set_config_option provider failed: %+v", r)
+	anthResp := waitResp()
+	if anthResp.Error != nil || !strings.Contains(string(anthResp.Result), `"currentValue":"anthropic"`) {
+		t.Fatalf("session/set_config_option provider failed: %+v", anthResp)
+	}
+	var anthCfgRes SetConfigOptionResult
+	if err := json.Unmarshal(anthResp.Result, &anthCfgRes); err != nil {
+		t.Fatal(err)
+	}
+	for _, opt := range anthCfgRes.ConfigOptions {
+		if opt.ID == "effort" {
+			t.Fatalf("expected effort option to be omitted for anthropic, got %+v", anthCfgRes.ConfigOptions)
+		}
+	}
+	if caps, _ := anthCfgRes.Meta["capabilities"].(map[string]any); caps["protocol"] != "anthropic" {
+		t.Fatalf("expected _meta.capabilities.protocol=anthropic, got %+v", anthCfgRes.Meta)
 	}
 	send(map[string]any{"jsonrpc": "2.0", "id": 12, "method": "session/set_config_option", "params": map[string]any{"sessionId": sr.SessionID, "configId": "model", "value": "claude-test"}})
 	if r := waitResp(); r.Error != nil || !strings.Contains(string(r.Result), `"currentValue":"claude-test"`) {
@@ -354,10 +374,6 @@ func TestACPEndToEndStdioRegression(t *testing.T) {
 	send(map[string]any{"jsonrpc": "2.0", "id": 13, "method": "session/set_config_option", "params": map[string]any{"sessionId": sr.SessionID, "configId": "permission_mode", "value": "full_auto"}})
 	if r := waitResp(); r.Error != nil || !strings.Contains(string(r.Result), `"currentValue":"full_auto"`) {
 		t.Fatalf("session/set_config_option permission_mode failed: %+v", r)
-	}
-	send(map[string]any{"jsonrpc": "2.0", "id": 14, "method": "session/set_config_option", "params": map[string]any{"sessionId": sr.SessionID, "configId": "effort", "value": "high"}})
-	if r := waitResp(); r.Error != nil || !strings.Contains(string(r.Result), `"currentValue":"high"`) {
-		t.Fatalf("session/set_config_option effort failed: %+v", r)
 	}
 	send(map[string]any{"jsonrpc": "2.0", "id": 15, "method": "session/set_config_option", "params": map[string]any{"sessionId": sr.SessionID, "configId": "mode", "value": "build"}})
 	if r := waitResp(); r.Error != nil || !strings.Contains(string(r.Result), `"id":"mode"`) {
@@ -1436,7 +1452,12 @@ func TestACPSessionConfigOptionsIncludesConfiguredModels(t *testing.T) {
 	cfg := config.Default()
 	cfg.SessionDir = sessDir
 	cfg.Provider.Model = "default-m"
-	cfg.Provider.Models = []string{"m-alpha", "default-m", "m-beta", "m-alpha"}
+	cfg.Provider.Models = []config.ModelConfig{
+		{ID: "m-alpha"},
+		{ID: "default-m"},
+		{ID: "m-beta"},
+		{ID: "m-alpha"},
+	}
 
 	send, readResp, _, cleanup := startTestACPServer(t, cfg, &acpScriptProvider{})
 	defer cleanup()
@@ -1579,5 +1600,397 @@ func TestACPMultimodalImagePromptAndEffortOptions(t *testing.T) {
 	lastMsg := req2.Messages[len(req2.Messages)-1]
 	if lastMsg.PlainText() != "line1\nline2" {
 		t.Fatalf("expected multi-text prompt joined with newline, got %q", lastMsg.PlainText())
+	}
+}
+
+func TestACPProviderRuntimeInjectionAndPersistedFallback(t *testing.T) {
+	ws := t.TempDir()
+	sessDir := t.TempDir()
+	homeDir := t.TempDir()
+	cfgPath := filepath.Join(homeDir, "config.toml")
+	origTOML := `defaultProvider = "persisted"
+
+[providers.persisted]
+type = "openai"
+baseURL = "http://127.0.0.1:1/v1"
+apiKey = "sk-persisted-fallback"
+defaultModel = "persisted-model"
+`
+	if err := os.WriteFile(cfgPath, []byte(origTOML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var fallbackHits, injectedHits int
+	var mu sync.Mutex
+	srvFallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		fallbackHits++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"from fallback\"},\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srvFallback.Close()
+	srvInjected := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		if r.Header.Get("Authorization") == "Bearer sk-runtime-only-secret" {
+			injectedHits++
+		}
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"from injected\"},\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srvInjected.Close()
+
+	cfg := config.Default()
+	cfg.SessionDir = sessDir
+	cfg.DefaultProvider = "persisted"
+	cfg.ConfigFile = cfgPath
+	cfg.Providers = map[string]config.ProviderConfig{
+		"persisted": {
+			Name:    "persisted",
+			Type:    "openai",
+			BaseURL: srvFallback.URL + "/v1",
+			APIKey:  "sk-persisted-fallback",
+			Model:   "persisted-model",
+			Models:  []config.ModelConfig{{ID: "persisted-model"}},
+		},
+	}
+	cfg.Provider = cfg.Providers["persisted"]
+
+	send, readResp, _, cleanup := startTestACPServer(t, cfg, nil)
+	defer cleanup()
+
+	// 1. initialize advertises _meta.providerInjection.supported = true.
+	send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": 1}})
+	var initRes InitializeResult
+	if err := json.Unmarshal(readResp("1").Result, &initRes); err != nil {
+		t.Fatal(err)
+	}
+	pi, _ := initRes.AgentCapabilities.Meta["providerInjection"].(map[string]any)
+	if pi == nil || pi["supported"] != true {
+		t.Fatalf("expected _meta.providerInjection.supported=true, got %+v", initRes.AgentCapabilities.Meta)
+	}
+
+	// 2. session/new WITHOUT _meta.provider falls back to persisted config.
+	send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": map[string]any{"cwd": ws}})
+	var sr1 SessionResult
+	if err := json.Unmarshal(readResp("2").Result, &sr1); err != nil {
+		t.Fatal(err)
+	}
+	send(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": map[string]any{"sessionId": sr1.SessionID, "prompt": []map[string]any{{"type": "text", "text": "hi"}}}})
+	if r := readResp("3"); r.Error != nil {
+		t.Fatalf("fallback prompt failed: %+v", r.Error)
+	}
+
+	// 3. session/new WITH _meta.provider injects runtime-only provider with custom model metadata.
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 4, "method": "session/new",
+		"params": map[string]any{
+			"cwd": ws,
+			"_meta": map[string]any{
+				"provider": map[string]any{
+					"name":    "host-ds",
+					"type":    "deepseek",
+					"baseURL": srvInjected.URL + "/v1",
+					"apiKey":  "sk-runtime-only-secret",
+					"model":   "ds-custom",
+					"models": []any{
+						"ds-custom",
+						map[string]any{"id": "ds-pro", "contextWindow": 256000, "reasoningEffort": "max"},
+					},
+				},
+			},
+		},
+	})
+	var sr2 SessionResult
+	if err := json.Unmarshal(readResp("4").Result, &sr2); err != nil {
+		t.Fatal(err)
+	}
+	var provFound, modelFound bool
+	for _, opt := range sr2.ConfigOptions {
+		if opt.ID == "provider" && opt.CurrentValue == "host-ds" {
+			provFound = true
+		}
+		if opt.ID == "model" && opt.CurrentValue == "ds-custom" && len(opt.Options) == 2 {
+			modelFound = true
+		}
+	}
+	if !provFound || !modelFound {
+		t.Fatalf("expected injected provider/model in configOptions, got %+v", sr2.ConfigOptions)
+	}
+	send(map[string]any{"jsonrpc": "2.0", "id": 5, "method": "session/prompt", "params": map[string]any{"sessionId": sr2.SessionID, "prompt": []map[string]any{{"type": "text", "text": "hi"}}}})
+	if r := readResp("5"); r.Error != nil {
+		t.Fatalf("injected prompt failed: %+v", r.Error)
+	}
+
+	mu.Lock()
+	fb, inj := fallbackHits, injectedHits
+	mu.Unlock()
+	if fb != 1 || inj != 1 {
+		t.Fatalf("expected fallbackHits=1 and injectedHits=1, got fb=%d inj=%d", fb, inj)
+	}
+
+	// Verify config.toml was NOT modified and session JSONL does NOT contain apiKey.
+	afterTOML, err := os.ReadFile(cfgPath)
+	if err != nil || string(afterTOML) != origTOML {
+		t.Fatalf("ACP injection must never modify config.toml; err=%v got:\n%s", err, string(afterTOML))
+	}
+	matches, _ := filepath.Glob(filepath.Join(sessDir, "*", "*.jsonl"))
+	for _, p := range matches {
+		data, _ := os.ReadFile(p)
+		if strings.Contains(string(data), "sk-runtime-only-secret") || strings.Contains(string(data), "sk-persisted-fallback") {
+			t.Fatalf("session file %s leaked plaintext API key", p)
+		}
+	}
+}
+
+func TestACPProviderCapabilitiesExposure(t *testing.T) {
+	ws := t.TempDir()
+	sessDir := t.TempDir()
+	cfg := config.Default()
+	cfg.SessionDir = sessDir
+	cfg.DefaultProvider = "corp-ds"
+	cfg.Providers = map[string]config.ProviderConfig{
+		"corp-ds": {
+			Name:          "corp-ds",
+			Type:          "deepseek",
+			BaseURL:       "http://127.0.0.1:1/v1",
+			APIKey:        "sk-persisted-secret-xyz",
+			Model:         "ds-fast",
+			ContextWindow: 128000,
+			MaxTokens:     16000,
+			WebSearch:     true,
+			ReadURL:       true,
+			StrictTools:   true,
+			Models: []config.ModelConfig{
+				{ID: "ds-fast"},
+				{ID: "ds-pro", ContextWindow: 256000, MaxTokens: 64000, ReasoningEffort: "max"},
+			},
+		},
+	}
+	cfg.Provider = cfg.Providers["corp-ds"]
+
+	send, readResp, readNotifs, cleanup := startTestACPServer(t, cfg, nil)
+	defer cleanup()
+
+	// 1. initialize exposes _meta.defaultProvider & _meta.providers with redacted capabilities.
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "initialize",
+		"params": map[string]any{
+			"protocolVersion": 1,
+			"_meta": map[string]any{
+				"providers": []any{
+					map[string]any{
+						"name":    "inj-anth",
+						"type":    "anthropic",
+						"baseURL": "http://127.0.0.1:2",
+						"apiKey":  "sk-injected-anth-secret",
+						"model":   "claude-sonnet-4",
+					},
+				},
+			},
+		},
+	})
+	initRaw := readResp("1")
+	if initRaw.Error != nil {
+		t.Fatalf("initialize failed: %+v", initRaw.Error)
+	}
+	if strings.Contains(string(initRaw.Result), "sk-persisted-secret-xyz") || strings.Contains(string(initRaw.Result), "sk-injected-anth-secret") {
+		t.Fatalf("initialize leaked API key: %s", string(initRaw.Result))
+	}
+	var initRes InitializeResult
+	if err := json.Unmarshal(initRaw.Result, &initRes); err != nil {
+		t.Fatal(err)
+	}
+	if initRes.AgentCapabilities.Meta["defaultProvider"] != "corp-ds" {
+		t.Fatalf("expected defaultProvider=corp-ds, got %+v", initRes.AgentCapabilities.Meta["defaultProvider"])
+	}
+	initProvsRaw, err := json.Marshal(initRes.AgentCapabilities.Meta["providers"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var initProvs []ProviderDescriptor
+	if err := json.Unmarshal(initProvsRaw, &initProvs); err != nil {
+		t.Fatal(err)
+	}
+	if len(initProvs) != 2 || initProvs[0].Name != "corp-ds" || !initProvs[0].Capabilities.WebSearch || !initProvs[0].Capabilities.Configured {
+		t.Fatalf("unexpected initialize provider descriptors: %+v", initProvs)
+	}
+	if initProvs[1].Name != "inj-anth" || initProvs[1].Capabilities.Protocol != "anthropic" || len(initProvs[1].Capabilities.ReasoningEffort) != 0 {
+		t.Fatalf("unexpected injected anthropic descriptor: %+v", initProvs[1])
+	}
+
+	// 2. session/new exposes enriched ConfigOption descriptions + SessionResult._meta.
+	send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": map[string]any{"cwd": ws}})
+	newRaw := readResp("2")
+	if newRaw.Error != nil {
+		t.Fatalf("session/new failed: %+v", newRaw.Error)
+	}
+	if strings.Contains(string(newRaw.Result), "sk-persisted-secret-xyz") || strings.Contains(string(newRaw.Result), "sk-injected-anth-secret") {
+		t.Fatalf("session/new leaked API key: %s", string(newRaw.Result))
+	}
+	var sr SessionResult
+	if err := json.Unmarshal(newRaw.Result, &sr); err != nil {
+		t.Fatal(err)
+	}
+	if sr.Meta["activeProvider"] != "corp-ds" || sr.Meta["activeModel"] != "ds-fast" {
+		t.Fatalf("unexpected SessionResult._meta: %+v", sr.Meta)
+	}
+	var sawEffort, sawDSProvDesc, sawFastModelDesc, sawProModelDesc bool
+	for _, opt := range sr.ConfigOptions {
+		switch opt.ID {
+		case "effort":
+			sawEffort = len(opt.Options) == 6
+		case "provider":
+			for _, v := range opt.Options {
+				if v.Value == "corp-ds" && strings.Contains(v.Description, "deepseek") && strings.Contains(v.Description, "web_search") {
+					sawDSProvDesc = true
+				}
+			}
+		case "model":
+			for _, v := range opt.Options {
+				if v.Value == "ds-fast" && v.Description == "ctx 128k · max 16k" {
+					sawFastModelDesc = true
+				}
+				if v.Value == "ds-pro" && v.Description == "ctx 256k · max 64k · effort=max" {
+					sawProModelDesc = true
+				}
+			}
+		}
+	}
+	if !sawEffort || !sawDSProvDesc || !sawFastModelDesc || !sawProModelDesc {
+		t.Fatalf("missing expected descriptions/effort: effort=%v prov=%v fast=%v pro=%v opts=%+v", sawEffort, sawDSProvDesc, sawFastModelDesc, sawProModelDesc, sr.ConfigOptions)
+	}
+
+	// Switching to ds-pro sets effort=max; switching back to ds-fast must clear stale effort and not pollute descriptions.
+	send(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "session/set_config_option", "params": map[string]any{"sessionId": sr.SessionID, "configId": "model", "value": "ds-pro"}})
+	var proRes SetConfigOptionResult
+	if err := json.Unmarshal(readResp("3").Result, &proRes); err != nil {
+		t.Fatal(err)
+	}
+	for _, opt := range proRes.ConfigOptions {
+		if opt.ID == "model" {
+			for _, v := range opt.Options {
+				if v.Value == "ds-fast" && v.Description != "ctx 128k · max 16k" {
+					t.Fatalf("ds-fast description polluted by active ds-pro model: %q", v.Description)
+				}
+			}
+		}
+		if opt.ID == "effort" && opt.CurrentValue != "max" {
+			t.Fatalf("expected ds-pro to set effort=max, got %q", opt.CurrentValue)
+		}
+	}
+	send(map[string]any{"jsonrpc": "2.0", "id": 31, "method": "session/set_config_option", "params": map[string]any{"sessionId": sr.SessionID, "configId": "model", "value": "ds-fast"}})
+	var fastRes SetConfigOptionResult
+	if err := json.Unmarshal(readResp("31").Result, &fastRes); err != nil {
+		t.Fatal(err)
+	}
+	for _, opt := range fastRes.ConfigOptions {
+		if opt.ID == "effort" && opt.CurrentValue != "default" {
+			t.Fatalf("expected switching back to ds-fast to clear effort to default, got %q", opt.CurrentValue)
+		}
+	}
+
+	// 3. Switch to anthropic -> omits effort, rejects non-default effort with -32602, allows default.
+	send(map[string]any{"jsonrpc": "2.0", "id": 4, "method": "session/set_config_option", "params": map[string]any{"sessionId": sr.SessionID, "configId": "provider", "value": "inj-anth"}})
+	anthRaw := readResp("4")
+	var anthRes SetConfigOptionResult
+	if err := json.Unmarshal(anthRaw.Result, &anthRes); err != nil {
+		t.Fatal(err)
+	}
+	for _, opt := range anthRes.ConfigOptions {
+		if opt.ID == "effort" {
+			t.Fatalf("expected effort omitted for inj-anth, got %+v", anthRes.ConfigOptions)
+		}
+	}
+	if caps, _ := anthRes.Meta["capabilities"].(map[string]any); caps["protocol"] != "anthropic" || caps["promptCache"] != true {
+		t.Fatalf("unexpected inj-anth capabilities meta: %+v", anthRes.Meta)
+	}
+
+	send(map[string]any{"jsonrpc": "2.0", "id": 5, "method": "session/set_config_option", "params": map[string]any{"sessionId": sr.SessionID, "configId": "effort", "value": "high"}})
+	if r := readResp("5"); r.Error == nil || r.Error.Code != ErrCodeInvalidParams {
+		t.Fatalf("expected -32602 rejecting non-default effort on anthropic, got %+v", r)
+	}
+	send(map[string]any{"jsonrpc": "2.0", "id": 6, "method": "session/set_config_option", "params": map[string]any{"sessionId": sr.SessionID, "configId": "effort", "value": "default"}})
+	if r := readResp("6"); r.Error != nil {
+		t.Fatalf("expected effort=default allowed on anthropic, got %+v", r.Error)
+	}
+
+	// 4. Switch to gemini -> omits effort, reports promptCache=false, uses gemini default model, and does not leak corp-ds models.
+	send(map[string]any{"jsonrpc": "2.0", "id": 7, "method": "session/set_config_option", "params": map[string]any{"sessionId": sr.SessionID, "configId": "provider", "value": "gemini"}})
+	var gemRes SetConfigOptionResult
+	if err := json.Unmarshal(readResp("7").Result, &gemRes); err != nil {
+		t.Fatal(err)
+	}
+	if caps, _ := gemRes.Meta["capabilities"].(map[string]any); caps["protocol"] != "gemini" || caps["promptCache"] != false {
+		t.Fatalf("unexpected gemini capabilities meta: %+v", gemRes.Meta)
+	}
+	for _, opt := range gemRes.ConfigOptions {
+		if opt.ID == "model" {
+			if opt.CurrentValue != config.DefaultModelForType("gemini") {
+				t.Fatalf("expected gemini default model %q, got %q", config.DefaultModelForType("gemini"), opt.CurrentValue)
+			}
+			for _, v := range opt.Options {
+				if v.Value == "ds-fast" || v.Value == "ds-pro" {
+					t.Fatalf("gemini model options leaked corp-ds model %q: %+v", v.Value, opt.Options)
+				}
+			}
+		}
+	}
+
+	// Concurrent config/mode updates must be race-free under -race.
+	var rwg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		i := i
+		rwg.Add(2)
+		go func() {
+			defer rwg.Done()
+			send(map[string]any{"jsonrpc": "2.0", "id": fmt.Sprintf("race-m-%d", i), "method": "session/set_mode", "params": map[string]any{"sessionId": sr.SessionID, "modeId": "plan"}})
+		}()
+		go func() {
+			defer rwg.Done()
+			target := "gemini"
+			if i%2 == 0 {
+				target = "corp-ds"
+			}
+			send(map[string]any{"jsonrpc": "2.0", "id": fmt.Sprintf("race-p-%d", i), "method": "session/set_config_option", "params": map[string]any{"sessionId": sr.SessionID, "configId": "provider", "value": target}})
+		}()
+	}
+	rwg.Wait()
+	for i := 0; i < 6; i++ {
+		_ = readResp(fmt.Sprintf("race-m-%d", i))
+		_ = readResp(fmt.Sprintf("race-p-%d", i))
+	}
+
+	// 5. Switch back to corp-ds -> effort restored & config_option_update includes _meta.
+	send(map[string]any{"jsonrpc": "2.0", "id": 8, "method": "session/set_config_option", "params": map[string]any{"sessionId": sr.SessionID, "configId": "provider", "value": "corp-ds"}})
+	var backRes SetConfigOptionResult
+	if err := json.Unmarshal(readResp("8").Result, &backRes); err != nil {
+		t.Fatal(err)
+	}
+	var restoredEffort bool
+	for _, opt := range backRes.ConfigOptions {
+		if opt.ID == "effort" && len(opt.Options) == 6 {
+			restoredEffort = true
+		}
+	}
+	if !restoredEffort {
+		t.Fatalf("expected effort restored after switching back to corp-ds: %+v", backRes.ConfigOptions)
+	}
+	notifs := readNotifs()
+	var sawMetaUpdate bool
+	for _, n := range notifs {
+		p := string(n.Params)
+		if strings.Contains(p, "sk-persisted-secret-xyz") || strings.Contains(p, "sk-injected-anth-secret") {
+			t.Fatalf("session/update leaked API key: %s", p)
+		}
+		if strings.Contains(p, `"config_option_update"`) && strings.Contains(p, `"_meta"`) && strings.Contains(p, `"webSearch":true`) {
+			sawMetaUpdate = true
+		}
+	}
+	if !sawMetaUpdate {
+		t.Fatalf("expected config_option_update to include _meta with capabilities")
 	}
 }

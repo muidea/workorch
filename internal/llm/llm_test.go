@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/muidea/workorch/internal/config"
 )
 
 func TestOpenAIChatStreamToolCallsAndCacheUsage(t *testing.T) {
@@ -822,5 +824,26 @@ func TestMultimodalImageSerializationAcrossProviders(t *testing.T) {
 	rawGem, _, err := gp.buildPayload(ChatRequest{Messages: []Message{imgMsg}})
 	if err != nil || !strings.Contains(string(rawGem), `"inlineData"`) || !strings.Contains(string(rawGem), `"mimeType":"image/png"`) {
 		t.Fatalf("unexpected gemini multimodal payload: err=%v body=%s", err, string(rawGem))
+	}
+}
+
+func TestCustomAliasWithDeepSeekTypeUsesDeepSeekProtocol(t *testing.T) {
+	t.Setenv("ALIAS_DS_KEY", "sk-alias-ds")
+	p := NewProvider(config.ProviderConfig{
+		Name:    "corp-gateway",
+		Type:    "deepseek",
+		BaseURL: "https://internal.proxy.local/beta",
+		APIKey:  "${ALIAS_DS_KEY}",
+		Model:   "deepseek-flash",
+	})
+	chat, ok := p.(*OpenAIChatProvider)
+	if !ok {
+		t.Fatalf("expected *OpenAIChatProvider, got %T", p)
+	}
+	if chat.Name() != "corp-gateway" || !chat.isDeepSeek() || chat.apiKey != "sk-alias-ds" {
+		t.Fatalf("expected alias preserved, DeepSeek protocol enabled, and env key expanded: name=%s isDS=%v", chat.Name(), chat.isDeepSeek())
+	}
+	if got := chat.endpoint(); got != "https://internal.proxy.local/beta/chat/completions" {
+		t.Fatalf("unexpected beta endpoint: %q", got)
 	}
 }

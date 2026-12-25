@@ -2,6 +2,17 @@
 
 All notable changes to WorkOrch are documented in this file.
 
+## [Unreleased]
+
+### Added
+- Multi-provider `[providers.<name>]` configuration with structured per-model overrides (`ModelConfig`: `id`, `contextWindow`, `maxTokens`, `reasoningEffort`), `${ENV_VAR}` secret expansion (raw references preserved across saves), `0600` atomic `SaveConfigFile`, `WORKORCH_PROVIDERS_JSON`, and protocol-aware alias routing in `llm.NewProvider`.
+- TUI `/provider` (`list`, `use`, `default`, `add`, `set`, `key` with masked input overlay, `remove`) and enhanced `/model` (`list`, `<id>`, `<provider>/<id>`, `add`, `remove`, `default`) with Tab completion, input history secret redaction, and dynamic subagent provider tracking.
+- Runtime-only ACP v1 provider auto-injection (`initialize` & `session/{new,load,resume}` `_meta.provider` / `_meta.providers`, `_meta.providerInjection.supported = true`) that never modifies `config.toml` or leaks API keys into session logs, falling back to persisted `config.toml` when omitted.
+- Two-layer ACP v1 provider/model capability exposure: enriched `configOptions` descriptions, protocol-aware dynamic `effort` filtering (omitted and rejecting non-default values on `anthropic`/`gemini`), and redacted `_meta.{activeProvider,activeModel,capabilities,providers}` descriptors (`configured` bool only, zero credential exposure).
+
+### Fixed
+- Preserved slash-containing gateway model IDs in TUI `/model`, added `cfgMu` synchronization for ACP `activeProvider`, cleared stale `reasoningEffort` and cross-provider model lists when switching ACP providers/models, blocked mouse drag/wheel during masked API key input, redacted `api_key=` in history, validated provider existence before `/provider set <name> key`, failed fast on invalid `WORKORCH_PROVIDERS_JSON`, and unified `models[]` `int`/`snake_case` parsing.
+
 ## [v0.2.0] - 2026-12-24
 
 ### Added

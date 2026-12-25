@@ -3,6 +3,7 @@ package acp
 import (
 	"encoding/json"
 
+	"github.com/muidea/workorch/internal/config"
 	"github.com/muidea/workorch/internal/mcpclient"
 )
 
@@ -43,6 +44,7 @@ type InitializeParams struct {
 	ProtocolVersion    int                `json:"protocolVersion"`
 	ClientCapabilities ClientCapabilities `json:"clientCapabilities,omitempty"`
 	ClientInfo         *PeerInfo          `json:"clientInfo,omitempty"`
+	Meta               map[string]any     `json:"_meta,omitempty"`
 }
 
 type ClientCapabilities struct {
@@ -191,14 +193,32 @@ type ConfigOption struct {
 	Options      []ConfigOptionValue `json:"options"`
 }
 
+// ModelDescriptor exposes non-secret per-model parameters over ACP _meta.
+type ModelDescriptor struct {
+	ID              string `json:"id"`
+	ContextWindow   int    `json:"contextWindow,omitempty"`
+	MaxTokens       int    `json:"maxTokens,omitempty"`
+	ReasoningEffort string `json:"reasoningEffort,omitempty"`
+}
+
+// ProviderDescriptor exposes non-secret provider metadata and capabilities over ACP _meta.
+type ProviderDescriptor struct {
+	Name         string                      `json:"name"`
+	DefaultModel string                      `json:"defaultModel,omitempty"`
+	Models       []ModelDescriptor           `json:"models,omitempty"`
+	Capabilities config.ProviderCapabilities `json:"capabilities"`
+}
+
 type SessionResult struct {
 	SessionID     string            `json:"sessionId"`
 	Modes         *SessionModeState `json:"modes,omitempty"`
 	ConfigOptions []ConfigOption    `json:"configOptions,omitempty"`
+	Meta          map[string]any    `json:"_meta,omitempty"`
 }
 
 type SetConfigOptionResult struct {
 	ConfigOptions []ConfigOption `json:"configOptions"`
+	Meta          map[string]any `json:"_meta,omitempty"`
 }
 
 type SessionLoadParams struct {

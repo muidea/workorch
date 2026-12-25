@@ -20,6 +20,7 @@ import (
 	"github.com/charmbracelet/x/term"
 
 	"github.com/muidea/workorch/internal/agent"
+	"github.com/muidea/workorch/internal/config"
 	"github.com/muidea/workorch/internal/llm"
 	"github.com/muidea/workorch/internal/permission"
 	"github.com/muidea/workorch/internal/session"
@@ -82,22 +83,27 @@ func (s *ProgramSink) Emit(_ context.Context, ev agent.Event) error {
 
 // RunOptions configures the interactive Charm TUI program.
 type RunOptions struct {
-	Engine    *agent.Engine
-	CWD       string
-	Store     *session.Store
-	Approver  *TerminalApprover
-	Sink      *ProgramSink
-	ReloadMCP func(ctx context.Context) (string, error)
-	Cleanup   func()
+	Engine     *agent.Engine
+	CWD        string
+	Store      *session.Store
+	Approver   *TerminalApprover
+	Sink       *ProgramSink
+	Config     *config.Config
+	ConfigPath string
+	ReloadMCP  func(ctx context.Context) (string, error)
+	Cleanup    func()
 }
 
 // Model is the root Bubbletea model for interactive CLI/TUI mode.
 type Model struct {
-	engine    *agent.Engine
-	store     *session.Store
-	cwd       string
-	reloadMCP func(ctx context.Context) (string, error)
-	cleanup   func()
+	engine         *agent.Engine
+	store          *session.Store
+	cwd            string
+	cfg            *config.Config
+	configPath     string
+	activeProvider string
+	reloadMCP      func(ctx context.Context) (string, error)
+	cleanup        func()
 
 	viewport      viewport.Model
 	input         textarea.Model
@@ -157,6 +163,11 @@ type Model struct {
 	// Permission picker overlay
 	permPickerOpen bool
 	permPickerIdx  int
+
+	// Masked API key prompt overlay
+	secretPromptOpen bool
+	secretTarget     string
+	secretInput      textinput.Model
 }
 
 // NewModel constructs a TUI Model wired to engine.
@@ -199,6 +210,7 @@ func NewModelWithStore(engine *agent.Engine, cwd string, store *session.Store, c
 		cleanup:       cleanup,
 		input:         ta,
 		feedbackInput: newFeedbackInput(),
+		secretInput:   newSecretInput(),
 		spinner:       sp,
 		glamourStyle:  styleName,
 		autoFollow:    true,
@@ -450,6 +462,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch {
 			case strings.TrimSpace(text) == "":
 				m.setToast("Clipboard is empty.", false)
+			case m.secretPromptOpen:
+				singleLine := strings.ReplaceAll(text, "\n", " ")
+				m.secretInput.SetValue(m.secretInput.Value() + singleLine)
+				m.secretInput.CursorEnd()
+				m.setToast("Pasted API key into masked input.", false)
 			case m.pending != nil && m.pending.feedback:
 				singleLine := strings.ReplaceAll(text, "\n", " ")
 				m.feedbackInput.SetValue(m.feedbackInput.Value() + singleLine)
@@ -510,6 +527,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.ready || m.pickerOpen || m.permPickerOpen {
 			return m, nil
 		}
+		// Masked API key overlay only allows right-click paste.
+		if m.secretPromptOpen {
+			if !tea.MouseEvent(msg).IsWheel() {
+				if cmd, handled := m.handleRightClickPaste(msg); handled {
+					return m, cmd
+				}
+			}
+			return m, nil
+		}
 		// A live approval that is not collecting feedback stays keyboard-only.
 		if m.pending != nil && !m.pending.feedback {
 			return m, nil
@@ -551,7 +577,48 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.toast = ""
 	m.toastErr = false
 
-	// 1. Inline approval overlay captures keys.
+	// 1. Masked API key input overlay captures keys.
+	if m.secretPromptOpen {
+		switch msg.Type {
+		case tea.KeyEsc:
+			m.secretPromptOpen = false
+			m.secretTarget = ""
+			m.secretInput.Reset()
+			m.secretInput.Blur()
+			m.layoutViewport()
+			return m, nil
+		case tea.KeyEnter:
+			target := m.secretTarget
+			val := strings.TrimSpace(m.secretInput.Value())
+			m.secretPromptOpen = false
+			m.secretTarget = ""
+			m.secretInput.Reset()
+			m.secretInput.Blur()
+			notice, err := m.applySecretForProvider(target, val)
+			if err != nil {
+				m.entries = append(m.entries, entry{role: "error", content: "Failed to save API key: " + err.Error(), isError: true})
+			} else {
+				m.entries = append(m.entries, entry{role: "system", content: notice})
+			}
+			m.layoutViewport()
+			m.refreshViewport()
+			return m, nil
+		case tea.KeyCtrlV:
+			return m, readClipboardCmd()
+		case tea.KeyCtrlC:
+			m.secretPromptOpen = false
+			m.secretTarget = ""
+			m.secretInput.Reset()
+			m.secretInput.Blur()
+			m.layoutViewport()
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.secretInput, cmd = m.secretInput.Update(msg)
+		return m, cmd
+	}
+
+	// 2. Inline approval overlay captures keys.
 	if m.pending != nil {
 		if m.pending.feedback {
 			switch msg.Type {
@@ -894,7 +961,7 @@ func (m *Model) submitInput() (tea.Model, tea.Cmd) {
 	}
 	m.input.Reset()
 	m.completion = completionState{}
-	m.pushHistory(val)
+	m.pushHistory(redactSensitiveCommand(val))
 
 	if out := m.handleSlashCommand(val); out.handled {
 		if out.notice != "" {
@@ -1363,6 +1430,8 @@ func (m *Model) renderFooter() string {
 		} else {
 			left = "y once · a sess · n deny · r note · j/k"
 		}
+	case m.secretPromptOpen:
+		left = "Enter save API key · Ctrl+V paste · Esc cancel"
 	case m.permPickerOpen:
 		left = "↑/↓ select · 1-3 quick pick · Enter apply · Esc close"
 	case m.pickerOpen:
@@ -1415,7 +1484,9 @@ func (m *Model) renderBottomSections() string {
 	} else if popup := m.renderCompletionPopup(w); popup != "" {
 		sections = append(sections, popup)
 	}
-	if m.pending != nil {
+	if m.secretPromptOpen {
+		sections = append(sections, m.renderSecretPromptBox(w))
+	} else if m.pending != nil {
 		sections = append(sections, m.renderApprovalBox(w))
 	} else {
 		sections = append(sections, inputBoxStyle.Width(max(14, w-2)).Render(m.input.View()))
@@ -1449,6 +1520,11 @@ func (m *Model) View() string {
 // Run starts the interactive Charm TUI until the user quits.
 func Run(opts RunOptions) error {
 	m := NewModelWithStore(opts.Engine, opts.CWD, opts.Store, opts.Cleanup)
+	m.cfg = opts.Config
+	m.configPath = opts.ConfigPath
+	if opts.Config != nil && opts.Config.Provider.Name != "" {
+		m.activeProvider = opts.Config.Provider.Name
+	}
 	m.reloadMCP = opts.ReloadMCP
 	// Pre-populate terminal size before entering alt screen so the very first frame fills the window.
 	if w, h, err := term.GetSize(os.Stdout.Fd()); err == nil && w > 0 && h > 0 {

@@ -62,19 +62,29 @@ func newDoctorCmd(f *cliFlags) *cobra.Command {
 				}
 			}
 
-			// 2. Provider (strictly redact API key).
-			keyState := "configured"
+			// 2. Provider (strictly redact API keys).
 			keyTag := "[OK]  "
-			if strings.TrimSpace(cfg.Provider.APIKey) == "" {
-				keyState = "not set (set WORKORCH_API_KEY or provider.apiKey in config.toml)"
+			if !cfg.Provider.HasAPIKey() {
 				keyTag = "[WARN]"
 			}
 			reasoning := cfg.Provider.ReasoningEffort
 			if reasoning == "" {
 				reasoning = "default"
 			}
-			fmt.Fprintf(out, "%s provider: name=%s model=%s baseURL=%s reasoning=%s apiKey=%s\n",
-				keyTag, cfg.Provider.Name, cfg.Provider.Model, cfg.Provider.BaseURL, reasoning, keyState)
+			fmt.Fprintf(out, "%s provider: name=%s type=%s model=%s baseURL=%s reasoning=%s apiKey=%s\n",
+				keyTag, cfg.Provider.Name, cfg.Provider.EffectiveType(), cfg.Provider.Model, cfg.Provider.BaseURL, reasoning, cfg.Provider.MaskedAPIKey())
+			if names := cfg.ProviderNames(); len(names) > 0 {
+				var summary []string
+				for _, n := range names {
+					p := cfg.Providers[n]
+					tag := n
+					if n == cfg.DefaultProvider {
+						tag += "*"
+					}
+					summary = append(summary, fmt.Sprintf("%s(%s/%s, key=%s)", tag, p.EffectiveType(), p.Model, p.MaskedAPIKey()))
+				}
+				fmt.Fprintf(out, "[OK]   providers: %s\n", strings.Join(summary, ", "))
+			}
 
 			// 3. Workspace & git.
 			gitInfo := "not a git repository"

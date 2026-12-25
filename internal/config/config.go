@@ -23,38 +23,45 @@ const (
 
 // Config holds the single current runtime configuration for WorkOrch.
 type Config struct {
-	Provider             ProviderConfig    `toml:"provider" json:"provider"`
-	DefaultMode          string            `toml:"defaultMode" json:"defaultMode"`       // "build" | "plan"
-	PermissionMode       string            `toml:"permissionMode" json:"permissionMode"` // "read_only" | "ask" | "full_auto"
-	MaxLoopCount         int               `toml:"maxLoopCount" json:"maxLoopCount"`
-	SessionDir           string            `toml:"sessionDir" json:"sessionDir"`
-	AllowedRoots         []string          `toml:"allowedRoots,omitempty" json:"allowedRoots,omitempty"`
-	DeniedPaths          []string          `toml:"deniedPaths,omitempty" json:"deniedPaths,omitempty"`
-	DisableGitCheckpoint bool              `toml:"disableGitCheckpoint,omitempty" json:"disableGitCheckpoint,omitempty"`
-	MCPServers           []MCPServerConfig `toml:"mcpServers" json:"mcpServers"`
+	DefaultProvider      string                    `toml:"defaultProvider,omitempty" json:"defaultProvider,omitempty"`
+	Providers            map[string]ProviderConfig `toml:"providers,omitempty" json:"providers,omitempty"`
+	DefaultMode          string                    `toml:"defaultMode" json:"defaultMode"`       // "build" | "plan"
+	PermissionMode       string                    `toml:"permissionMode" json:"permissionMode"` // "read_only" | "ask" | "full_auto"
+	MaxLoopCount         int                       `toml:"maxLoopCount" json:"maxLoopCount"`
+	SessionDir           string                    `toml:"sessionDir" json:"sessionDir"`
+	AllowedRoots         []string                  `toml:"allowedRoots,omitempty" json:"allowedRoots,omitempty"`
+	DeniedPaths          []string                  `toml:"deniedPaths,omitempty" json:"deniedPaths,omitempty"`
+	DisableGitCheckpoint bool                      `toml:"disableGitCheckpoint,omitempty" json:"disableGitCheckpoint,omitempty"`
+	MCPServers           []MCPServerConfig         `toml:"mcpServers" json:"mcpServers"`
+
+	// Runtime-only resolved active provider snapshot (never persisted directly to TOML).
+	Provider ProviderConfig `toml:"-" json:"provider"`
 	// LoadedFrom records configuration files actually read (for diagnostics only).
 	LoadedFrom []string `toml:"-" json:"loadedFrom,omitempty"`
+	// ConfigFile records the default target file for interactive saves.
+	ConfigFile string `toml:"-" json:"-"`
 }
 
-// ProviderConfig describes an LLM provider endpoint and model.
+// ProviderConfig describes a named LLM provider endpoint and its models.
 type ProviderConfig struct {
-	Name            string   `toml:"name" json:"name"` // "openai" | "openai-responses" | "deepseek" | "ai-proxy" | "anthropic" | "gemini"
-	BaseURL         string   `toml:"baseURL" json:"baseURL"`
-	APIKey          string   `toml:"apiKey" json:"-"`
-	Model           string   `toml:"model" json:"model"`
-	Models          []string `toml:"models,omitempty" json:"models,omitempty"`
-	ContextWindow   int      `toml:"contextWindow" json:"contextWindow"`
-	MaxTokens       int      `toml:"maxTokens" json:"maxTokens"`
-	TimeoutSeconds  int      `toml:"timeoutSeconds" json:"timeoutSeconds"`
-	ReasoningEffort string   `toml:"reasoningEffort" json:"reasoningEffort,omitempty"`
-	Temperature     *float64 `toml:"temperature,omitempty" json:"temperature,omitempty"`
-	TopP            *float64 `toml:"topP,omitempty" json:"topP,omitempty"`
-	StrictTools     bool     `toml:"strictTools,omitempty" json:"strictTools,omitempty"`
-	WebSearch       bool     `toml:"webSearch,omitempty" json:"webSearch,omitempty"`
-	ReadURL         bool     `toml:"readURL,omitempty" json:"readURL,omitempty"`
-	SafetyCheck     string   `toml:"safetyCheck,omitempty" json:"safetyCheck,omitempty"` // "" | "low" | "high"
-	AutoTitle       bool     `toml:"autoTitle,omitempty" json:"autoTitle,omitempty"`
-	UserID          string   `toml:"userID,omitempty" json:"userID,omitempty"`
+	Name            string        `toml:"-" json:"name"`
+	Type            string        `toml:"type,omitempty" json:"type,omitempty"` // "openai" | "openai-responses" | "deepseek" | "ai-proxy" | "anthropic" | "gemini"
+	BaseURL         string        `toml:"baseURL,omitempty" json:"baseURL,omitempty"`
+	APIKey          string        `toml:"apiKey,omitempty" json:"-"` // literal or ${ENV_VAR}
+	Model           string        `toml:"defaultModel,omitempty" json:"model,omitempty"`
+	Models          []ModelConfig `toml:"models,omitempty" json:"models,omitempty"`
+	ContextWindow   int           `toml:"contextWindow,omitempty" json:"contextWindow,omitempty"`
+	MaxTokens       int           `toml:"maxTokens,omitempty" json:"maxTokens,omitempty"`
+	TimeoutSeconds  int           `toml:"timeoutSeconds,omitempty" json:"timeoutSeconds,omitempty"`
+	ReasoningEffort string        `toml:"reasoningEffort,omitempty" json:"reasoningEffort,omitempty"`
+	Temperature     *float64      `toml:"temperature,omitempty" json:"temperature,omitempty"`
+	TopP            *float64      `toml:"topP,omitempty" json:"topP,omitempty"`
+	StrictTools     bool          `toml:"strictTools,omitempty" json:"strictTools,omitempty"`
+	WebSearch       bool          `toml:"webSearch,omitempty" json:"webSearch,omitempty"`
+	ReadURL         bool          `toml:"readURL,omitempty" json:"readURL,omitempty"`
+	SafetyCheck     string        `toml:"safetyCheck,omitempty" json:"safetyCheck,omitempty"` // "" | "low" | "high"
+	AutoTitle       bool          `toml:"autoTitle,omitempty" json:"autoTitle,omitempty"`
+	UserID          string        `toml:"userID,omitempty" json:"userID,omitempty"`
 }
 
 // MCPServerConfig describes a statically configured MCP server.
@@ -102,6 +109,7 @@ func Default() Config {
 	return Config{
 		Provider: ProviderConfig{
 			Name:           "openai",
+			Type:           "openai",
 			BaseURL:        "https://api.openai.com/v1",
 			Model:          "gpt-4o",
 			ContextWindow:  DefaultContextWindow,
@@ -119,6 +127,7 @@ func Default() Config {
 // CLI Overrides > Env vars > explicit --config > ~/.workorch/config.toml > defaults.
 func Load(_ string, ov Overrides) (Config, error) {
 	cfg := Default()
+	cfg.ConfigFile = DefaultConfigPath(ov.ConfigPath)
 
 	// 1. User config: ~/.workorch/config.toml.
 	if home := DefaultHomeDir(); home != "" {
@@ -144,8 +153,10 @@ func Load(_ string, ov Overrides) (Config, error) {
 		cfg.LoadedFrom = append(cfg.LoadedFrom, p)
 	}
 
-	// 3. Environment variables.
-	applyEnv(&cfg)
+	// 3. Environment variables (incl. WORKORCH_PROVIDERS_JSON).
+	if err := applyEnv(&cfg); err != nil {
+		return Config{}, err
+	}
 
 	// 4. CLI overrides.
 	applyOverrides(&cfg, ov)
@@ -155,17 +166,31 @@ func Load(_ string, ov Overrides) (Config, error) {
 }
 
 func (c *Config) normalize() {
-	c.Provider.Name = normalizeProviderName(c.Provider.Name)
-	c.Provider.BaseURL = strings.TrimRight(strings.TrimSpace(c.Provider.BaseURL), "/")
-	if c.Provider.ContextWindow <= 0 {
-		c.Provider.ContextWindow = DefaultContextWindow
+	if len(c.Providers) > 0 {
+		norm := make(map[string]ProviderConfig, len(c.Providers))
+		for k, p := range c.Providers {
+			alias := strings.TrimSpace(k)
+			if alias == "" {
+				continue
+			}
+			// Keep raw ${ENV_VAR} in c.Providers untouched for safe display and saving.
+			norm[alias] = normalizeProviderEntry(alias, p)
+		}
+		c.Providers = norm
 	}
-	if c.Provider.MaxTokens <= 0 {
-		c.Provider.MaxTokens = DefaultMaxTokens
+	if strings.TrimSpace(c.DefaultProvider) == "" && len(c.Providers) > 0 {
+		c.DefaultProvider = c.ProviderNames()[0]
 	}
-	if c.Provider.TimeoutSeconds <= 0 {
-		c.Provider.TimeoutSeconds = DefaultHTTPTimeout
+
+	// Normalize the active runtime provider snapshot and expand ${ENV_VAR} secrets.
+	activeAlias := strings.TrimSpace(c.Provider.Name)
+	if activeAlias == "" {
+		activeAlias = strings.TrimSpace(c.DefaultProvider)
 	}
+	c.Provider = normalizeProviderEntry(activeAlias, c.Provider)
+	c.Provider = c.Provider.ApplyModel(c.Provider.Model)
+	c.Provider.APIKey = c.Provider.ExpandedAPIKey()
+
 	if c.MaxLoopCount <= 0 {
 		c.MaxLoopCount = DefaultMaxLoopCount
 	}
@@ -183,18 +208,8 @@ func (c *Config) normalize() {
 	default:
 		c.PermissionMode = "ask"
 	}
-	c.Provider.Models = dedupStrings(c.Provider.Models)
 	c.AllowedRoots = dedupStrings(c.AllowedRoots)
 	c.DeniedPaths = dedupStrings(c.DeniedPaths)
-	switch strings.ToLower(strings.TrimSpace(c.Provider.SafetyCheck)) {
-	case "low":
-		c.Provider.SafetyCheck = "low"
-	case "high":
-		c.Provider.SafetyCheck = "high"
-	default:
-		c.Provider.SafetyCheck = ""
-	}
-	c.Provider.UserID = strings.TrimSpace(c.Provider.UserID)
 }
 
 func normalizeProviderName(raw string) string {
@@ -228,56 +243,20 @@ func applyConfigTOML(path string, cfg *Config) (bool, error) {
 	if err := toml.Unmarshal(data, &parsed); err != nil {
 		return false, err
 	}
-	if parsed.Provider.Name != "" {
-		cfg.Provider.Name = parsed.Provider.Name
+	if strings.TrimSpace(parsed.DefaultProvider) != "" {
+		cfg.DefaultProvider = strings.TrimSpace(parsed.DefaultProvider)
 	}
-	if parsed.Provider.BaseURL != "" {
-		cfg.Provider.BaseURL = parsed.Provider.BaseURL
-	}
-	if parsed.Provider.APIKey != "" {
-		cfg.Provider.APIKey = parsed.Provider.APIKey
-	}
-	if parsed.Provider.Model != "" {
-		cfg.Provider.Model = parsed.Provider.Model
-	}
-	if len(parsed.Provider.Models) > 0 {
-		cfg.Provider.Models = mergeStrings(cfg.Provider.Models, parsed.Provider.Models)
-	}
-	if parsed.Provider.ContextWindow > 0 {
-		cfg.Provider.ContextWindow = parsed.Provider.ContextWindow
-	}
-	if parsed.Provider.MaxTokens > 0 {
-		cfg.Provider.MaxTokens = parsed.Provider.MaxTokens
-	}
-	if parsed.Provider.TimeoutSeconds > 0 {
-		cfg.Provider.TimeoutSeconds = parsed.Provider.TimeoutSeconds
-	}
-	if parsed.Provider.ReasoningEffort != "" {
-		cfg.Provider.ReasoningEffort = parsed.Provider.ReasoningEffort
-	}
-	if parsed.Provider.Temperature != nil {
-		cfg.Provider.Temperature = parsed.Provider.Temperature
-	}
-	if parsed.Provider.TopP != nil {
-		cfg.Provider.TopP = parsed.Provider.TopP
-	}
-	if parsed.Provider.StrictTools {
-		cfg.Provider.StrictTools = true
-	}
-	if parsed.Provider.WebSearch {
-		cfg.Provider.WebSearch = true
-	}
-	if parsed.Provider.ReadURL {
-		cfg.Provider.ReadURL = true
-	}
-	if parsed.Provider.SafetyCheck != "" {
-		cfg.Provider.SafetyCheck = parsed.Provider.SafetyCheck
-	}
-	if parsed.Provider.AutoTitle {
-		cfg.Provider.AutoTitle = true
-	}
-	if parsed.Provider.UserID != "" {
-		cfg.Provider.UserID = parsed.Provider.UserID
+	if len(parsed.Providers) > 0 {
+		if cfg.Providers == nil {
+			cfg.Providers = make(map[string]ProviderConfig, len(parsed.Providers))
+		}
+		for k, p := range parsed.Providers {
+			alias := strings.TrimSpace(k)
+			if alias == "" {
+				continue
+			}
+			cfg.Providers[alias] = normalizeProviderEntry(alias, p)
+		}
 	}
 	if parsed.DefaultMode != "" {
 		cfg.DefaultMode = parsed.DefaultMode
@@ -306,10 +285,49 @@ func applyConfigTOML(path string, cfg *Config) (bool, error) {
 	return true, nil
 }
 
-func applyEnv(cfg *Config) {
-	if v := strings.TrimSpace(os.Getenv("WORKORCH_PROVIDER")); v != "" {
-		cfg.Provider.Name = v
+func applyEnv(cfg *Config) error {
+	// 1. Optional runtime-only multi-provider injection via WORKORCH_PROVIDERS_JSON.
+	if raw := strings.TrimSpace(os.Getenv("WORKORCH_PROVIDERS_JSON")); raw != "" {
+		list, err := ParseProviderSpecsJSON([]byte(raw))
+		if err != nil {
+			return fmt.Errorf("parse WORKORCH_PROVIDERS_JSON: %w", err)
+		}
+		if len(list) > 0 {
+			if cfg.Providers == nil {
+				cfg.Providers = make(map[string]ProviderConfig, len(list))
+			}
+			for _, pc := range list {
+				cfg.Providers[pc.Name] = pc
+			}
+		}
 	}
+
+	// 2. Select initial active provider from configured Providers (if any).
+	if len(cfg.Providers) > 0 {
+		activeName := strings.TrimSpace(cfg.DefaultProvider)
+		if activeName == "" {
+			activeName = cfg.ProviderNames()[0]
+		}
+		if resolved, ok := cfg.ResolveProvider(activeName, ""); ok {
+			cfg.Provider = resolved
+		}
+	}
+
+	// 3. Apply WORKORCH_PROVIDER (matches alias in cfg.Providers first, else wire protocol).
+	if v := strings.TrimSpace(os.Getenv("WORKORCH_PROVIDER")); v != "" {
+		if resolved, ok := cfg.ResolveProvider(v, ""); ok {
+			cfg.Provider = resolved
+		} else {
+			proto := normalizeProviderName(v)
+			cfg.Provider.Name = v
+			cfg.Provider.Type = proto
+			if os.Getenv("WORKORCH_BASE_URL") == "" {
+				cfg.Provider.BaseURL = DefaultBaseURLForType(proto)
+			}
+		}
+	}
+
+	// 4. Apply runtime-level settings (all before WORKORCH_API_KEY early return).
 	if v := strings.TrimSpace(os.Getenv("WORKORCH_BASE_URL")); v != "" {
 		cfg.Provider.BaseURL = v
 	}
@@ -317,7 +335,17 @@ func applyEnv(cfg *Config) {
 		cfg.Provider.Model = v
 	}
 	if v := strings.TrimSpace(os.Getenv("WORKORCH_MODELS")); v != "" {
-		cfg.Provider.Models = dedupStrings(strings.Split(v, ","))
+		cfg.Provider.Models = mergeModelIDs(cfg.Provider.Models, strings.Split(v, ","))
+	}
+	if v := strings.TrimSpace(os.Getenv("WORKORCH_CONTEXT_WINDOW")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			cfg.Provider.ContextWindow = n
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("WORKORCH_MAX_TOKENS")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			cfg.Provider.MaxTokens = n
+		}
 	}
 	if v := strings.TrimSpace(os.Getenv("WORKORCH_SESSION_DIR")); v != "" {
 		cfg.SessionDir = v
@@ -366,29 +394,16 @@ func applyEnv(cfg *Config) {
 
 	if v := strings.TrimSpace(os.Getenv("WORKORCH_API_KEY")); v != "" {
 		cfg.Provider.APIKey = v
-		return
+		return nil
 	}
 	if cfg.Provider.APIKey == "" {
-		switch normalizeProviderName(cfg.Provider.Name) {
-		case "anthropic":
-			if v := strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")); v != "" {
-				cfg.Provider.APIKey = v
-			}
-		case "gemini":
-			if v := strings.TrimSpace(os.Getenv("GEMINI_API_KEY")); v != "" {
-				cfg.Provider.APIKey = v
-			}
-		case "deepseek":
-			if v := strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")); v != "" {
-				cfg.Provider.APIKey = v
-			}
-		default:
-			if v := strings.TrimSpace(os.Getenv("OPENAI_API_KEY")); v != "" {
+		if envName := vendorAPIKeyEnv(cfg.Provider.EffectiveType()); envName != "" {
+			if v := strings.TrimSpace(os.Getenv(envName)); v != "" {
 				cfg.Provider.APIKey = v
 			}
 		}
 	}
-	if cfg.Provider.APIKey == "" {
+	if cfg.Provider.APIKey == "" && len(cfg.Providers) == 0 && len(cfg.LoadedFrom) == 0 {
 		for _, env := range []struct {
 			key      string
 			provider string
@@ -401,8 +416,9 @@ func applyEnv(cfg *Config) {
 		} {
 			if v := strings.TrimSpace(os.Getenv(env.key)); v != "" {
 				cfg.Provider.APIKey = v
-				if os.Getenv("WORKORCH_PROVIDER") == "" && len(cfg.LoadedFrom) == 0 {
+				if os.Getenv("WORKORCH_PROVIDER") == "" {
 					cfg.Provider.Name = env.provider
+					cfg.Provider.Type = env.provider
 					if os.Getenv("WORKORCH_BASE_URL") == "" {
 						cfg.Provider.BaseURL = env.baseURL
 					}
@@ -411,11 +427,21 @@ func applyEnv(cfg *Config) {
 			}
 		}
 	}
+	return nil
 }
 
 func applyOverrides(cfg *Config, ov Overrides) {
 	if v := strings.TrimSpace(ov.Provider); v != "" {
-		cfg.Provider.Name = v
+		if resolved, ok := cfg.ResolveProvider(v, ""); ok {
+			cfg.Provider = resolved
+		} else {
+			proto := normalizeProviderName(v)
+			cfg.Provider.Name = v
+			cfg.Provider.Type = proto
+			if strings.TrimSpace(ov.BaseURL) == "" {
+				cfg.Provider.BaseURL = DefaultBaseURLForType(proto)
+			}
+		}
 	}
 	if v := strings.TrimSpace(ov.BaseURL); v != "" {
 		cfg.Provider.BaseURL = v

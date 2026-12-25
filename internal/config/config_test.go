@@ -1,9 +1,11 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -28,13 +30,14 @@ func TestLoadPriority(t *testing.T) {
 	t.Setenv("GEMINI_API_KEY", "")
 
 	userTOML := `
+defaultProvider = "anthropic"
 defaultMode = "plan"
 permissionMode = "read_only"
 maxLoopCount = 25
 
-[provider]
-name = "anthropic"
-model = "claude-sonnet-4"
+[providers.anthropic]
+type = "anthropic"
+defaultModel = "claude-sonnet-4"
 baseURL = "https://api.anthropic.com"
 apiKey = "user-key"
 
@@ -64,8 +67,11 @@ url = "http://localhost:7777/mcp"
 	// Explicit --config overrides user config.
 	explicitPath := filepath.Join(tmp, "custom.toml")
 	explicitTOML := `
-[provider]
-model = "explicit-model"
+defaultProvider = "anthropic"
+
+[providers.anthropic]
+type = "anthropic"
+defaultModel = "explicit-model"
 
 [[mcpServers]]
 name = "demo"
@@ -193,12 +199,13 @@ func TestLoadV217EnvVarsAndPrecedence(t *testing.T) {
 		t.Fatalf("unexpected DeniedPaths: %v", cfg.DeniedPaths)
 	}
 	wantModels := []string{"gpt-4.1", "o3", "claude-sonnet-4"}
-	if len(cfg.Provider.Models) != len(wantModels) {
-		t.Fatalf("expected Models=%v, got %v", wantModels, cfg.Provider.Models)
+	gotModels := cfg.Provider.ModelIDs()
+	if len(gotModels) != len(wantModels) {
+		t.Fatalf("expected Models=%v, got %v", wantModels, gotModels)
 	}
 	for i, w := range wantModels {
-		if cfg.Provider.Models[i] != w {
-			t.Fatalf("expected Models[%d]=%q, got %q", i, w, cfg.Provider.Models[i])
+		if gotModels[i] != w {
+			t.Fatalf("expected Models[%d]=%q, got %q", i, w, gotModels[i])
 		}
 	}
 }
@@ -224,5 +231,192 @@ func TestLoadDeepSeekEnvVars(t *testing.T) {
 	}
 	if cfg.Provider.SafetyCheck != "high" || cfg.Provider.UserID != "tenant_42" {
 		t.Fatalf("unexpected safetyCheck/userID: %+v", cfg.Provider)
+	}
+}
+
+func TestMultiProviderConfigResolveEnvExpansionAndAtomicSave(t *testing.T) {
+	home := t.TempDir()
+	cwd := t.TempDir()
+	t.Setenv("WORKORCH_HOME", home)
+	t.Setenv("MY_DS_KEY", "sk-secret-ds-9999")
+	t.Setenv("WORKORCH_API_KEY", "")
+	t.Setenv("WORKORCH_PROVIDER", "")
+
+	cfgPath := filepath.Join(home, "config.toml")
+	raw := `
+defaultProvider = "corp_ds"
+
+[providers.corp_ds]
+type = "deepseek"
+baseURL = "https://ds.internal/v1"
+apiKey = "${MY_DS_KEY}"
+defaultModel = "deepseek-flash"
+contextWindow = 128000
+maxTokens = 32768
+reasoningEffort = "medium"
+
+[[providers.corp_ds.models]]
+id = "deepseek-flash"
+
+[[providers.corp_ds.models]]
+id = "deepseek-v4-pro"
+contextWindow = 256000
+maxTokens = 65536
+reasoningEffort = "max"
+
+[providers.oai]
+type = "openai-responses"
+baseURL = "https://api.openai.com/v1"
+apiKey = "sk-oai-1234567890"
+defaultModel = "gpt-4.1"
+`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(cwd, Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Provider.Name != "corp_ds" || cfg.Provider.EffectiveType() != "deepseek" || cfg.Provider.APIKey != "sk-secret-ds-9999" {
+		t.Fatalf("unexpected active provider: %+v", cfg.Provider)
+	}
+	// Stored provider keeps raw ${MY_DS_KEY} placeholder untouched.
+	if cfg.Providers["corp_ds"].APIKey != "${MY_DS_KEY}" {
+		t.Fatalf("expected raw env ref preserved in cfg.Providers, got %q", cfg.Providers["corp_ds"].APIKey)
+	}
+	if masked := cfg.Providers["corp_ds"].MaskedAPIKey(); !strings.Contains(masked, "${MY_DS_KEY} (set)") {
+		t.Fatalf("unexpected masked key: %q", masked)
+	}
+	// Resolving model applies per-model contextWindow/maxTokens/reasoningEffort overrides.
+	pro, matched := cfg.ResolveProvider("corp_ds", "deepseek-v4-pro")
+	if !matched || pro.ContextWindow != 256000 || pro.MaxTokens != 65536 || pro.ReasoningEffort != "max" || pro.APIKey != "sk-secret-ds-9999" {
+		t.Fatalf("unexpected resolved model overrides: matched=%v prov=%+v", matched, pro)
+	}
+
+	// WORKORCH_PROVIDERS_JSON injects extra providers in memory without modifying config.toml.
+	t.Setenv("WORKORCH_PROVIDERS_JSON", `[{"name":"dyn_anth","type":"anthropic","baseURL":"https://anth.local","apiKey":"sk-dyn","defaultModel":"claude-4","models":["claude-4",{"id":"claude-opus","contextWindow":200000}]}]`)
+	t.Setenv("WORKORCH_PROVIDER", "dyn_anth")
+	cfgDyn, err := Load(cwd, Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfgDyn.Provider.Name != "dyn_anth" || cfgDyn.Provider.EffectiveType() != "anthropic" || cfgDyn.Provider.Model != "claude-4" {
+		t.Fatalf("unexpected dynamic env provider: %+v", cfgDyn.Provider)
+	}
+
+	// LoadConfigFile + SaveConfigFile preserves ${MY_DS_KEY} and writes 0600 without [provider].
+	editable, err := LoadConfigFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editable.DefaultProvider = "oai"
+	if err := SaveConfigFile(cfgPath, editable); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(saved), "${MY_DS_KEY}") || strings.Contains(string(saved), "sk-secret-ds-9999") {
+		t.Fatalf("SaveConfigFile must keep ${MY_DS_KEY} and never leak expanded secret:\n%s", string(saved))
+	}
+	if strings.Contains(string(saved), "\n[provider]\n") {
+		t.Fatalf("SaveConfigFile must not write runtime [provider] table:\n%s", string(saved))
+	}
+	if st, serr := os.Stat(cfgPath); serr != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0o600) {
+		t.Fatalf("expected 0600 config.toml, stat=%v err=%v", st, serr)
+	}
+}
+
+func TestProviderCapabilities(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("GEMINI_API_KEY", "")
+	t.Setenv("DEEPSEEK_API_KEY", "")
+
+	// DeepSeek with extensions and direct API key.
+	ds := ProviderConfig{
+		Name:        "corp-ds",
+		Type:        "deepseek",
+		APIKey:      "sk-secret-value-1234",
+		StrictTools: true,
+		WebSearch:   true,
+		ReadURL:     true,
+		AutoTitle:   true,
+		SafetyCheck: "high",
+	}
+	dsCaps := ds.Capabilities()
+	if dsCaps.Protocol != "deepseek" || !dsCaps.Configured || !dsCaps.Streaming || !dsCaps.Tools || !dsCaps.ImageInput || !dsCaps.ThinkingStream || !dsCaps.PromptCache {
+		t.Fatalf("unexpected deepseek base caps: %+v", dsCaps)
+	}
+	if !dsCaps.StrictTools || !dsCaps.WebSearch || !dsCaps.ReadURL || !dsCaps.AutoTitle || dsCaps.SafetyCheck != "high" {
+		t.Fatalf("unexpected deepseek extension caps: %+v", dsCaps)
+	}
+	if len(dsCaps.ReasoningEffort) != 5 || dsCaps.ReasoningEffort[0] != "none" || dsCaps.ReasoningEffort[4] != "max" {
+		t.Fatalf("unexpected deepseek effort levels: %+v", dsCaps.ReasoningEffort)
+	}
+	raw, err := json.Marshal(dsCaps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "sk-secret-value-1234") || strings.Contains(string(raw), "apiKey") {
+		t.Fatalf("capabilities JSON must never leak credentials: %s", string(raw))
+	}
+
+	// OpenAI & Responses.
+	oai := ProviderConfig{Name: "openai", Type: "openai", StrictTools: true}
+	oaiCaps := oai.Capabilities()
+	if oaiCaps.Protocol != "openai" || oaiCaps.Configured || !oaiCaps.PromptCache || !oaiCaps.StrictTools || len(oaiCaps.ReasoningEffort) != 5 {
+		t.Fatalf("unexpected openai caps: %+v", oaiCaps)
+	}
+	resp := ProviderConfig{Name: "resp", Type: "openai-responses"}
+	respCaps := resp.Capabilities()
+	if respCaps.Protocol != "openai-responses" || !respCaps.PromptCache || len(respCaps.ReasoningEffort) != 5 {
+		t.Fatalf("unexpected openai-responses caps: %+v", respCaps)
+	}
+
+	// Vendor env var sets HasAPIKey / Configured.
+	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-env-test")
+	anth := ProviderConfig{Name: "claude", Type: "anthropic"}
+	anthCaps := anth.Capabilities()
+	if anthCaps.Protocol != "anthropic" || !anthCaps.Configured || !anthCaps.PromptCache || len(anthCaps.ReasoningEffort) != 0 {
+		t.Fatalf("unexpected anthropic caps: %+v", anthCaps)
+	}
+
+	// Gemini has no prompt cache flag and no adjustable reasoning effort.
+	gem := ProviderConfig{Name: "gemini", Type: "gemini"}
+	gemCaps := gem.Capabilities()
+	if gemCaps.Protocol != "gemini" || gemCaps.Configured || gemCaps.PromptCache || len(gemCaps.ReasoningEffort) != 0 {
+		t.Fatalf("unexpected gemini caps: %+v", gemCaps)
+	}
+}
+
+func TestInvalidProvidersJSONAndModelSpecParsing(t *testing.T) {
+	// Invalid WORKORCH_PROVIDERS_JSON must fail fast in Load instead of being silently ignored.
+	t.Setenv("WORKORCH_PROVIDERS_JSON", "{not-valid-json")
+	if _, err := Load(t.TempDir(), Overrides{}); err == nil || !strings.Contains(err.Error(), "WORKORCH_PROVIDERS_JSON") {
+		t.Fatalf("expected Load to fail on invalid WORKORCH_PROVIDERS_JSON, got err=%v", err)
+	}
+
+	// ParseProviderSpecMap accepts int and snake_case fields inside models[] objects.
+	pc, err := ParseProviderSpecMap(map[string]any{
+		"name": "gw",
+		"type": "openai",
+		"models": []any{
+			map[string]any{
+				"id":               "deepseek-ai/DeepSeek-V3",
+				"context_window":   128000,
+				"max_tokens":       16384,
+				"reasoning_effort": "high",
+			},
+		},
+	}, "")
+	if err != nil {
+		t.Fatalf("ParseProviderSpecMap failed: %v", err)
+	}
+	mc, ok := pc.FindModel("deepseek-ai/DeepSeek-V3")
+	if !ok || mc.ContextWindow != 128000 || mc.MaxTokens != 16384 || mc.ReasoningEffort != "high" {
+		t.Fatalf("unexpected parsed model config: ok=%v mc=%+v", ok, mc)
 	}
 }

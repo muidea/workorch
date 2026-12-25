@@ -18,7 +18,8 @@ var slashCommands = []slashCommandDef{
 	{Name: "/plan", Desc: "Switch to read-only PLAN mode"},
 	{Name: "/build", Desc: "Switch to BUILD mode"},
 	{Name: "/perm", Args: "[read_only|ask|full_auto|reset]", Desc: "Adjust permission policy or grants"},
-	{Name: "/model", Args: "[id]", Desc: "View or switch active model"},
+	{Name: "/provider", Args: "[list|use|default|add|set|key|remove]", Desc: "Manage or switch configured providers"},
+	{Name: "/model", Args: "[id|provider/id|list|add|remove|default]", Desc: "View, switch, or configure models"},
 	{Name: "/effort", Args: "[none|low|medium|high|max|off]", Desc: "View or set reasoning effort"},
 	{Name: "/compact", Desc: "Summarize earlier conversation"},
 	{Name: "/undo", Desc: "Restore latest git checkpoint"},
@@ -42,6 +43,8 @@ const (
 	completionNone completionKind = iota
 	completionSlash
 	completionPermArg
+	completionProviderArg
+	completionModelArg
 	completionReasoningArg
 	completionMCPArg
 	completionFile
@@ -86,6 +89,19 @@ var reasoningArgOptions = []struct {
 	{name: "high", desc: "Deep reasoning for complex tasks"},
 	{name: "max", desc: "Maximum reasoning depth"},
 	{name: "off", desc: "Clear explicit reasoning effort override"},
+}
+
+var providerArgOptions = []struct {
+	name string
+	desc string
+}{
+	{name: "list", desc: "List configured providers (keys redacted)"},
+	{name: "use", desc: "Switch active provider for this session"},
+	{name: "default", desc: "Set and persist default provider"},
+	{name: "add", desc: "Add or update a provider in config.toml"},
+	{name: "set", desc: "Update a provider field in config.toml"},
+	{name: "key", desc: "Set API key (masked prompt if omitted)"},
+	{name: "remove", desc: "Remove a provider from config.toml"},
 }
 
 var mcpArgOptions = []struct {
@@ -138,6 +154,35 @@ func (m *Model) updateCompletion() {
 			matchArg("/effort ", completionReasoningArg, reasoningArgOptions) ||
 			matchArg("/mcp ", completionMCPArg, mcpArgOptions) {
 			return
+		}
+		if strings.HasPrefix(lower, "/provider ") {
+			opts := append([]struct{ name, desc string }(nil), providerArgOptions...)
+			if m.cfg != nil {
+				for _, pn := range m.cfg.ProviderNames() {
+					opts = append(opts, struct{ name, desc string }{name: pn, desc: "Switch to provider " + pn})
+				}
+			}
+			if matchArg("/provider ", completionProviderArg, opts) {
+				return
+			}
+		}
+		if strings.HasPrefix(lower, "/model ") {
+			opts := []struct{ name, desc string }{
+				{name: "list", desc: "List models for active provider"},
+				{name: "add", desc: "Add or update a structured model"},
+				{name: "remove", desc: "Remove a model entry"},
+				{name: "default", desc: "Set default model for provider"},
+			}
+			if m.cfg != nil {
+				if pc, ok := m.cfg.Providers[m.activeProviderName()]; ok {
+					for _, mid := range pc.ModelIDs() {
+						opts = append(opts, struct{ name, desc string }{name: mid, desc: "Model on " + m.activeProviderName()})
+					}
+				}
+			}
+			if matchArg("/model ", completionModelArg, opts) {
+				return
+			}
 		}
 	}
 
@@ -327,6 +372,10 @@ func (m *Model) renderCompletionPopup(width int) string {
 	switch m.completion.kind {
 	case completionPermArg:
 		title = "Permission options (Tab/Enter, Esc)"
+	case completionProviderArg:
+		title = "Provider commands / names (Tab/Enter, Esc)"
+	case completionModelArg:
+		title = "Models / subcommands (Tab/Enter, Esc)"
 	case completionReasoningArg:
 		title = "Reasoning effort (Tab/Enter, Esc)"
 	case completionMCPArg:

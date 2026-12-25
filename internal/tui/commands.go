@@ -88,15 +88,11 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 		}
 		return slashOutcome{handled: true, notice: notice}
 
+	case "/provider":
+		return m.handleProviderCommand(strings.Join(fields[1:], " "))
+
 	case "/model":
-		if arg == "" {
-			return slashOutcome{
-				handled: true,
-				notice:  fmt.Sprintf("Current model: %s (usage: /model <model_id>)", m.engine.Model()),
-			}
-		}
-		m.engine.SetModel(arg)
-		return slashOutcome{handled: true, notice: fmt.Sprintf("Switched model to %s.", arg)}
+		return m.handleModelCommand(strings.Join(fields[1:], " "))
 
 	case "/compact":
 		if m.running {
@@ -427,7 +423,8 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 				"  /plan                              Switch to read-only PLAN mode",
 				"  /build                             Switch to BUILD mode",
 				"  /perm [read_only|ask|full_auto|reset]  Open permission picker or set policy",
-				"  /model [id]                        View or switch active model",
+				"  /provider [list|use|default|add|set|key|remove]  Manage & switch providers",
+				"  /model [id|provider/id|list|add|remove|default]  View, switch, or configure models",
 				"  /effort [none|low|medium|high|max|off]  View or set reasoning effort",
 				"  /compact                           Summarize earlier conversation (async)",
 				"  /undo                              Restore latest git checkpoint (async)",

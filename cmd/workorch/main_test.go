@@ -136,7 +136,7 @@ func TestDoctorCommandRedactsAPIKeyAndChecksEnv(t *testing.T) {
 	ws := t.TempDir()
 	cfgFile := filepath.Join(t.TempDir(), "config.toml")
 	secret := "sk-secret-doctor-test-999"
-	body := fmt.Sprintf("sessionDir = %q\n\n[provider]\nname = \"openai\"\nmodel = \"gpt-4o\"\nbaseURL = \"https://api.openai.com/v1\"\napiKey = %q\n", t.TempDir(), secret)
+	body := fmt.Sprintf("sessionDir = %q\ndefaultProvider = \"openai\"\n\n[providers.openai]\ntype = \"openai\"\ndefaultModel = \"gpt-4o\"\nbaseURL = \"https://api.openai.com/v1\"\napiKey = %q\n", t.TempDir(), secret)
 	if err := os.WriteFile(cfgFile, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestDoctorCommandRedactsAPIKeyAndChecksEnv(t *testing.T) {
 	if strings.Contains(txt, secret) {
 		t.Fatalf("doctor output MUST redact API key, got:\n%s", txt)
 	}
-	for _, want := range []string{"config:", "provider:", "apiKey=configured", "workspace:", "rules:", "skills:", "sessions:", "mcp:", "clipboard:"} {
+	for _, want := range []string{"config:", "provider:", "providers:", "apiKey=sk-...-999", "workspace:", "rules:", "skills:", "sessions:", "mcp:", "clipboard:"} {
 		if !strings.Contains(txt, want) {
 			t.Fatalf("expected doctor output to contain %q, got:\n%s", want, txt)
 		}
@@ -164,7 +164,7 @@ func TestSessionsListAndDeleteSubcommands(t *testing.T) {
 	ws := t.TempDir()
 	sessDir := t.TempDir()
 	cfgFile := filepath.Join(t.TempDir(), "config.toml")
-	body := fmt.Sprintf("sessionDir = %q\n\n[provider]\nname = \"openai\"\nmodel = \"gpt-4o\"\n", sessDir)
+	body := fmt.Sprintf("sessionDir = %q\ndefaultProvider = \"openai\"\n\n[providers.openai]\ntype = \"openai\"\ndefaultModel = \"gpt-4o\"\n", sessDir)
 	if err := os.WriteFile(cfgFile, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

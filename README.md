@@ -142,7 +142,9 @@ workorch --acp
 
 ### TUI 斜杠命令与快捷键
 
-内置斜杠命令：`/plan`、`/build`、`/perm`（支持 `read_only|ask|full_auto|reset`）、`/model`、`/effort [none|low|medium|high|max|off]`、`/compact`、`/undo`、`/diff`、`/trace`、`/status`、`/skills`、`/mcp [reload]`、`/export [path]`、`/init`、`/new`、`/sessions`、`/clear`、`/help`、`/exit`（`/quit`），以及 `!<cmd>` 本地直跑命令。
+内置斜杠命令：`/plan`、`/build`、`/perm`（支持 `read_only|ask|full_auto|reset`）、`/provider [list|use|default|add|set|key|remove]`、`/model [id|provider/id|list|add|remove|default]`、`/effort [none|low|medium|high|max|off]`、`/compact`、`/undo`、`/diff`、`/trace`、`/status`、`/skills`、`/mcp [reload]`、`/export [path]`、`/init`、`/new`、`/sessions`、`/clear`、`/help`、`/exit`（`/quit`），以及 `!<cmd>` 本地直跑命令。
+
+> 在 TUI 中执行 `/provider add/set/key/default/remove` 与 `/model add/remove/default` 会以 `0600` 权限原子写回当前 `config.toml`；`/provider key <name>` 不带参数时会弹出掩码输入框（`••••`），且历史与提示中均自动脱敏明文密钥。
 
 | 快捷键 | 功能 |
 | --- | --- |
@@ -168,7 +170,7 @@ workorch --acp
 
 ## ACP v1 IDE 集成
 
-`workorch --acp` 实现标准 Agent Client Protocol v1（newline-delimited JSON-RPC 2.0 over `stdio`），支持 `initialize`（含 `_meta.steering.supported` 与 `promptCapabilities.image`）、`session/{new,load,resume,list,close,set_mode,set_config_option,prompt,cancel}`、`_session/steering` 轮中追加、`_meta.additionalRoots` 多根白名单、`session/update`（含 `plan`、`tool_call`/`tool_call_update`、结构化 `oldText`/`newText` diff、`available_commands_update`）、`session/request_permission` 以及可选的 `fs/*` / `terminal/*` 客户端委派（`read_only` 模式下硬锁禁止本地写与终端回退及权限提权）。配合 `WORKORCH_MODELS`、`WORKORCH_SESSION_DIR`、`--no-checkpoint` 可无缝接入多工作区编排宿主。
+`workorch --acp` 实现标准 Agent Client Protocol v1（newline-delimited JSON-RPC 2.0 over `stdio`），支持 `initialize`（含 `_meta.steering.supported`、`_meta.providerInjection.supported`、`_meta.defaultProvider`、脱敏 `_meta.providers` 能力矩阵与 `promptCapabilities.image`）、`session/{new,load,resume,list,close,set_mode,set_config_option,prompt,cancel}`、`_session/steering` 轮中追加、`_meta.additionalRoots` 多根白名单、运行期 Provider 自动注入（`initialize` / `session/*` 的 `_meta.provider` 与 `_meta.providers`，**仅内存生效不持久化**，未指定时自动回退持久化 `config.toml` 配置）、双层 Provider/Model 能力暴露（标准 `configOptions` 的 `description` 与按协议动态裁剪 `effort`，以及 `SessionResult` / `SetConfigOptionResult` / `config_option_update` 的 `_meta.{activeProvider,activeModel,capabilities,providers}`，仅返回 `configured: bool` 绝不泄露密钥）、`session/update`（含 `plan`、`tool_call`/`tool_call_update`、结构化 `oldText`/`newText` diff、`available_commands_update`）、`session/request_permission` 以及可选的 `fs/*` / `terminal/*` 客户端委派（`read_only` 模式下硬锁禁止本地写与终端回退及权限提权）。配合 `WORKORCH_MODELS`、`WORKORCH_PROVIDERS_JSON`、`WORKORCH_SESSION_DIR`、`--no-checkpoint` 可无缝接入多工作区编排宿主。
 
 以 Zed（`settings.json`）为例：
 

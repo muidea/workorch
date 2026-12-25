@@ -129,7 +129,12 @@ func wireRuntime(
 	reg := tools.NewRegistry()
 
 	var eng *agent.Engine
-	subRunner := agent.NewReadOnlySubagentRunner(prov, cfg.Provider.Model, fence, fence.Root(), rules)
+	subRunner := agent.NewDynamicReadOnlySubagentRunner(func() (llm.Provider, string) {
+		if eng != nil {
+			return eng.Provider(), eng.Model()
+		}
+		return prov, cfg.Provider.Model
+	}, fence, fence.Root(), rules)
 	tools.RegisterBuiltins(reg, fence, nil, nil, config.DefaultShellTimeout, func(items []session.TodoItem) {
 		if eng != nil {
 			eng.NotifyTodoUpdate(items)

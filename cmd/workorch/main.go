@@ -212,12 +212,14 @@ func runTUI(ctx context.Context, cwd, configPath string, cfg config.Config, resu
 	}
 	rt.configPath = configPath
 	return tui.Run(tui.RunOptions{
-		Engine:    rt.engine,
-		CWD:       rt.cwd,
-		Store:     rt.store,
-		Approver:  approver,
-		Sink:      sink,
-		ReloadMCP: rt.ReloadMCP,
-		Cleanup:   rt.Close,
+		Engine:     rt.engine,
+		CWD:        rt.cwd,
+		Store:      rt.store,
+		Approver:   approver,
+		Sink:       sink,
+		Config:     &rt.cfg,
+		ConfigPath: cfg.ConfigFile,
+		ReloadMCP:  rt.ReloadMCP,
+		Cleanup:    rt.Close,
 	})
 }
