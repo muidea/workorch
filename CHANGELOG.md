@@ -2,7 +2,7 @@
 
 All notable changes to WorkOrch are documented in this file.
 
-## [Unreleased]
+## [v0.3.0] - 2026-12-25
 
 ### Added
 - Multi-provider `[providers.<name>]` configuration with structured per-model overrides (`ModelConfig`: `id`, `contextWindow`, `maxTokens`, `reasoningEffort`), `${ENV_VAR}` secret expansion (raw references preserved across saves), `0600` atomic `SaveConfigFile`, `WORKORCH_PROVIDERS_JSON`, and protocol-aware alias routing in `llm.NewProvider`.
