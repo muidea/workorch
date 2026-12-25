@@ -436,14 +436,17 @@ HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings
 	}
 }
 
+func clearProxyEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"} {
+		t.Setenv(k, "")
+	}
+}
+
 func TestUpgradeProxyEnvPrecedenceAndAllProxy(t *testing.T) {
-	t.Setenv("HTTP_PROXY", "")
-	t.Setenv("http_proxy", "")
-	t.Setenv("HTTPS_PROXY", "")
-	t.Setenv("https_proxy", "")
+	clearProxyEnv(t)
 	t.Setenv("ALL_PROXY", "socks5://127.0.0.1:10808")
 	t.Setenv("NO_PROXY", "internal.test,127.0.0.1")
-	t.Setenv("no_proxy", "")
 
 	proxyFn := resolveUpgradeProxyFunc(context.Background())
 	ghReq, _ := http.NewRequest(http.MethodGet, "https://api.github.com/repos/muidea/workorch/releases/latest", nil)
@@ -480,14 +483,8 @@ func TestUpgradeRoutesThroughProxyEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	clearProxyEnv(t)
 	t.Setenv("HTTP_PROXY", pu.String())
-	t.Setenv("http_proxy", "")
-	t.Setenv("HTTPS_PROXY", "")
-	t.Setenv("https_proxy", "")
-	t.Setenv("ALL_PROXY", "")
-	t.Setenv("all_proxy", "")
-	t.Setenv("NO_PROXY", "")
-	t.Setenv("no_proxy", "")
 
 	var out bytes.Buffer
 	err = runUpgrade(context.Background(), upgradeConfig{
