@@ -2,6 +2,12 @@
 
 All notable changes to WorkOrch are documented in this file.
 
+## [v0.4.0] - 2026-12-30
+
+### Added
+- Unified LLM provider readiness detection (`Config.CheckProviderReadiness()`, `ProviderConfig.EffectiveAPIKey()`, `ProviderConfig.HasCustomBaseURL()`), treating providers as ready when an API key is available or an explicit non-default `baseURL` is configured, and surfacing actionable diagnostics across TUI startup, `-p` headless fast-fail, and `workorch doctor` (while keeping `--acp` unblocked for host runtime injection).
+- Interactive 4-step Bubbletea LLM provider setup wizard (`internal/tui/setup_wizard.go`) supporting 6 presets (OpenAI, Anthropic, DeepSeek, Gemini, OpenAI Responses, and Custom / OpenAI-Compatible), `net/url` endpoint validation, masked API key input with `${ENV_VAR}` detection and clipboard paste (`Ctrl+V` / right-click), single-attempt connectivity probing (`llm.ProbeProvider`, `MaxTokens: 16`, 15s timeout, `DisableRetry`, stale-probe protection), merge-safe `0600` config persistence, hot-reloading active engine and unpersisted lazy session metadata, auto-launch on unconfigured TTY startup (skippable via `--no-setup` or `Esc`), standalone `workorch setup` subcommand, and TUI `/setup` command.
+
 ## [v0.3.1] - 2026-12-25
 
 ### Added
