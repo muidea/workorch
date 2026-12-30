@@ -83,15 +83,17 @@ func (s *ProgramSink) Emit(_ context.Context, ev agent.Event) error {
 
 // RunOptions configures the interactive Charm TUI program.
 type RunOptions struct {
-	Engine     *agent.Engine
-	CWD        string
-	Store      *session.Store
-	Approver   *TerminalApprover
-	Sink       *ProgramSink
-	Config     *config.Config
-	ConfigPath string
-	ReloadMCP  func(ctx context.Context) (string, error)
-	Cleanup    func()
+	Engine           *agent.Engine
+	CWD              string
+	Store            *session.Store
+	Approver         *TerminalApprover
+	Sink             *ProgramSink
+	Config           *config.Config
+	ConfigPath       string
+	ReloadMCP        func(ctx context.Context) (string, error)
+	Cleanup          func()
+	OpenSetupOnStart bool
+	SetupReason      string
 }
 
 // Model is the root Bubbletea model for interactive CLI/TUI mode.
@@ -168,6 +170,10 @@ type Model struct {
 	secretPromptOpen bool
 	secretTarget     string
 	secretInput      textinput.Model
+
+	// Interactive LLM provider setup wizard overlay
+	setupWizard  *setupWizard
+	setupProbeFn func(context.Context, config.ProviderConfig) (time.Duration, error)
 }
 
 // NewModel constructs a TUI Model wired to engine.
@@ -280,7 +286,52 @@ func (m *Model) loadHistoryEntries(msgs []llm.Message) {
 }
 
 func (m *Model) Init() tea.Cmd {
+	if m.setupWizard != nil {
+		return tea.Batch(textinput.Blink, detectGitBranchCmd(m.cwd), tea.WindowSize())
+	}
 	return tea.Batch(textarea.Blink, detectGitBranchCmd(m.cwd), tea.WindowSize())
+}
+
+func (m *Model) openSetupWizard(reason string, onStartup bool) {
+	m.completion = completionState{}
+	m.pickerOpen = false
+	m.permPickerOpen = false
+	m.secretPromptOpen = false
+	m.input.Blur()
+	m.setupWizard = newSetupWizard(m.effectiveConfigPath(), reason, onStartup, m.setupProbeFn)
+}
+
+func (m *Model) finishSetupWizard(out setupWizardOutcome) {
+	m.setupWizard = nil
+	if out.saved {
+		m.syncRuntimeFromSaved(out.fileCfg, out.path)
+		resolved, _ := m.applyResolvedProvider(out.alias, out.model, true)
+		if m.store != nil && !m.engine.SessionPersisted() {
+			newSess := m.store.NewLazy(session.MetaPayload{
+				CWD:      m.cwd,
+				Model:    resolved.Model,
+				Provider: resolved.Name,
+				Mode:     m.engine.Mode(),
+			})
+			m.engine.SwitchSession(newSess, nil)
+		}
+		connInfo := ""
+		if out.probeDur > 0 {
+			connInfo = fmt.Sprintf(" Connected in %dms.", out.probeDur.Round(time.Millisecond).Milliseconds())
+		}
+		m.entries = append(m.entries, entry{
+			role:    "system",
+			content: fmt.Sprintf("Saved provider %q (type=%s, model=%s, key=%s) to %s.%s Ready to chat.", resolved.Name, resolved.EffectiveType(), resolved.Model, out.masked, out.path, connInfo),
+		})
+	} else if out.skipped {
+		m.entries = append(m.entries, entry{
+			role:    "system",
+			content: "Setup skipped. Run /setup anytime to configure an LLM provider.",
+		})
+	}
+	m.input.Focus()
+	m.layoutViewport()
+	m.refreshViewport()
 }
 
 func (m *Model) startRunning(cancel context.CancelFunc, status string) {
@@ -329,11 +380,27 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case spinner.TickMsg:
+		if m.setupWizard != nil && m.setupWizard.probing {
+			var cmd tea.Cmd
+			m.setupWizard.spinner, cmd = m.setupWizard.spinner.Update(msg)
+			return m, cmd
+		}
 		if !m.running {
 			return m, nil
 		}
 		var cmd tea.Cmd
 		m.spinner, cmd = m.spinner.Update(msg)
+		return m, cmd
+
+	case setupProbeResultMsg:
+		if m.setupWizard == nil {
+			return m, nil
+		}
+		out, cmd := m.setupWizard.handleProbeResult(msg)
+		if out.done {
+			m.finishSetupWizard(out)
+			return m, nil
+		}
 		return m, cmd
 
 	case gitBranchMsg:
@@ -462,6 +529,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch {
 			case strings.TrimSpace(text) == "":
 				m.setToast("Clipboard is empty.", false)
+			case m.setupWizard != nil:
+				if info, ok := m.setupWizard.handlePaste(text); ok {
+					m.setToast(info, false)
+				}
 			case m.secretPromptOpen:
 				singleLine := strings.ReplaceAll(text, "\n", " ")
 				m.secretInput.SetValue(m.secretInput.Value() + singleLine)
@@ -524,6 +595,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.MouseMsg:
+		if m.setupWizard != nil {
+			if !tea.MouseEvent(msg).IsWheel() {
+				if cmd, handled := m.handleRightClickPaste(msg); handled {
+					return m, cmd
+				}
+			}
+			return m, nil
+		}
 		if !m.ready || m.pickerOpen || m.permPickerOpen {
 			return m, nil
 		}
@@ -563,6 +642,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleKey(msg)
 	}
 
+	if m.setupWizard != nil {
+		return m, m.setupWizard.updateActiveInput(msg)
+	}
+
 	var cmd1, cmd2 tea.Cmd
 	m.input, cmd1 = m.input.Update(msg)
 	if m.ready {
@@ -576,6 +659,16 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Any key press dismisses a transient toast.
 	m.toast = ""
 	m.toastErr = false
+
+	// 0. Interactive setup wizard captures all keys.
+	if m.setupWizard != nil {
+		out, cmd := m.setupWizard.handleKey(msg)
+		if out.done {
+			m.finishSetupWizard(out)
+			return m, nil
+		}
+		return m, cmd
+	}
 
 	// 1. Masked API key input overlay captures keys.
 	if m.secretPromptOpen {
@@ -1510,6 +1603,21 @@ func (m *Model) layoutViewport() {
 
 func (m *Model) View() string {
 	hdr := m.renderHeader()
+	if m.setupWizard != nil {
+		w := max(16, m.width)
+		h := max(12, m.height)
+		footText := m.setupWizard.footerHint()
+		if m.toast != "" {
+			style := okStyle
+			if m.toastErr {
+				style = errStyle
+			}
+			footText = style.Render(m.toast)
+		}
+		ftr := footerStyle.Width(w).Render(fitSingleLine(footText, max(10, w-2)))
+		bodyH := max(1, h-lipgloss.Height(hdr)-lipgloss.Height(ftr))
+		return hdr + "\n" + m.setupWizard.view(w, bodyH) + "\n" + ftr
+	}
 	bot := m.renderBottomSections()
 	if !m.ready {
 		return hdr + "\n" + bot
@@ -1526,6 +1634,9 @@ func Run(opts RunOptions) error {
 		m.activeProvider = opts.Config.Provider.Name
 	}
 	m.reloadMCP = opts.ReloadMCP
+	if opts.OpenSetupOnStart {
+		m.openSetupWizard(opts.SetupReason, true)
+	}
 	// Pre-populate terminal size before entering alt screen so the very first frame fills the window.
 	if w, h, err := term.GetSize(os.Stdout.Fd()); err == nil && w > 0 && h > 0 {
 		m.applyWindowSize(w, h)

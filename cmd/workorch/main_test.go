@@ -225,3 +225,88 @@ func TestWireRuntimeStartupWithoutTurnCreatesNoSessionFile(t *testing.T) {
 		t.Fatalf("expected zero .jsonl files after idle startup, found %v", matches)
 	}
 }
+
+func TestHeadlessReadinessGateAndDoctorHints(t *testing.T) {
+	for _, k := range []string{
+		"WORKORCH_HOME", "WORKORCH_API_KEY", "WORKORCH_PROVIDER", "WORKORCH_BASE_URL",
+		"WORKORCH_MODEL", "WORKORCH_PROVIDERS_JSON",
+		"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY",
+	} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("WORKORCH_HOME", t.TempDir())
+
+	// 1. Unconfigured headless fails fast with setup hint.
+	cfg := config.Default()
+	cfg.SessionDir = t.TempDir()
+	var stdout, stderr bytes.Buffer
+	err := runHeadless(context.Background(), t.TempDir(), cfg, "hi", "", &stdout, &stderr, nil)
+	if err == nil || !strings.Contains(err.Error(), "workorch setup") {
+		t.Fatalf("expected fast-fail with setup hint, got err=%v", err)
+	}
+
+	// 2. Custom non-default baseURL without API key proceeds in headless mode.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"local ok\"},\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	cfg.Provider.BaseURL = srv.URL
+	cfg.Provider.APIKey = ""
+	cfg.PermissionMode = "read_only"
+	stdout.Reset()
+	stderr.Reset()
+	if err := runHeadless(context.Background(), t.TempDir(), cfg, "hi", "", &stdout, &stderr, nil); err != nil {
+		t.Fatalf("expected custom keyless baseURL to succeed, got %v", err)
+	}
+	if !strings.Contains(stdout.String(), "local ok") {
+		t.Fatalf("unexpected stdout: %q", stdout.String())
+	}
+
+	// 3. Doctor shows [WARN] + workorch setup when unconfigured, and [OK] for custom keyless baseURL.
+	root := newRootCmd()
+	var docOut bytes.Buffer
+	root.SetOut(&docOut)
+	root.SetErr(&docOut)
+	root.SetArgs([]string{"doctor", "--cwd", t.TempDir()})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("doctor unconfigured failed: %v", err)
+	}
+	if !strings.Contains(docOut.String(), "[WARN] provider:") || !strings.Contains(docOut.String(), "workorch setup") {
+		t.Fatalf("expected WARN + setup hint in doctor output, got:\n%s", docOut.String())
+	}
+
+	cfgFile := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(cfgFile, []byte(fmt.Sprintf(`
+sessionDir = %q
+defaultProvider = "ollama"
+[providers.ollama]
+type = "openai"
+baseURL = "http://localhost:11434/v1"
+defaultModel = "qwen2.5-coder"
+`, t.TempDir())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root = newRootCmd()
+	docOut.Reset()
+	root.SetOut(&docOut)
+	root.SetErr(&docOut)
+	root.SetArgs([]string{"doctor", "--cwd", t.TempDir(), "--config", cfgFile})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("doctor custom endpoint failed: %v", err)
+	}
+	if !strings.Contains(docOut.String(), "[OK]   provider:") || !strings.Contains(docOut.String(), "(custom endpoint)") {
+		t.Fatalf("expected OK + (custom endpoint) in doctor output, got:\n%s", docOut.String())
+	}
+
+	// 4. `workorch setup` rejects non-TTY stdin/stdout with actionable guidance.
+	root = newRootCmd()
+	var setupOut bytes.Buffer
+	root.SetOut(&setupOut)
+	root.SetErr(&setupOut)
+	root.SetArgs([]string{"setup", "--config", cfgFile})
+	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "requires a TTY") {
+		t.Fatalf("expected non-TTY error from `workorch setup`, got err=%v out=%q", err, setupOut.String())
+	}
+}

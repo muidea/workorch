@@ -6,9 +6,9 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
 	"github.com/muidea/workorch/internal/acp"
@@ -46,6 +46,7 @@ type cliFlags struct {
 	resume       string
 	maxLoops     int
 	noCheckpoint bool
+	noSetup      bool
 	showVer      bool
 }
 
@@ -104,7 +105,7 @@ func newRootCmd() *cobra.Command {
 			case f.prompt != "":
 				return runHeadless(ctx, cwd, cfg, f.prompt, f.resume, os.Stdout, os.Stderr, nil)
 			default:
-				return runTUI(ctx, cwd, f.configPath, cfg, f.resume, os.Stderr)
+				return runTUI(ctx, cwd, f.configPath, cfg, f.resume, f.noSetup, os.Stderr)
 			}
 		},
 	}
@@ -122,7 +123,9 @@ func newRootCmd() *cobra.Command {
 	cmd.Flags().Lookup("resume").NoOptDefVal = "latest"
 	cmd.Flags().IntVar(&f.maxLoops, "max-loops", 0, "Maximum ReAct loop steps per turn (default 40)")
 	cmd.Flags().BoolVar(&f.noCheckpoint, "no-checkpoint", false, "Disable built-in git write-tree checkpointing")
+	cmd.Flags().BoolVar(&f.noSetup, "no-setup", false, "Skip interactive setup wizard when no LLM provider is configured")
 	cmd.Flags().BoolVar(&f.showVer, "version", false, "Print version and exit")
+	cmd.AddCommand(newSetupCmd(&f))
 	cmd.AddCommand(newDoctorCmd(&f))
 	cmd.AddCommand(newSessionsCmd(&f))
 	cmd.AddCommand(newUpgradeCmd())
@@ -138,6 +141,11 @@ func runHeadless(
 	stdout, stderr io.Writer,
 	providerOverride llm.Provider,
 ) error {
+	if providerOverride == nil {
+		if rd := cfg.CheckProviderReadiness(); !rd.Ready {
+			return fmt.Errorf("%s Run 'workorch setup' or set WORKORCH_API_KEY / provider env var (e.g. OPENAI_API_KEY, ANTHROPIC_API_KEY, DEEPSEEK_API_KEY, GEMINI_API_KEY), or pass --base-url for a custom endpoint", rd.Message)
+		}
+	}
 	denyReason := "headless mode requires --mode full_auto for mutating operations"
 	if permission.Mode(cfg.PermissionMode) == permission.ModeFullAuto {
 		denyReason = "headless mode denies out-of-workspace access even in full_auto"
@@ -200,9 +208,17 @@ func runACP(
 	return srv.Serve(ctx)
 }
 
-func runTUI(ctx context.Context, cwd, configPath string, cfg config.Config, resumeID string, stderr io.Writer) error {
-	if strings.TrimSpace(cfg.Provider.APIKey) == "" {
-		fmt.Fprintf(stderr, "[workorch] warning: no API key configured (set WORKORCH_API_KEY or ~/.workorch/config.toml)\n")
+func runTUI(ctx context.Context, cwd, configPath string, cfg config.Config, resumeID string, noSetup bool, stderr io.Writer) error {
+	rd := cfg.CheckProviderReadiness()
+	openSetup := false
+	setupReason := ""
+	if !rd.Ready {
+		if !noSetup && term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()) {
+			openSetup = true
+			setupReason = rd.Message
+		} else {
+			fmt.Fprintf(stderr, "[workorch] warning: %s Run 'workorch setup' or set WORKORCH_API_KEY / ~/.workorch/config.toml\n", rd.Message)
+		}
 	}
 	approver := tui.NewTerminalApprover(nil)
 	sink := tui.NewProgramSink()
@@ -212,14 +228,16 @@ func runTUI(ctx context.Context, cwd, configPath string, cfg config.Config, resu
 	}
 	rt.configPath = configPath
 	return tui.Run(tui.RunOptions{
-		Engine:     rt.engine,
-		CWD:        rt.cwd,
-		Store:      rt.store,
-		Approver:   approver,
-		Sink:       sink,
-		Config:     &rt.cfg,
-		ConfigPath: cfg.ConfigFile,
-		ReloadMCP:  rt.ReloadMCP,
-		Cleanup:    rt.Close,
+		Engine:           rt.engine,
+		CWD:              rt.cwd,
+		Store:            rt.store,
+		Approver:         approver,
+		Sink:             sink,
+		Config:           &rt.cfg,
+		ConfigPath:       cfg.ConfigFile,
+		ReloadMCP:        rt.ReloadMCP,
+		Cleanup:          rt.Close,
+		OpenSetupOnStart: openSetup,
+		SetupReason:      setupReason,
 	})
 }

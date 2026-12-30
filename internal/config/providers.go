@@ -139,17 +139,114 @@ func (p ProviderConfig) MaskedAPIKey() string {
 	return "not set"
 }
 
+// EffectiveAPIKey returns p.APIKey with ${ENV_VAR} references expanded, falling
+// back to the vendor's standard environment variable when empty.
+func (p ProviderConfig) EffectiveAPIKey() string {
+	if key := p.ExpandedAPIKey(); key != "" {
+		return key
+	}
+	if vendorEnv := vendorAPIKeyEnv(p.EffectiveType()); vendorEnv != "" {
+		return strings.TrimSpace(os.Getenv(vendorEnv))
+	}
+	return ""
+}
+
 // HasAPIKey reports whether a non-empty credential is available for p (either
 // directly/via ${ENV_VAR} expansion or via the vendor's standard env variable).
 // It never exposes the secret value itself.
 func (p ProviderConfig) HasAPIKey() bool {
-	if p.ExpandedAPIKey() != "" {
-		return true
+	return p.EffectiveAPIKey() != ""
+}
+
+// HasCustomBaseURL reports whether p.BaseURL explicitly points to a non-default
+// endpoint for its effective wire protocol.
+func (p ProviderConfig) HasCustomBaseURL() bool {
+	trimmed := strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
+	if trimmed == "" {
+		return false
 	}
-	if vendorEnv := vendorAPIKeyEnv(p.EffectiveType()); vendorEnv != "" {
-		return strings.TrimSpace(os.Getenv(vendorEnv)) != ""
+	def := strings.TrimRight(DefaultBaseURLForType(p.EffectiveType()), "/")
+	return !strings.EqualFold(trimmed, def)
+}
+
+// ReadinessReason classifies why a configured provider is or is not ready to use.
+type ReadinessReason string
+
+const (
+	ReadinessReady         ReadinessReason = "ready"
+	ReadinessNoConfig      ReadinessReason = "no_config"
+	ReadinessMissingAPIKey ReadinessReason = "missing_api_key"
+	ReadinessUnsetEnvVar   ReadinessReason = "unset_env_var"
+)
+
+// ProviderReadiness summarizes whether the active LLM provider is ready for requests.
+type ProviderReadiness struct {
+	Ready        bool
+	Reason       ReadinessReason
+	ProviderName string
+	EnvVar       string
+	Message      string
+}
+
+// CheckProviderReadiness checks whether c's active provider can be used without setup.
+// A provider is ready if an API key is available or if a non-default baseURL is configured.
+func (c Config) CheckProviderReadiness() ProviderReadiness {
+	name := strings.TrimSpace(c.Provider.Name)
+	if name == "" {
+		name = c.Provider.EffectiveType()
 	}
-	return false
+	if c.Provider.HasAPIKey() {
+		return ProviderReadiness{
+			Ready:        true,
+			Reason:       ReadinessReady,
+			ProviderName: name,
+		}
+	}
+	if c.Provider.HasCustomBaseURL() {
+		return ProviderReadiness{
+			Ready:        true,
+			Reason:       ReadinessReady,
+			ProviderName: name,
+		}
+	}
+
+	rawAPIKey := c.Provider.APIKey
+	if len(c.Providers) > 0 && name != "" {
+		if entry, ok := c.Providers[name]; ok {
+			rawAPIKey = entry.APIKey
+		} else {
+			for alias, entry := range c.Providers {
+				if strings.EqualFold(alias, name) {
+					rawAPIKey = entry.APIKey
+					name = alias
+					break
+				}
+			}
+		}
+	}
+	if envName, ok := IsEnvRef(rawAPIKey); ok {
+		return ProviderReadiness{
+			Ready:        false,
+			Reason:       ReadinessUnsetEnvVar,
+			ProviderName: name,
+			EnvVar:       envName,
+			Message:      fmt.Sprintf("Provider %q references ${%s}, which is not set in the environment.", name, envName),
+		}
+	}
+	if len(c.Providers) > 0 || len(c.LoadedFrom) > 0 {
+		return ProviderReadiness{
+			Ready:        false,
+			Reason:       ReadinessMissingAPIKey,
+			ProviderName: name,
+			Message:      fmt.Sprintf("Provider %q has no API key configured.", name),
+		}
+	}
+	return ProviderReadiness{
+		Ready:        false,
+		Reason:       ReadinessNoConfig,
+		ProviderName: name,
+		Message:      "No LLM provider is configured yet.",
+	}
 }
 
 // ProviderCapabilities describes the runtime protocol capabilities and enabled

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/muidea/workorch/internal/permission"
@@ -90,6 +91,13 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 
 	case "/provider":
 		return m.handleProviderCommand(strings.Join(fields[1:], " "))
+
+	case "/setup":
+		if m.running {
+			return slashOutcome{handled: true, notice: "Busy — press Ctrl+C to cancel the active operation first."}
+		}
+		m.openSetupWizard("", false)
+		return slashOutcome{handled: true, cmd: textinput.Blink}
 
 	case "/model":
 		return m.handleModelCommand(strings.Join(fields[1:], " "))
@@ -423,6 +431,7 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 				"  /plan                              Switch to read-only PLAN mode",
 				"  /build                             Switch to BUILD mode",
 				"  /perm [read_only|ask|full_auto|reset]  Open permission picker or set policy",
+				"  /setup                             Launch interactive LLM provider setup wizard",
 				"  /provider [list|use|default|add|set|key|remove]  Manage & switch providers",
 				"  /model [id|provider/id|list|add|remove|default]  View, switch, or configure models",
 				"  /effort [none|low|medium|high|max|off]  View or set reasoning effort",

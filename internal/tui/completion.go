@@ -18,6 +18,7 @@ var slashCommands = []slashCommandDef{
 	{Name: "/plan", Desc: "Switch to read-only PLAN mode"},
 	{Name: "/build", Desc: "Switch to BUILD mode"},
 	{Name: "/perm", Args: "[read_only|ask|full_auto|reset]", Desc: "Adjust permission policy or grants"},
+	{Name: "/setup", Desc: "Launch interactive LLM provider setup wizard"},
 	{Name: "/provider", Args: "[list|use|default|add|set|key|remove]", Desc: "Manage or switch configured providers"},
 	{Name: "/model", Args: "[id|provider/id|list|add|remove|default]", Desc: "View, switch, or configure models"},
 	{Name: "/effort", Args: "[none|low|medium|high|max|off]", Desc: "View or set reasoning effort"},
@@ -113,7 +114,7 @@ var mcpArgOptions = []struct {
 
 func (m *Model) updateCompletion() {
 	val := m.input.Value()
-	if val == "" || m.pending != nil || m.pickerOpen || m.permPickerOpen {
+	if val == "" || m.pending != nil || m.pickerOpen || m.permPickerOpen || m.setupWizard != nil {
 		m.completion = completionState{}
 		return
 	}

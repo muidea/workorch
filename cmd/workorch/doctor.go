@@ -63,16 +63,23 @@ func newDoctorCmd(f *cliFlags) *cobra.Command {
 			}
 
 			// 2. Provider (strictly redact API keys).
+			rd := cfg.CheckProviderReadiness()
 			keyTag := "[OK]  "
-			if !cfg.Provider.HasAPIKey() {
+			if !rd.Ready {
 				keyTag = "[WARN]"
 			}
 			reasoning := cfg.Provider.ReasoningEffort
 			if reasoning == "" {
 				reasoning = "default"
 			}
-			fmt.Fprintf(out, "%s provider: name=%s type=%s model=%s baseURL=%s reasoning=%s apiKey=%s\n",
-				keyTag, cfg.Provider.Name, cfg.Provider.EffectiveType(), cfg.Provider.Model, cfg.Provider.BaseURL, reasoning, cfg.Provider.MaskedAPIKey())
+			extra := ""
+			if !rd.Ready {
+				extra = " (run 'workorch setup' to configure)"
+			} else if !cfg.Provider.HasAPIKey() && cfg.Provider.HasCustomBaseURL() {
+				extra = " (custom endpoint)"
+			}
+			fmt.Fprintf(out, "%s provider: name=%s type=%s model=%s baseURL=%s reasoning=%s apiKey=%s%s\n",
+				keyTag, cfg.Provider.Name, cfg.Provider.EffectiveType(), cfg.Provider.Model, cfg.Provider.BaseURL, reasoning, cfg.Provider.MaskedAPIKey(), extra)
 			if names := cfg.ProviderNames(); len(names) > 0 {
 				var summary []string
 				for _, n := range names {

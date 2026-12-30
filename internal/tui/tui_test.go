@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1696,4 +1697,304 @@ func TestTUIProviderAndModelConfigCommandsAndSecretRedaction(t *testing.T) {
 		t.Fatalf("expected mouse drag selection ignored while secret prompt is open")
 	}
 	_, _ = m.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+}
+
+func TestSetupWizardStartupProbeSaveAndHotReload(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	// Seed an existing MCP server and permissionMode to verify merge-save preserves them.
+	seed := "permissionMode = \"full_auto\"\n\n[[mcpServers]]\nname = \"fs\"\ntransport = \"stdio\"\ncommand = \"echo\"\n"
+	if err := os.WriteFile(cfgPath, []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.Default()
+	cfg.ConfigFile = cfgPath
+	eng := agent.NewEngine(agent.Options{
+		CWD:      dir,
+		Model:    "old-model",
+		Provider: noopProvider{},
+	})
+	m := NewModel(eng, dir, nil)
+	m.cfg = &cfg
+	m.configPath = cfgPath
+	var probedCfg config.ProviderConfig
+	m.setupProbeFn = func(_ context.Context, pc config.ProviderConfig) (time.Duration, error) {
+		probedCfg = pc
+		return 42 * time.Millisecond, nil
+	}
+	m.applyWindowSize(100, 30)
+	m.openSetupWizard("No LLM provider is configured yet.", true)
+
+	// Step 1: Select preset #3 (DeepSeek).
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'3'}})
+	if m.setupWizard.step != wizardStepEndpoint || m.setupWizard.aliasInput.Value() != "deepseek" {
+		t.Fatalf("expected DeepSeek endpoint step, got step=%d alias=%q", m.setupWizard.step, m.setupWizard.aliasInput.Value())
+	}
+
+	// Step 2: Advance through Alias -> Base URL -> Model -> Credentials.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.setupWizard.step != wizardStepCredentials {
+		t.Fatalf("expected credentials step, got step=%d", m.setupWizard.step)
+	}
+
+	// Empty key on default cloud endpoint is rejected.
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.setupWizard.step != wizardStepCredentials || m.setupWizard.validationErr == "" {
+		t.Fatalf("expected validation error for empty cloud API key, step=%d err=%q", m.setupWizard.step, m.setupWizard.validationErr)
+	}
+
+	// Paste key via clipboard message and advance to confirm step.
+	m.Update(clipboardPastedMsg{text: "sk-ds-wizard-1234\n"})
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.setupWizard.step != wizardStepConfirm {
+		t.Fatalf("expected confirm step, got step=%d", m.setupWizard.step)
+	}
+
+	// View must redact plaintext key.
+	if v := m.View(); strings.Contains(v, "sk-ds-wizard-1234") || !strings.Contains(v, "sk-...1234") {
+		t.Fatalf("wizard view must redact API key, got:\n%s", v)
+	}
+
+	// Step 4: Trigger "Test connection & save" (option 1) and run the returned probe cmd.
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil || !m.setupWizard.probing {
+		t.Fatal("expected probe command started")
+	}
+	var runCmd func(c tea.Cmd)
+	runCmd = func(c tea.Cmd) {
+		if c == nil {
+			return
+		}
+		msg := c()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, sub := range batch {
+				runCmd(sub)
+			}
+			return
+		}
+		if res, ok := msg.(setupProbeResultMsg); ok {
+			m.Update(res)
+		}
+	}
+	runCmd(cmd)
+	if m.setupWizard != nil {
+		t.Fatal("expected setup wizard closed after successful probe & save")
+	}
+	if probedCfg.Type != "deepseek" || probedCfg.APIKey != "sk-ds-wizard-1234" {
+		t.Fatalf("unexpected probed config: %+v", probedCfg)
+	}
+	if m.activeProviderName() != "deepseek" || eng.Model() != "deepseek-flash" {
+		t.Fatalf("expected engine hot-reloaded to deepseek/deepseek-flash, got %q/%q", m.activeProviderName(), eng.Model())
+	}
+	if st, serr := os.Stat(cfgPath); serr != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0o600) {
+		t.Fatalf("expected 0600 config file, stat=%v err=%v", st, serr)
+	}
+	saved, err := config.LoadConfigFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.PermissionMode != "full_auto" || len(saved.MCPServers) != 1 || saved.MCPServers[0].Name != "fs" {
+		t.Fatalf("expected existing config fields preserved, got %+v", saved)
+	}
+	if saved.DefaultProvider != "deepseek" || saved.Providers["deepseek"].APIKey != "sk-ds-wizard-1234" {
+		t.Fatalf("unexpected saved provider config: %+v", saved)
+	}
+	if len(m.entries) == 0 || !strings.Contains(m.entries[len(m.entries)-1].content, "Connected in 42ms.") {
+		t.Fatalf("expected probe duration in confirmation notice, got %+v", m.entries)
+	}
+}
+
+func TestSetupWizardCustomDoesNotLeakVendorEnvKey(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "sk-real-openai-should-not-leak")
+	dir := t.TempDir()
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	cfg := config.Default()
+	cfg.ConfigFile = cfgPath
+	eng := agent.NewEngine(agent.Options{CWD: dir, Model: "gpt-4o", Provider: noopProvider{}})
+	m := NewModel(eng, dir, nil)
+	m.cfg = &cfg
+	m.configPath = cfgPath
+	m.applyWindowSize(100, 30)
+	m.openSetupWizard("", false)
+
+	// Select Custom preset and jump to credentials step.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'6'}})
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	if m.setupWizard.step != wizardStepCredentials {
+		t.Fatalf("expected credentials step, got %d", m.setupWizard.step)
+	}
+	if v := m.View(); strings.Contains(v, "Detected OPENAI_API_KEY") || !strings.Contains(v, "Optional for custom endpoints") {
+		t.Fatalf("expected custom endpoint status hint without env auto-fill prompt, got:\n%s", v)
+	}
+	// Press Enter with empty key -> must stay empty (never auto-fill ${OPENAI_API_KEY}).
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.setupWizard.step != wizardStepConfirm {
+		t.Fatalf("expected confirm step, got %d", m.setupWizard.step)
+	}
+	if got := m.setupWizard.buildProviderConfig().APIKey; got != "" {
+		t.Fatalf("custom endpoint must NOT auto-fill vendor env key, got %q", got)
+	}
+	// Save without testing (option 2).
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
+	saved, err := config.LoadConfigFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Providers["custom"].APIKey != "" {
+		t.Fatalf("persisted custom provider leaked API key: %q", saved.Providers["custom"].APIKey)
+	}
+}
+
+func TestSetupWizardStaleProbeIgnoredAndURLValidation(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	store := session.NewStore(t.TempDir())
+	lazy := store.NewLazy(session.MetaPayload{CWD: dir, Model: "gpt-4o", Provider: "openai", Mode: "build"})
+	cfg := config.Default()
+	cfg.ConfigFile = cfgPath
+	eng := agent.NewEngine(agent.Options{CWD: dir, Model: "gpt-4o", Provider: noopProvider{}, Session: lazy})
+	m := NewModelWithStore(eng, dir, store, nil)
+	m.cfg = &cfg
+	m.configPath = cfgPath
+	m.setupProbeFn = func(_ context.Context, _ config.ProviderConfig) (time.Duration, error) {
+		return 15 * time.Millisecond, nil
+	}
+	m.applyWindowSize(100, 30)
+	m.openSetupWizard("", true)
+
+	// Invalid Base URL ("http://") must be rejected.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'3'}}) // DeepSeek
+	m.setupWizard.baseURLInput.SetValue("http://")
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	if m.setupWizard.step != wizardStepEndpoint || !strings.Contains(m.setupWizard.validationErr, "valid http:// or https:// URL") {
+		t.Fatalf("expected URL validation error, step=%d err=%q", m.setupWizard.step, m.setupWizard.validationErr)
+	}
+
+	// Restore valid URL, set env key, reach confirm step.
+	m.setupWizard.baseURLInput.SetValue("https://api.deepseek.com/v1")
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	m.setupWizard.apiKeyInput.SetValue("${DEEPSEEK_API_KEY}")
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+
+	// Start probe #1, cancel with Esc, then immediately start probe #2.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	staleID := m.setupWizard.probeID
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.setupWizard.probing {
+		t.Fatal("expected probing stopped after Esc")
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'1'}})
+	activeID := m.setupWizard.probeID
+	if activeID <= staleID {
+		t.Fatalf("expected monotonic probeID increase, stale=%d active=%d", staleID, activeID)
+	}
+
+	// Stale failure from probe #1 must be ignored.
+	m.Update(setupProbeResultMsg{id: staleID, err: errors.New("stale cancel")})
+	if !m.setupWizard.probing || m.setupWizard.probeFailed {
+		t.Fatalf("stale probe result must not affect active probe, probing=%v failed=%v", m.setupWizard.probing, m.setupWizard.probeFailed)
+	}
+
+	// Valid result from probe #2 succeeds, closes wizard, and refreshes unpersisted lazy session metadata.
+	m.Update(setupProbeResultMsg{id: activeID, duration: 15 * time.Millisecond})
+	if m.setupWizard != nil {
+		t.Fatal("expected wizard closed after active probe succeeded")
+	}
+	if eng.SessionID() == lazy.ID {
+		t.Fatalf("expected unpersisted lazy session rotated with new provider/model metadata")
+	}
+}
+
+func TestSetupWizardCustomKeylessAndProbeFailureSaveAnyway(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	cfg := config.Default()
+	cfg.ConfigFile = cfgPath
+	eng := agent.NewEngine(agent.Options{CWD: dir, Model: "gpt-4o", Provider: noopProvider{}})
+	m := NewModel(eng, dir, nil)
+	m.cfg = &cfg
+	m.configPath = cfgPath
+	m.setupProbeFn = func(_ context.Context, _ config.ProviderConfig) (time.Duration, error) {
+		return 0, errors.New("connection refused")
+	}
+	m.applyWindowSize(100, 30)
+	m.openSetupWizard("", false)
+
+	// Select preset #6 (Custom / OpenAI-Compatible).
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'6'}})
+	if m.setupWizard.step != wizardStepEndpoint || !m.setupWizard.preset().Custom {
+		t.Fatal("expected custom endpoint step")
+	}
+	// Ctrl+S jumps straight to credentials step.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	if m.setupWizard.step != wizardStepCredentials {
+		t.Fatalf("expected credentials step, got %d", m.setupWizard.step)
+	}
+	// Empty API key allowed for custom endpoint.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.setupWizard.step != wizardStepConfirm {
+		t.Fatalf("expected confirm step for custom keyless endpoint, got %d err=%q", m.setupWizard.step, m.setupWizard.validationErr)
+	}
+
+	// Probe fails -> highlights "Save anyway" -> Enter saves anyway.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m.Update(setupProbeResultMsg{id: m.setupWizard.probeID, err: errors.New("connection refused")})
+	if m.setupWizard == nil || !m.setupWizard.probeFailed || m.setupWizard.confirmIdx != 1 {
+		t.Fatalf("expected probe failure state highlighting Save anyway, wizard=%+v", m.setupWizard)
+	}
+	if !strings.Contains(m.View(), "Save anyway") {
+		t.Fatalf("expected 'Save anyway' label after probe failure")
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.setupWizard != nil {
+		t.Fatal("expected wizard closed after Save anyway")
+	}
+	saved, err := config.LoadConfigFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.DefaultProvider != "custom" || saved.Providers["custom"].BaseURL != "http://localhost:11434/v1" {
+		t.Fatalf("unexpected saved custom config: %+v", saved)
+	}
+}
+
+func TestSetupWizardSkipAndSlashCommandDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	eng := agent.NewEngine(agent.Options{CWD: dir, Model: "gpt-4o", Provider: noopProvider{}})
+	m := NewModel(eng, dir, nil)
+	m.applyWindowSize(100, 30)
+
+	// /setup appears in /help and completion.
+	help := m.handleSlashCommand("/help")
+	if !strings.Contains(help.notice, "/setup") {
+		t.Fatalf("expected /setup in /help output, got:\n%s", help.notice)
+	}
+	m.input.SetValue("/set")
+	m.updateCompletion()
+	found := false
+	for _, it := range m.completion.items {
+		if strings.HasPrefix(it.Label, "/setup") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected /setup in slash completions, got %+v", m.completion.items)
+	}
+
+	// /setup opens wizard; Esc closes with skipped notice.
+	out := m.handleSlashCommand("/setup")
+	if !out.handled || m.setupWizard == nil {
+		t.Fatalf("expected /setup to open wizard, out=%+v", out)
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.setupWizard != nil {
+		t.Fatal("expected Esc to close wizard")
+	}
+	if len(m.entries) == 0 || !strings.Contains(m.entries[len(m.entries)-1].content, "/setup") {
+		t.Fatalf("expected skip notice mentioning /setup, got %+v", m.entries)
+	}
 }

@@ -420,3 +420,164 @@ func TestInvalidProvidersJSONAndModelSpecParsing(t *testing.T) {
 		t.Fatalf("unexpected parsed model config: ok=%v mc=%+v", ok, mc)
 	}
 }
+
+func TestCheckProviderReadinessAndCustomBaseURL(t *testing.T) {
+	clearProviderEnvs := func(t *testing.T) {
+		t.Helper()
+		for _, k := range []string{
+			"WORKORCH_HOME", "WORKORCH_API_KEY", "WORKORCH_PROVIDER", "WORKORCH_BASE_URL",
+			"WORKORCH_MODEL", "WORKORCH_PROVIDERS_JSON",
+			"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY",
+			"TEST_CUSTOM_KEY",
+		} {
+			t.Setenv(k, "")
+		}
+		t.Setenv("WORKORCH_HOME", t.TempDir())
+	}
+
+	// 1. Fresh default (no config, no env) -> ReadinessNoConfig.
+	clearProviderEnvs(t)
+	cfg, err := Load(t.TempDir(), Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rd := cfg.CheckProviderReadiness(); rd.Ready || rd.Reason != ReadinessNoConfig {
+		t.Fatalf("expected no_config, got %+v", rd)
+	}
+
+	// 2. WORKORCH_API_KEY -> ready.
+	clearProviderEnvs(t)
+	t.Setenv("WORKORCH_API_KEY", "sk-env-ready")
+	cfg, err = Load(t.TempDir(), Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rd := cfg.CheckProviderReadiness(); !rd.Ready || rd.Reason != ReadinessReady {
+		t.Fatalf("expected ready with WORKORCH_API_KEY, got %+v", rd)
+	}
+
+	// 3. Vendor env var -> ready.
+	clearProviderEnvs(t)
+	t.Setenv("DEEPSEEK_API_KEY", "sk-ds-ready")
+	cfg, err = Load(t.TempDir(), Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rd := cfg.CheckProviderReadiness(); !rd.Ready || rd.Reason != ReadinessReady {
+		t.Fatalf("expected ready with DEEPSEEK_API_KEY, got %+v", rd)
+	}
+
+	// 4. Config file with literal API key -> ready.
+	clearProviderEnvs(t)
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(cfgPath, []byte(`
+defaultProvider = "openai"
+[providers.openai]
+type = "openai"
+baseURL = "https://api.openai.com/v1"
+defaultModel = "gpt-4o"
+apiKey = "sk-literal"
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(t.TempDir(), Overrides{ConfigPath: cfgPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rd := cfg.CheckProviderReadiness(); !rd.Ready {
+		t.Fatalf("expected ready with literal apiKey, got %+v", rd)
+	}
+
+	// 5. ${ENV_VAR} unset -> ReadinessUnsetEnvVar, then set -> ready.
+	clearProviderEnvs(t)
+	if err := os.WriteFile(cfgPath, []byte(`
+defaultProvider = "openai"
+[providers.openai]
+type = "openai"
+baseURL = "https://api.openai.com/v1"
+defaultModel = "gpt-4o"
+apiKey = "${TEST_CUSTOM_KEY}"
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(t.TempDir(), Overrides{ConfigPath: cfgPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rd := cfg.CheckProviderReadiness(); rd.Ready || rd.Reason != ReadinessUnsetEnvVar || rd.EnvVar != "TEST_CUSTOM_KEY" {
+		t.Fatalf("expected unset_env_var TEST_CUSTOM_KEY, got %+v", rd)
+	}
+	t.Setenv("TEST_CUSTOM_KEY", "sk-resolved")
+	cfg, err = Load(t.TempDir(), Overrides{ConfigPath: cfgPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rd := cfg.CheckProviderReadiness(); !rd.Ready {
+		t.Fatalf("expected ready once TEST_CUSTOM_KEY set, got %+v", rd)
+	}
+
+	// 6. Config file with default cloud URL and empty key -> ReadinessMissingAPIKey.
+	clearProviderEnvs(t)
+	if err := os.WriteFile(cfgPath, []byte(`
+defaultProvider = "openai"
+[providers.openai]
+type = "openai"
+baseURL = "https://api.openai.com/v1/"
+defaultModel = "gpt-4o"
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(t.TempDir(), Overrides{ConfigPath: cfgPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Provider.HasCustomBaseURL() {
+		t.Fatalf("default URL with trailing slash must not count as custom")
+	}
+	if rd := cfg.CheckProviderReadiness(); rd.Ready || rd.Reason != ReadinessMissingAPIKey {
+		t.Fatalf("expected missing_api_key, got %+v", rd)
+	}
+
+	// 7. Non-default baseURL in TOML without API key -> ready.
+	clearProviderEnvs(t)
+	if err := os.WriteFile(cfgPath, []byte(`
+defaultProvider = "ollama"
+[providers.ollama]
+type = "openai"
+baseURL = "http://localhost:11434/v1"
+defaultModel = "qwen2.5-coder"
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(t.TempDir(), Overrides{ConfigPath: cfgPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Provider.HasCustomBaseURL() {
+		t.Fatalf("expected HasCustomBaseURL=true for ollama endpoint")
+	}
+	if rd := cfg.CheckProviderReadiness(); !rd.Ready {
+		t.Fatalf("expected ready for custom TOML baseURL without key, got %+v", rd)
+	}
+
+	// 8. WORKORCH_BASE_URL without API key -> ready.
+	clearProviderEnvs(t)
+	t.Setenv("WORKORCH_BASE_URL", "http://10.0.0.5:8000/v1")
+	cfg, err = Load(t.TempDir(), Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rd := cfg.CheckProviderReadiness(); !rd.Ready {
+		t.Fatalf("expected ready for WORKORCH_BASE_URL without key, got %+v", rd)
+	}
+
+	// 9. --base-url override without API key -> ready.
+	clearProviderEnvs(t)
+	cfg, err = Load(t.TempDir(), Overrides{BaseURL: "https://gw.internal.example/v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rd := cfg.CheckProviderReadiness(); !rd.Ready {
+		t.Fatalf("expected ready for --base-url override without key, got %+v", rd)
+	}
+}

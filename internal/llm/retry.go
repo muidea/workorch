@@ -25,8 +25,9 @@ var (
 
 // RetryPolicy configures bounded exponential backoff retries.
 type RetryPolicy struct {
-	Backoffs []time.Duration
-	Budget   time.Duration
+	Backoffs     []time.Duration
+	Budget       time.Duration
+	DisableRetry bool
 }
 
 // HTTPStatusError records an upstream non-2xx HTTP status and diagnostic file path.
@@ -179,6 +180,12 @@ func isRetryableError(err error) (bool, time.Duration) {
 
 // runWithRetry executes attempt up to 1 + len(Backoffs) times within Budget.
 func runWithRetry(ctx context.Context, policy RetryPolicy, attempt func() error) error {
+	if policy.DisableRetry {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return attempt()
+	}
 	policy = effectivePolicy(policy)
 	started := time.Now()
 	var lastErr error
