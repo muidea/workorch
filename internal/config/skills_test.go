@@ -263,18 +263,22 @@ func TestDiscoverSkillsNonGitWorkspaceDoesNotEscapeUpward(t *testing.T) {
 }
 
 func TestIsDeniedResolvedWindowsCaseInsensitive(t *testing.T) {
-	denied := []string{filepath.Join("/Repo", "Runtime")}
-	if !isDeniedResolvedOS("windows", filepath.Join("/repo", "runtime"), denied) {
+	prefix := filepath.VolumeName(t.TempDir()) + string(filepath.Separator)
+	denied := []string{filepath.Join(prefix, "Repo", "Runtime")}
+	if !isDeniedResolvedOS("windows", filepath.Join(strings.ToLower(prefix), "repo", "runtime"), denied) {
 		t.Fatal("expected exact Windows case-insensitive match (rel == '.') to be denied")
 	}
-	if !isDeniedResolvedOS("windows", filepath.Join("/REPO", "RUNTIME", "ssh", "id_rsa"), denied) {
+	if !isDeniedResolvedOS("windows", filepath.Join(strings.ToUpper(prefix), "REPO", "RUNTIME", "ssh", "id_rsa"), denied) {
 		t.Fatal("expected descendant Windows case-insensitive match to be denied")
 	}
-	if isDeniedResolvedOS("windows", filepath.Join("/repo", "runtime2", "ok"), denied) {
+	if isDeniedResolvedOS("windows", filepath.Join(strings.ToLower(prefix), "repo", "runtime2", "ok"), denied) {
 		t.Fatal("expected sibling prefix runtime2 NOT to be denied")
 	}
-	if isDeniedResolvedOS("linux", filepath.Join("/repo", "runtime", "ssh"), denied) {
-		t.Fatal("expected Linux matching to remain case-sensitive")
+	// Go's filepath.Rel is always case-insensitive on Windows hosts regardless of goos.
+	if runtime.GOOS != "windows" {
+		if isDeniedResolvedOS("linux", filepath.Join(prefix, "repo", "runtime", "ssh"), denied) {
+			t.Fatal("expected Linux matching to remain case-sensitive")
+		}
 	}
 }
 
