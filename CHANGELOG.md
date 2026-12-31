@@ -2,6 +2,17 @@
 
 All notable changes to WorkOrch are documented in this file.
 
+## [v0.5.0] - 2026-12-31
+
+### Added
+- `skill-hub` skill management alignment (`internal/config/rules.go`, `internal/config/skillhub.go`): `DiscoverSkillsWithRoots` across project `.agents/skills` (walking upward to `.git` root + `allowedRoots` / ACP `_meta.additionalRoots`) > global `~/.workorch/skills` > global `~/.skill-hub/global/skills` (`SKILL_HUB_HOME`), recursive symlink-dir following with cycle protection, hidden/backup filtering, UTF-8 BOM + multiline YAML (`|`/`>`) + `metadata.version` frontmatter parsing, and cross-platform `SkillHubClient` CLI bridge (`status`, `list`, `use`+`apply`, `remove --yes`, `repo sync`+`apply`, never auto-pushes, graceful degradation when `skill-hub` is absent).
+- Thread-safe `PathFence.readOnlyRoots` (`internal/permission/pathfence.go`) populated strictly with each discovered skill's own directory (`SkillReadOnlyRoots`) so `read_file`/`glob`/`grep` work seamlessly on global skills in `read_only`, `-p` headless, and ACP modes (bypassing ACP client `fs/read_text_file` delegation for `readOnlyRoots`-only global skills) while keeping mutating tools restricted to writable roots and `deniedPaths` highest priority.
+- CLI `workorch skills [list|show|status|avail|use|remove|sync]`, `workorch doctor` `skill-hub` binary/version & skill scope checks, TUI `/skills [list|show|reload|status|avail|use|remove|sync]` (with `read_only`/`running` guards, async bridge, auto-reload, and Tab completion), dynamic `Engine.SetSkills` + `subagent` skill propagation, and ACP `_meta.skills`, `/status` skills summary, and `/skills [list|reload]`.
+
+### Fixed
+- Hardened skill discovery security: enforced `maxSkillWalkDepth = 8`, confined project/global skill roots and symlinks to workspace/`allowedRoots` or explicit global skill subtrees (`~/.workorch/skills`, `~/.skill-hub/global/skills`, `~/.skill-hub/repositories`), required `SKILL.md` basename and in-skill-dir containment for symlinked `SKILL.md`, blocked broad directories (`/`, `$HOME`, `~/.workorch`, `~/.skill-hub`) from `SkillReadOnlyRoots` and filesystem root from `PathFence.SetReadOnlyRoots`, stopped non-Git workspaces from walking upward beyond `baseRoot`, and aligned Windows case-insensitive denylist matching (`isPathWithinOS`) and Windows CI tests.
+- Calibrated authoritative docs (`README.md`, `AGENTS.md`, `docs/README.md`, `docs/design_v2.17_workorch_integration_workorch_side.md`, `docs/plans/workorch_react_simplification_design.md`) to the current codebase baseline.
+
 ## [v0.4.0] - 2026-12-30
 
 ### Added
