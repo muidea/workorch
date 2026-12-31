@@ -62,23 +62,105 @@ func TestDiscoverSkillsPrioritySymlinkMultiRootAndDenied(t *testing.T) {
 	// Denied skill excluded.
 	writeSkillFile(t, filepath.Join(deniedDir, "secret-skill"), "---\nname: secret-skill\n---\nbody\n")
 
-	// Symlinked skill dir with a cycle back to itself (non-Windows).
-	writeSkillFile(t, externalSkill, "---\nname: linked-skill\ndescription: Via symlink dir\n---\nbody\n")
+	// Valid symlinked skill dir inside explicit allowed global subtree (~/.skill-hub/repositories) with cycle.
+	repoSkillDir := filepath.Join(shHome, "repositories", "skills-repo", "skills", "linked-skill")
+	writeSkillFile(t, repoSkillDir, "---\nname: linked-skill\ndescription: Via allowed repo symlink\n---\nbody\n")
+	// Arbitrary external dir outside workspace and global skill subtrees MUST be rejected.
+	writeSkillFile(t, externalSkill, "---\nname: untrusted-external-skill\ndescription: Outside allowed roots\n---\nbody\n")
+	// Overly deep nesting (> maxSkillWalkDepth) MUST be skipped.
+	deepDir := filepath.Join(repo, ".agents", "skills")
+	for i := 0; i < maxSkillWalkDepth+2; i++ {
+		deepDir = filepath.Join(deepDir, "lvl")
+	}
+	writeSkillFile(t, deepDir, "---\nname: too-deep-skill\ndescription: Exceeds depth cap\n---\nbody\n")
+
+	// Outside non-SKILL.md secret file.
+	outsideSecretDir := filepath.Join(tmp, "outside-secret")
+	if err := os.MkdirAll(outsideSecretDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outsideSecretFile := filepath.Join(outsideSecretDir, "id_rsa")
+	if err := os.WriteFile(outsideSecretFile, []byte("PRIVATE KEY"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Sibling SKILL.md inside repo to test escaping out of current skill dir.
+	otherSkillFile := writeSkillFile(t, filepath.Join(repo, ".agents", "skills", "other-skill"), "---\nname: other-skill\n---\nbody\n")
+
 	if runtime.GOOS != "windows" {
-		if err := os.Symlink(externalSkill, filepath.Join(sub, ".agents", "skills", "linked-skill")); err != nil {
-			// Parent directory doesn't exist yet; create it first.
-			if merr := os.MkdirAll(filepath.Join(sub, ".agents", "skills"), 0o755); merr != nil {
-				t.Fatal(merr)
-			}
-			if serr := os.Symlink(externalSkill, filepath.Join(sub, ".agents", "skills", "linked-skill")); serr != nil {
-				t.Fatal(serr)
-			}
-		}
-		if err := os.Symlink(externalSkill, filepath.Join(externalSkill, "loop")); err != nil {
+		subSkills := filepath.Join(sub, ".agents", "skills")
+		if err := os.MkdirAll(subSkills, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(filepath.Join(deniedDir, "secret-skill"), filepath.Join(sub, ".agents", "skills", "denied-link")); err != nil {
+		// Allowed symlinked dir into ~/.skill-hub/repositories with self-cycle.
+		if err := os.Symlink(repoSkillDir, filepath.Join(subSkills, "linked-skill")); err != nil {
 			t.Fatal(err)
+		}
+		if err := os.Symlink(repoSkillDir, filepath.Join(repoSkillDir, "loop")); err != nil {
+			t.Fatal(err)
+		}
+		// Disallowed symlinked dir pointing to arbitrary external directory.
+		if err := os.Symlink(externalSkill, filepath.Join(subSkills, "untrusted-external")); err != nil {
+			t.Fatal(err)
+		}
+		// Disallowed symlinked dir pointing to denied path.
+		if err := os.Symlink(filepath.Join(deniedDir, "secret-skill"), filepath.Join(subSkills, "denied-link")); err != nil {
+			t.Fatal(err)
+		}
+		// Disallowed symlinked SKILL.md pointing to non-SKILL.md host secret file.
+		badFileSkillDir := filepath.Join(subSkills, "secret-file-link")
+		if err := os.MkdirAll(badFileSkillDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outsideSecretFile, filepath.Join(badFileSkillDir, "SKILL.md")); err != nil {
+			t.Fatal(err)
+		}
+		// Disallowed symlinked SKILL.md escaping current skill dir to sibling SKILL.md.
+		escapeSkillDir := filepath.Join(subSkills, "escape-skill-link")
+		if err := os.MkdirAll(escapeSkillDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(otherSkillFile, filepath.Join(escapeSkillDir, "SKILL.md")); err != nil {
+			t.Fatal(err)
+		}
+		// Allowed in-skill-dir symlinked SKILL.md pointing to nested SKILL.md inside the same skill dir.
+		inDirSkill := filepath.Join(subSkills, "in-dir-link")
+		inDirTarget := writeSkillFile(t, filepath.Join(inDirSkill, "inner"), "---\nname: in-dir-link\ndescription: Safe in-dir symlink\n---\nbody\n")
+		if err := os.Symlink(inDirTarget, filepath.Join(inDirSkill, "SKILL.md")); err != nil {
+			t.Fatal(err)
+		}
+		// Disallowed symlinked .agents/skills root pointing to $HOME, shHome, and arbitrary external dir.
+		for name, target := range map[string]string{
+			"root-to-shhome":   shHome,
+			"root-to-external": externalSkill,
+		} {
+			rootWS := filepath.Join(tmp, name)
+			if err := os.MkdirAll(filepath.Join(rootWS, ".agents"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, filepath.Join(rootWS, ".agents", "skills")); err != nil {
+				t.Fatal(err)
+			}
+			got := DiscoverSkillsWithRoots(rootWS, nil, nil)
+			for _, sk := range got {
+				if sk.Scope == SkillScopeProject {
+					t.Fatalf("symlinked .agents/skills root %s -> %s must be rejected, got %+v", name, target, got)
+				}
+			}
+		}
+		if userHome, herr := os.UserHomeDir(); herr == nil && userHome != "" {
+			rootWS := filepath.Join(tmp, "root-to-home")
+			if err := os.MkdirAll(filepath.Join(rootWS, ".agents"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(userHome, filepath.Join(rootWS, ".agents", "skills")); err != nil {
+				t.Fatal(err)
+			}
+			got := DiscoverSkillsWithRoots(rootWS, nil, nil)
+			for _, sk := range got {
+				if sk.Scope == SkillScopeProject {
+					t.Fatalf("symlinked .agents/skills root -> $HOME must be rejected, got %+v", got)
+				}
+			}
 		}
 	}
 
@@ -106,22 +188,93 @@ func TestDiscoverSkillsPrioritySymlinkMultiRootAndDenied(t *testing.T) {
 	if _, ok := byName["secret-skill"]; ok {
 		t.Fatalf("denied skill must be skipped: %+v", skills)
 	}
+	if _, ok := byName["untrusted-external-skill"]; ok {
+		t.Fatalf("untrusted external symlinked skill dir must be rejected: %+v", skills)
+	}
+	if _, ok := byName["too-deep-skill"]; ok {
+		t.Fatalf("skill exceeding maxSkillWalkDepth must be skipped: %+v", skills)
+	}
 	if runtime.GOOS != "windows" {
 		if sk, ok := byName["linked-skill"]; !ok || sk.Scope != SkillScopeProject {
-			t.Fatalf("expected symlinked dir skill discovered, got %+v", sk)
+			t.Fatalf("expected symlinked dir inside ~/.skill-hub/repositories discovered, got %+v", sk)
+		}
+		if sk, ok := byName["in-dir-link"]; !ok || sk.Scope != SkillScopeProject {
+			t.Fatalf("expected in-skill-dir symlinked SKILL.md allowed, got %+v", sk)
+		}
+		if _, ok := byName["secret-file-link"]; ok {
+			t.Fatalf("symlinked SKILL.md to non-SKILL.md file must be rejected: %+v", skills)
+		}
+		if _, ok := byName["escape-skill-link"]; ok {
+			t.Fatalf("symlinked SKILL.md escaping current skill dir must be rejected: %+v", skills)
 		}
 	}
 
-	// Read-only roots must only contain each skill's Dir, never shHome root.
-	roRoots := SkillReadOnlyRoots(skills)
-	realSHHome, _ := filepath.EvalSymlinks(shHome)
-	if realSHHome == "" {
-		realSHHome = filepath.Clean(shHome)
+	// Read-only roots must only contain each skill's Dir, never /, $HOME, WORKORCH_HOME, SKILL_HUB_HOME, or non-SKILL.md entries.
+	userHome, _ := os.UserHomeDir()
+	injected := append([]Skill{
+		{Name: "bad-non-skill", Path: outsideSecretFile, Dir: outsideSecretDir},
+		{Name: "bad-root", Path: "/SKILL.md", Dir: "/"},
+		{Name: "bad-whome", Path: filepath.Join(home, "SKILL.md"), Dir: home},
+		{Name: "bad-shhome", Path: filepath.Join(shHome, "SKILL.md"), Dir: shHome},
+	}, skills...)
+	if userHome != "" {
+		injected = append(injected, Skill{Name: "bad-home", Path: filepath.Join(userHome, "SKILL.md"), Dir: userHome})
+	}
+	roRoots := SkillReadOnlyRoots(injected)
+	forbidden := map[string]struct{}{
+		filepath.Clean("/"):              {},
+		filepath.Clean(home):             {},
+		filepath.Clean(shHome):           {},
+		filepath.Clean(outsideSecretDir): {},
+	}
+	if realSHHome, err := filepath.EvalSymlinks(shHome); err == nil {
+		forbidden[filepath.Clean(realSHHome)] = struct{}{}
+	}
+	if realHome, err := filepath.EvalSymlinks(home); err == nil {
+		forbidden[filepath.Clean(realHome)] = struct{}{}
+	}
+	if userHome != "" {
+		forbidden[filepath.Clean(userHome)] = struct{}{}
+		if realUserHome, err := filepath.EvalSymlinks(userHome); err == nil {
+			forbidden[filepath.Clean(realUserHome)] = struct{}{}
+		}
 	}
 	for _, r := range roRoots {
-		if filepath.Clean(r) == filepath.Clean(realSHHome) || filepath.Clean(r) == filepath.Clean(shHome) {
-			t.Fatalf("skill-hub root %s must NEVER be added to readOnlyRoots: %v", r, roRoots)
+		if _, bad := forbidden[filepath.Clean(r)]; bad {
+			t.Fatalf("unsafe dir %s must NEVER be added to readOnlyRoots: %v", r, roRoots)
 		}
+	}
+}
+
+func TestDiscoverSkillsNonGitWorkspaceDoesNotEscapeUpward(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("WORKORCH_HOME", filepath.Join(tmp, "w-home"))
+	t.Setenv("SKILL_HUB_HOME", filepath.Join(tmp, "sh-home"))
+
+	parent := filepath.Join(tmp, "parent")
+	work := filepath.Join(parent, "sandbox", "work")
+	writeSkillFile(t, filepath.Join(parent, ".agents", "skills", "parent-skill"), "---\nname: parent-skill\n---\nbody\n")
+	writeSkillFile(t, filepath.Join(work, ".agents", "skills", "local-skill"), "---\nname: local-skill\n---\nbody\n")
+
+	skills := DiscoverSkillsWithRoots(work, nil, nil)
+	if len(skills) != 1 || skills[0].Name != "local-skill" {
+		t.Fatalf("expected non-Git workspace to discover ONLY local-skill, got %+v", skills)
+	}
+}
+
+func TestIsDeniedResolvedWindowsCaseInsensitive(t *testing.T) {
+	denied := []string{filepath.Join("/Repo", "Runtime")}
+	if !isDeniedResolvedOS("windows", filepath.Join("/repo", "runtime"), denied) {
+		t.Fatal("expected exact Windows case-insensitive match (rel == '.') to be denied")
+	}
+	if !isDeniedResolvedOS("windows", filepath.Join("/REPO", "RUNTIME", "ssh", "id_rsa"), denied) {
+		t.Fatal("expected descendant Windows case-insensitive match to be denied")
+	}
+	if isDeniedResolvedOS("windows", filepath.Join("/repo", "runtime2", "ok"), denied) {
+		t.Fatal("expected sibling prefix runtime2 NOT to be denied")
+	}
+	if isDeniedResolvedOS("linux", filepath.Join("/repo", "runtime", "ssh"), denied) {
+		t.Fatal("expected Linux matching to remain case-sensitive")
 	}
 }
 

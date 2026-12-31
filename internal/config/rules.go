@@ -6,9 +6,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
+
+const maxSkillWalkDepth = 8
 
 // RuleDoc represents a loaded AGENTS.md or CLAUDE.md instruction file.
 type RuleDoc struct {
@@ -151,9 +154,15 @@ func DiscoverSkillsWithRoots(cwd string, allowedRoots, deniedPaths []string) []S
 	}
 
 	// 1. Project roots from cwd upward to nearest .git root (deepest first).
+	// Non-Git workspaces only scan baseRoot/.agents/skills (never walk upward to $HOME or /).
+	var projectAllowedBases []string
 	if baseRoot != "" {
-		for _, d := range dirsUpToGitRoot(baseRoot, true) {
+		baseDirs := dirsUpToGitRoot(baseRoot)
+		for _, d := range baseDirs {
 			addRoot(filepath.Join(d, ".agents", "skills"), SkillScopeProject)
+		}
+		if len(baseDirs) > 0 {
+			projectAllowedBases = append(projectAllowedBases, baseDirs[len(baseDirs)-1])
 		}
 	}
 	// Additional allowedRoots (each walks up to its own .git root if present, else itself only).
@@ -162,18 +171,35 @@ func DiscoverSkillsWithRoots(cwd string, allowedRoots, deniedPaths []string) []S
 		if r == "" || !filepath.IsAbs(r) {
 			continue
 		}
-		for _, d := range dirsUpToGitRoot(filepath.Clean(r), false) {
+		rDirs := dirsUpToGitRoot(filepath.Clean(r))
+		for _, d := range rDirs {
 			addRoot(filepath.Join(d, ".agents", "skills"), SkillScopeProject)
+		}
+		if len(rDirs) > 0 {
+			projectAllowedBases = append(projectAllowedBases, rDirs[len(rDirs)-1])
 		}
 	}
 
-	// 2. Global roots.
+	// 2. Global roots and explicit global target allowlist.
+	var globalSkillBases []string
 	if home := DefaultHomeDir(); home != "" {
-		addRoot(filepath.Join(home, "skills"), SkillScopeGlobal)
+		globalSkillsDir := filepath.Join(home, "skills")
+		addRoot(globalSkillsDir, SkillScopeGlobal)
+		globalSkillBases = append(globalSkillBases, globalSkillsDir)
 	}
 	if shHome := DefaultSkillHubHomeDir(); shHome != "" {
-		addRoot(filepath.Join(shHome, "global", "skills"), SkillScopeGlobal)
+		globalHubSkillsDir := filepath.Join(shHome, "global", "skills")
+		addRoot(globalHubSkillsDir, SkillScopeGlobal)
+		globalSkillBases = append(globalSkillBases,
+			globalHubSkillsDir,
+			filepath.Join(shHome, "repositories"),
+		)
 	}
+
+	normProjectBases := normalizePathList(projectAllowedBases)
+	normGlobalBases := normalizePathList(globalSkillBases)
+	projectTargets := append(append([]string(nil), normProjectBases...), normGlobalBases...)
+	globalTargets := normGlobalBases
 
 	visitedDirs := make(map[string]struct{})
 	seenPath := make(map[string]struct{})
@@ -186,14 +212,18 @@ func DiscoverSkillsWithRoots(cwd string, allowedRoots, deniedPaths []string) []S
 			continue
 		}
 		realRoot = filepath.Clean(realRoot)
-		if isDeniedResolved(realRoot, denied) {
+		allowedTargets := globalTargets
+		if spec.scope == SkillScopeProject {
+			allowedTargets = projectTargets
+		}
+		if isDeniedResolved(realRoot, denied) || isUnsafeBroadDir(realRoot) || !isWithinAny(realRoot, allowedTargets) {
 			continue
 		}
 		info, err := os.Stat(realRoot)
 		if err != nil || !info.IsDir() {
 			continue
 		}
-		walkSkillRoot(realRoot, spec.scope, denied, visitedDirs, seenPath, seenName, &skills)
+		walkSkillRoot(realRoot, spec.scope, denied, allowedTargets, 0, visitedDirs, seenPath, seenName, &skills)
 	}
 
 	sort.Slice(skills, func(i, j int) bool {
@@ -204,7 +234,7 @@ func DiscoverSkillsWithRoots(cwd string, allowedRoots, deniedPaths []string) []S
 
 // SkillReadOnlyRoots returns deduplicated, sorted skill directories suitable for
 // read-only PathFence whitelisting. Only each discovered skill's own directory
-// (never ~/.skill-hub itself) is returned.
+// (never /, $HOME, ~/.workorch, or ~/.skill-hub itself) is returned.
 func SkillReadOnlyRoots(skills []Skill) []string {
 	if len(skills) == 0 {
 		return nil
@@ -212,6 +242,9 @@ func SkillReadOnlyRoots(skills []Skill) []string {
 	seen := make(map[string]struct{}, len(skills))
 	var out []string
 	for _, sk := range skills {
+		if strings.TrimSpace(sk.Path) != "" && filepath.Base(sk.Path) != "SKILL.md" {
+			continue
+		}
 		dir := strings.TrimSpace(sk.Dir)
 		if dir == "" && strings.TrimSpace(sk.Path) != "" {
 			dir = filepath.Dir(sk.Path)
@@ -220,6 +253,14 @@ func SkillReadOnlyRoots(skills []Skill) []string {
 			continue
 		}
 		dir = filepath.Clean(dir)
+		if isUnsafeBroadDir(dir) {
+			continue
+		}
+		if resolved, err := resolveExistingPathPrefix(dir); err == nil {
+			if isUnsafeBroadDir(filepath.Clean(resolved)) {
+				continue
+			}
+		}
 		if _, dup := seen[dir]; dup {
 			continue
 		}
@@ -230,7 +271,124 @@ func SkillReadOnlyRoots(skills []Skill) []string {
 	return out
 }
 
-func dirsUpToGitRoot(start string, walkWithoutGit bool) []string {
+func normalizePathList(paths []string) []string {
+	seen := make(map[string]struct{}, len(paths))
+	var out []string
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		resolved, err := resolveExistingPathPrefix(filepath.Clean(p))
+		if err != nil {
+			resolved = filepath.Clean(p)
+		} else {
+			resolved = filepath.Clean(resolved)
+		}
+		if _, dup := seen[resolved]; dup {
+			continue
+		}
+		seen[resolved] = struct{}{}
+		out = append(out, resolved)
+	}
+	return out
+}
+
+func forbiddenBroadDirs() []string {
+	var raw []string
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		raw = append(raw, home)
+	}
+	if wHome := DefaultHomeDir(); strings.TrimSpace(wHome) != "" {
+		raw = append(raw, wHome)
+	}
+	if shHome := DefaultSkillHubHomeDir(); strings.TrimSpace(shHome) != "" {
+		raw = append(raw, shHome)
+	}
+	seen := make(map[string]struct{}, len(raw)*2)
+	var out []string
+	add := func(p string) {
+		p = filepath.Clean(strings.TrimSpace(p))
+		if p == "" {
+			return
+		}
+		key := p
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(key)
+		}
+		if _, dup := seen[key]; dup {
+			return
+		}
+		seen[key] = struct{}{}
+		out = append(out, p)
+	}
+	for _, p := range raw {
+		add(p)
+		if resolved, err := resolveExistingPathPrefix(filepath.Clean(p)); err == nil {
+			add(resolved)
+		}
+	}
+	return out
+}
+
+func isUnsafeBroadDir(dir string) bool {
+	clean := filepath.Clean(strings.TrimSpace(dir))
+	if clean == "" || clean == "." {
+		return true
+	}
+	if clean == filepath.Dir(clean) {
+		return true
+	}
+	cmp := clean
+	if runtime.GOOS == "windows" {
+		cmp = strings.ToLower(cmp)
+	}
+	for _, bad := range forbiddenBroadDirs() {
+		badCmp := bad
+		if runtime.GOOS == "windows" {
+			badCmp = strings.ToLower(badCmp)
+		}
+		if cmp == badCmp {
+			return true
+		}
+	}
+	return false
+}
+
+func isPathWithin(root, target string) bool {
+	return isPathWithinOS(runtime.GOOS, root, target)
+}
+
+func isPathWithinOS(goos, root, target string) bool {
+	root = filepath.Clean(root)
+	target = filepath.Clean(target)
+	if goos == "windows" {
+		root = strings.ToLower(root)
+		target = strings.ToLower(target)
+	}
+	if root == target {
+		return true
+	}
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return true
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func isWithinAny(target string, bases []string) bool {
+	for _, b := range bases {
+		if isPathWithin(b, target) {
+			return true
+		}
+	}
+	return false
+}
+
+func dirsUpToGitRoot(start string) []string {
 	var dirs []string
 	dir := filepath.Clean(start)
 	foundGit := false
@@ -246,7 +404,7 @@ func dirsUpToGitRoot(start string, walkWithoutGit bool) []string {
 		}
 		dir = parent
 	}
-	if !foundGit && !walkWithoutGit {
+	if !foundGit {
 		return []string{filepath.Clean(start)}
 	}
 	return dirs
@@ -256,12 +414,17 @@ func walkSkillRoot(
 	dir string,
 	scope SkillScope,
 	denied []string,
+	allowedTargets []string,
+	depth int,
 	visitedDirs map[string]struct{},
 	seenPath map[string]struct{},
 	seenName map[string]struct{},
 	out *[]Skill,
 ) {
-	if isDeniedResolved(dir, denied) {
+	if depth > maxSkillWalkDepth {
+		return
+	}
+	if isDeniedResolved(dir, denied) || isUnsafeBroadDir(dir) || !isWithinAny(dir, allowedTargets) {
 		return
 	}
 	if _, seen := visitedDirs[dir]; seen {
@@ -294,10 +457,21 @@ func walkSkillRoot(
 				continue
 			}
 			if info.IsDir() {
-				walkSkillRoot(realTarget, scope, denied, visitedDirs, seenPath, seenName, out)
+				if isUnsafeBroadDir(realTarget) || !isWithinAny(realTarget, allowedTargets) {
+					continue
+				}
+				walkSkillRoot(realTarget, scope, denied, allowedTargets, depth+1, visitedDirs, seenPath, seenName, out)
 				continue
 			}
 			if name == "SKILL.md" && info.Mode().IsRegular() {
+				// Symlinked SKILL.md must resolve to a SKILL.md inside the current skill dir.
+				if filepath.Base(realTarget) != "SKILL.md" || !isPathWithin(dir, realTarget) {
+					continue
+				}
+				targetDir := filepath.Dir(realTarget)
+				if isUnsafeBroadDir(targetDir) || !isWithinAny(targetDir, allowedTargets) {
+					continue
+				}
 				addSkillFile(realTarget, scope, denied, seenPath, seenName, out)
 			}
 			continue
@@ -307,7 +481,11 @@ func walkSkillRoot(
 			if err != nil {
 				realDir = filepath.Clean(full)
 			}
-			walkSkillRoot(filepath.Clean(realDir), scope, denied, visitedDirs, seenPath, seenName, out)
+			realDir = filepath.Clean(realDir)
+			if isDeniedResolved(realDir, denied) || isUnsafeBroadDir(realDir) || !isWithinAny(realDir, allowedTargets) {
+				continue
+			}
+			walkSkillRoot(realDir, scope, denied, allowedTargets, depth+1, visitedDirs, seenPath, seenName, out)
 			continue
 		}
 		if name == "SKILL.md" {
@@ -315,7 +493,12 @@ func walkSkillRoot(
 			if err != nil {
 				continue
 			}
-			addSkillFile(filepath.Clean(realFile), scope, denied, seenPath, seenName, out)
+			realFile = filepath.Clean(realFile)
+			targetDir := filepath.Dir(realFile)
+			if filepath.Base(realFile) != "SKILL.md" || isUnsafeBroadDir(targetDir) || !isWithinAny(targetDir, allowedTargets) {
+				continue
+			}
+			addSkillFile(realFile, scope, denied, seenPath, seenName, out)
 		}
 	}
 }
@@ -328,6 +511,9 @@ func addSkillFile(
 	seenName map[string]struct{},
 	out *[]Skill,
 ) {
+	if filepath.Base(realPath) != "SKILL.md" || isUnsafeBroadDir(filepath.Dir(realPath)) {
+		return
+	}
 	if isDeniedResolved(realPath, denied) {
 		return
 	}
@@ -408,15 +594,15 @@ func resolveExistingPathPrefix(path string) (string, error) {
 }
 
 func isDeniedResolved(resolved string, denied []string) bool {
+	return isDeniedResolvedOS(runtime.GOOS, resolved, denied)
+}
+
+func isDeniedResolvedOS(goos, resolved string, denied []string) bool {
 	if len(denied) == 0 {
 		return false
 	}
 	for _, d := range denied {
-		if resolved == d {
-			return true
-		}
-		rel, err := filepath.Rel(d, resolved)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if isPathWithinOS(goos, d, resolved) {
 			return true
 		}
 	}

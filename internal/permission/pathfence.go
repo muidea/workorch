@@ -145,7 +145,7 @@ func (f *PathFence) SetReadOnlyRoots(paths []string) {
 			continue
 		}
 		resolved = filepath.Clean(resolved)
-		if f.isDeniedResolved(resolved) {
+		if resolved == filepath.Dir(resolved) || f.isDeniedResolved(resolved) {
 			continue
 		}
 		if _, ok := seen[resolved]; ok {

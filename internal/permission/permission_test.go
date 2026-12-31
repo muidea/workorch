@@ -247,7 +247,8 @@ func TestPathFenceReadOnlyRootsPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fence.SetReadOnlyRoots([]string{roDir, deniedDir, "relative/ignored"})
+	fsRoot := filepath.VolumeName(tmp) + string(filepath.Separator)
+	fence.SetReadOnlyRoots([]string{roDir, deniedDir, fsRoot, "relative/ignored"})
 
 	// Resolve (writable) must still treat roDir as out-of-workspace.
 	if _, inWS, rerr := fence.Resolve(skillFile); rerr != nil || inWS {
