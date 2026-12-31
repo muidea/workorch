@@ -91,6 +91,7 @@ type RunOptions struct {
 	Config           *config.Config
 	ConfigPath       string
 	ReloadMCP        func(ctx context.Context) (string, error)
+	ReloadSkills     func() []config.Skill
 	Cleanup          func()
 	OpenSetupOnStart bool
 	SetupReason      string
@@ -105,6 +106,7 @@ type Model struct {
 	configPath     string
 	activeProvider string
 	reloadMCP      func(ctx context.Context) (string, error)
+	reloadSkills   func() []config.Skill
 	cleanup        func()
 
 	viewport      viewport.Model
@@ -449,7 +451,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, detectGitBranchCmd(m.cwd)
 
 	case asyncOpDoneMsg:
-		if msg.kind == "compact" || msg.kind == "undo" || msg.kind == "shell" || msg.kind == "mcp" {
+		if msg.kind == "compact" || msg.kind == "undo" || msg.kind == "shell" || msg.kind == "mcp" || msg.kind == "skills" {
 			m.stopRunning()
 		}
 		switch msg.kind {
@@ -469,6 +471,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "mcp":
 			if msg.err != nil {
 				m.entries = append(m.entries, entry{role: "error", content: "MCP reload failed: " + msg.err.Error(), isError: true})
+			} else {
+				m.entries = append(m.entries, entry{role: "system", content: msg.output})
+			}
+		case "skills":
+			if msg.err != nil {
+				m.entries = append(m.entries, entry{role: "error", content: "Skills command failed: " + msg.err.Error(), isError: true})
 			} else {
 				m.entries = append(m.entries, entry{role: "system", content: msg.output})
 			}
@@ -493,7 +501,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.entries = append(m.entries, entry{role: "system", content: msg.output, diff: msg.diff})
 			}
 		}
-		if msg.kind == "compact" || msg.kind == "undo" || msg.kind == "shell" || msg.kind == "mcp" {
+		if msg.kind == "compact" || msg.kind == "undo" || msg.kind == "shell" || msg.kind == "mcp" || msg.kind == "skills" {
 			if msg.err != nil {
 				m.restoreQueuedInputs()
 			} else if queued := m.engine.DrainQueuedInputs(); len(queued) > 0 {
@@ -1634,6 +1642,7 @@ func Run(opts RunOptions) error {
 		m.activeProvider = opts.Config.Provider.Name
 	}
 	m.reloadMCP = opts.ReloadMCP
+	m.reloadSkills = opts.ReloadSkills
 	if opts.OpenSetupOnStart {
 		m.openSetupWizard(opts.SetupReason, true)
 	}

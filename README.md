@@ -9,16 +9,16 @@ WorkOrch 是一个轻量、通用、纯 Go 单二进制（零 CGo、零前端构
 ## 架构概览
 
 ```text
-cmd/workorch/          # 单二进制入口（默认 TUI / -p 无头 / --acp / setup / doctor / sessions / upgrade）
+cmd/workorch/          # 单二进制入口（默认 TUI / -p 无头 / --acp / setup / doctor / skills / sessions / upgrade）
 internal/
 ├── agent/             # 同步 ReAct Loop、Plan/Build、并发只读工具、上下文压缩、Subagent、多模态 RunTurnBlocks 与拒答转发
 ├── llm/               # OpenAI Chat/Responses、Anthropic、Gemini 流式 Provider + DeepSeek 扩展与多模态视觉 + 退避重试
 ├── tools/             # ToolRegistry + 10 个内置原子工具 + 动态 MCP 工具桥接
-├── permission/        # read_only / ask / full_auto + 多根 symlink 安全 PathFence 与敏感路径黑名单
+├── permission/        # read_only / ask / full_auto + 多根 symlink 安全 PathFence（含 readOnlyRoots）与敏感路径黑名单
 ├── session/           # 惰性创建 Append-Only JSONL (~/.workorch/sessions/<ws_hash>/<id>.jsonl) + 可禁用 Git Checkpoint (/undo)
-├── config/            # 唯一当前多 Provider [providers.<name>] / ModelConfig config.toml 与环境变量配置加载、AGENTS.md/CLAUDE.md 与 Skills 发现（rules.go）
+├── config/            # 唯一当前多 Provider [providers.<name>] / ModelConfig config.toml 与环境变量配置加载、AGENTS.md/CLAUDE.md 与 skill-hub Skills 发现（rules.go / skillhub.go）
 ├── mcpclient/         # 会话级 stdio / HTTP / SSE MCP Client Manager
-├── tui/               # Charm TUI（行内 y/a/n 审批、Diff 预览、Todo、交互式配置向导、斜杠命令、视图复制与剪贴板粘贴）
+├── tui/               # Charm TUI（行内 y/a/n 审批、Diff 预览、Todo、交互式配置向导、斜杠命令、skill-hub 桥接、视图复制与剪贴板粘贴）
 └── acp/               # ACP v1（stdio JSON-RPC 2.0、_session/steering、_meta.additionalRoots、图片多模态、read_only 硬锁）
 scripts/
 ├── install.sh         # Linux / macOS / Git Bash 一键安装、检查更新与版本升级脚本
@@ -146,6 +146,27 @@ export WORKORCH_MODEL=gpt-4o
 - 围栏与会话隔离：`WORKORCH_ALLOWED_ROOTS`、`WORKORCH_DENIED_PATHS`（`os.PathListSeparator` 分隔）、`WORKORCH_MODE`、`WORKORCH_MAX_LOOPS`、`WORKORCH_DISABLE_GIT_CHECKPOINT`（等价于 `--no-checkpoint`）；
 - DeepSeek 与工具扩展：`WORKORCH_STRICT_TOOLS`、`WORKORCH_DEEPSEEK_WEB_SEARCH`、`WORKORCH_DEEPSEEK_READ_URL`、`WORKORCH_DEEPSEEK_SAFETY_CHECK`（`low|high`）、`WORKORCH_DEEPSEEK_AUTO_TITLE`、`WORKORCH_USER_ID`。
 
+### Skill 管理（skill-hub）
+
+WorkOrch 统一通过 [`skill-hub`](https://github.com/muidea/skill-hub) 管理与分发 Skills：
+
+- **发现路径与优先级**（同名时高优先级覆盖低优先级）：
+  1. 项目级 `.agents/skills/`（从当前 `cwd` 向上追溯至 `.git` 仓根，并继续扫描 `allowedRoots` / ACP `_meta.additionalRoots` 及其 `.git` 仓根）；
+  2. 全局级 `~/.workorch/skills/`（受 `WORKORCH_HOME` 控制）；
+  3. 全局级 `~/.skill-hub/global/skills/`（受 `SKILL_HUB_HOME` 控制）。
+- **只读沙箱与软链**：递归跟随软链目录（防环、跳过隐藏目录与 `.skill-hub-backup.*`），支持 UTF-8 BOM 与多行 YAML frontmatter（`metadata.version`、`description: |/>`）。已发现 Skill 自身目录（不含 `~/.skill-hub` 根目录）会加入 `PathFence.readOnlyRoots`，确保 `read_only` / `-p` / ACP 模式均可安全只读 `SKILL.md` 及其 `references/`（且禁止写入，`deniedPaths` 始终优先）。
+- **CLI 与 TUI 桥接**（自动探测 `WORKORCH_SKILL_HUB_BIN` / `PATH` / 默认安装路径，未安装时优雅降级并给出指引，**绝不自动执行 `skill-hub push`**）：
+
+```bash
+workorch skills [list]                 # 列出已发现的项目与全局 skills 及 skill-hub 状态
+workorch skills show <name>            # 查看 skill 元数据与 SKILL.md 正文
+workorch skills status [--global]      # 桥接 skill-hub status
+workorch skills avail [pattern]        # 浏览 skill-hub 仓库中可用技能
+workorch skills use <id> [--global]    # 启用并应用技能（use + apply）
+workorch skills remove <id> [--global] # 移除 skill-hub 托管技能（不传 --force）
+workorch skills sync [--global]        # 同步仓库并刷新副本（不 push）
+```
+
 ### 使用示例
 
 ```bash
@@ -178,7 +199,7 @@ workorch --acp
 
 ### TUI 斜杠命令与快捷键
 
-内置斜杠命令：`/plan`、`/build`、`/perm`（支持 `read_only|ask|full_auto|reset`）、`/setup`（交互式 LLM Provider 配置向导）、`/provider [list|use|default|add|set|key|remove]`、`/model [id|provider/id|list|add|remove|default]`、`/effort [none|low|medium|high|max|off]`、`/compact`、`/undo`、`/diff`、`/trace`、`/status`、`/skills`、`/mcp [reload]`、`/export [path]`、`/init`、`/new`、`/sessions`、`/clear`、`/help`、`/exit`（`/quit`），以及 `!<cmd>` 本地直跑命令。
+内置斜杠命令：`/plan`、`/build`、`/perm`（支持 `read_only|ask|full_auto|reset`）、`/setup`（交互式 LLM Provider 配置向导）、`/provider [list|use|default|add|set|key|remove]`、`/model [id|provider/id|list|add|remove|default]`、`/effort [none|low|medium|high|max|off]`、`/compact`、`/undo`、`/diff`、`/trace`、`/status`、`/skills [list|show|reload|status|avail|use|remove|sync]`、`/mcp [reload]`、`/export [path]`、`/init`、`/new`、`/sessions`、`/clear`、`/help`、`/exit`（`/quit`），以及 `!<cmd>` 本地直跑命令。
 
 > 在 TUI 中执行 `/setup`、`/provider add/set/key/default/remove` 与 `/model add/remove/default` 会以 `0600` 权限原子写回当前 `config.toml`；`/setup` 与不带参数的 `/provider key <name>` 会使用掩码输入框（`••••`），且历史与提示中均自动脱敏明文密钥。
 

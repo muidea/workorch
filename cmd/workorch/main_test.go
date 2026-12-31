@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -308,5 +309,112 @@ defaultModel = "qwen2.5-coder"
 	root.SetArgs([]string{"setup", "--config", cfgFile})
 	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "requires a TTY") {
 		t.Fatalf("expected non-TTY error from `workorch setup`, got err=%v out=%q", err, setupOut.String())
+	}
+}
+
+func TestSkillsCLISubcommandsAndHeadlessGlobalSkillRead(t *testing.T) {
+	tmp := t.TempDir()
+	ws := filepath.Join(tmp, "ws")
+	wHome := filepath.Join(tmp, "w-home")
+	shHome := filepath.Join(tmp, "sh-home")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	globalDir := filepath.Join(shHome, "global", "skills", "g-skill")
+	if err := os.MkdirAll(globalDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	globalSkillPath := filepath.Join(globalDir, "SKILL.md")
+	if err := os.WriteFile(globalSkillPath, []byte("---\nname: g-skill\ndescription: Global CLI test skill\nmetadata:\n  version: \"1.1.0\"\n---\nheadless-global-needle\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("WORKORCH_HOME", wHome)
+	t.Setenv("SKILL_HUB_HOME", shHome)
+	t.Setenv("WORKORCH_SKILL_HUB_BIN", filepath.Join(tmp, "missing-skill-hub"))
+
+	cfgFile := filepath.Join(tmp, "config.toml")
+	if err := os.WriteFile(cfgFile, []byte(fmt.Sprintf("sessionDir = %q\n", filepath.Join(tmp, "sessions"))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runCLI := func(args ...string) (string, error) {
+		root := newRootCmd()
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs(args)
+		err := root.Execute()
+		return out.String(), err
+	}
+
+	// Missing skill-hub: list/show still work, status returns actionable error, doctor warns.
+	out, err := runCLI("skills", "--cwd", ws, "--config", cfgFile)
+	if err != nil || !strings.Contains(out, "g-skill [global, v1.1.0]") || !strings.Contains(out, "not found") {
+		t.Fatalf("unexpected `workorch skills`: err=%v out=%s", err, out)
+	}
+	out, err = runCLI("skills", "show", "g-skill", "--cwd", ws, "--config", cfgFile)
+	if err != nil || !strings.Contains(out, "headless-global-needle") {
+		t.Fatalf("unexpected `workorch skills show`: err=%v out=%s", err, out)
+	}
+	if _, err := runCLI("skills", "status", "--cwd", ws, "--config", cfgFile); err == nil || !strings.Contains(err.Error(), config.SkillHubRepoURL) {
+		t.Fatalf("expected missing skill-hub error with URL, got err=%v", err)
+	}
+	out, err = runCLI("doctor", "--cwd", ws, "--config", cfgFile)
+	if err != nil || !strings.Contains(out, "[WARN] skill-hub: not found") || !strings.Contains(out, "g-skill[global]") {
+		t.Fatalf("unexpected doctor output with missing skill-hub: err=%v out=%s", err, out)
+	}
+
+	// Stub skill-hub executable on Unix to verify bridge commands & doctor [OK].
+	if runtime.GOOS != "windows" {
+		fakeBin := filepath.Join(tmp, "skill-hub")
+		script := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"skill-hub version 0.14.2-stub\"; exit 0; fi\nif [ \"$1\" = \"list\" ]; then echo '{\"items\":[{\"id\":\"stub-sk\",\"version\":\"1.0.0\",\"repository\":\"skills-repo\",\"description\":\"Stub\"}]}'; exit 0; fi\necho '{}'\n"
+		if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("WORKORCH_SKILL_HUB_BIN", fakeBin)
+		out, err = runCLI("skills", "avail", "--cwd", ws, "--config", cfgFile)
+		if err != nil || !strings.Contains(out, "stub-sk [v1.0.0, skills-repo]") {
+			t.Fatalf("unexpected `workorch skills avail`: err=%v out=%s", err, out)
+		}
+		out, err = runCLI("doctor", "--cwd", ws, "--config", cfgFile)
+		if err != nil || !strings.Contains(out, "[OK]   skill-hub: skill-hub version 0.14.2-stub") {
+			t.Fatalf("unexpected doctor output with stub skill-hub: err=%v out=%s", err, out)
+		}
+	}
+
+	// Headless -p in read_only mode reads global skill while blocking write_file.
+	var step atomic.Int32
+	var toolPayload string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if step.Add(1) == 1 {
+			rArgs, _ := json.Marshal(fmt.Sprintf(`{"path":%q}`, globalSkillPath))
+			wArgs, _ := json.Marshal(fmt.Sprintf(`{"path":%q,"content":"nope"}`, globalSkillPath))
+			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"r1\",\"function\":{\"name\":\"read_file\",\"arguments\":%s}},{\"index\":1,\"id\":\"w1\",\"function\":{\"name\":\"write_file\",\"arguments\":%s}}]},\"finish_reason\":\"tool_calls\"}]}\n\n", string(rArgs), string(wArgs))
+			fmt.Fprint(w, "data: [DONE]\n\n")
+			return
+		}
+		toolPayload = string(body)
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	cfg := config.Default()
+	cfg.Provider = config.ProviderConfig{Name: "openai", Type: "openai", BaseURL: srv.URL, APIKey: "test-key", Model: "mock"}
+	cfg.SessionDir = filepath.Join(tmp, "sessions")
+	cfg.PermissionMode = "read_only"
+
+	var stdout, stderr bytes.Buffer
+	if err := runHeadless(context.Background(), ws, cfg, "inspect skill", "", &stdout, &stderr, nil); err != nil {
+		t.Fatalf("runHeadless failed: %v", err)
+	}
+	if !strings.Contains(toolPayload, "headless-global-needle") {
+		t.Fatalf("expected global skill read in headless read_only, got payload=%s", toolPayload)
+	}
+	if !strings.Contains(toolPayload, "permission denied") {
+		t.Fatalf("expected write_file blocked in headless read_only, got payload=%s", toolPayload)
 	}
 }

@@ -112,6 +112,7 @@ func TestDiscoverRulesDeduplicatesSymlinkAndSkills(t *testing.T) {
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
 	t.Setenv("WORKORCH_HOME", home)
+	t.Setenv("SKILL_HUB_HOME", filepath.Join(tmp, "skill-hub"))
 
 	repo := filepath.Join(tmp, "repo")
 	sub := filepath.Join(repo, "sub")

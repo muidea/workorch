@@ -111,15 +111,32 @@ func newDoctorCmd(f *cliFlags) *cobra.Command {
 				}
 				fmt.Fprintf(out, "[OK]   rules: %d (%s)\n", len(rules), strings.Join(paths, ", "))
 			}
-			skills := config.DiscoverSkills(absCWD)
+			skills := config.DiscoverSkillsWithRoots(absCWD, cfg.AllowedRoots, cfg.DeniedPaths)
 			if len(skills) == 0 {
 				fmt.Fprintf(out, "[OK]   skills: none found\n")
 			} else {
 				names := make([]string, 0, len(skills))
 				for _, sk := range skills {
-					names = append(names, sk.Name)
+					if sk.Scope != "" {
+						names = append(names, fmt.Sprintf("%s[%s]", sk.Name, sk.Scope))
+					} else {
+						names = append(names, sk.Name)
+					}
 				}
 				fmt.Fprintf(out, "[OK]   skills: %d (%s)\n", len(skills), strings.Join(names, ", "))
+			}
+			sh := config.NewSkillHubClient(absCWD)
+			if !sh.Available() {
+				fmt.Fprintf(out, "[WARN] skill-hub: not found (install via %s)\n", config.SkillHubRepoURL)
+			} else {
+				shCtx, cancel := context.WithTimeout(cmd.Context(), 3*time.Second)
+				ver, verr := sh.Version(shCtx)
+				cancel()
+				if verr != nil {
+					fmt.Fprintf(out, "[WARN] skill-hub: found at %s (version check failed: %v)\n", sh.BinaryPath, verr)
+				} else {
+					fmt.Fprintf(out, "[OK]   skill-hub: %s (%s)\n", ver, sh.BinaryPath)
+				}
 			}
 
 			// 5. Sessions.

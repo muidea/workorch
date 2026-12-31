@@ -27,7 +27,7 @@ var slashCommands = []slashCommandDef{
 	{Name: "/diff", Desc: "Show current git diff summary"},
 	{Name: "/trace", Desc: "Show token, cache%, and timing stats"},
 	{Name: "/status", Desc: "Show session, rules, skills, tools, and cache status"},
-	{Name: "/skills", Desc: "List discovered workspace skills"},
+	{Name: "/skills", Args: "[list|show|reload|status|avail|use|remove|sync]", Desc: "Inspect or manage skills via skill-hub"},
 	{Name: "/mcp", Args: "[reload]", Desc: "List MCP tools or reload connections"},
 	{Name: "/export", Args: "[path]", Desc: "Export conversation as Markdown"},
 	{Name: "/init", Desc: "Scan repository and update AGENTS.md"},
@@ -47,6 +47,7 @@ const (
 	completionProviderArg
 	completionModelArg
 	completionReasoningArg
+	completionSkillsArg
 	completionMCPArg
 	completionFile
 )
@@ -105,6 +106,20 @@ var providerArgOptions = []struct {
 	{name: "remove", desc: "Remove a provider from config.toml"},
 }
 
+var skillsArgOptions = []struct {
+	name string
+	desc string
+}{
+	{name: "list", desc: "List discovered project and global skills"},
+	{name: "show", desc: "Display SKILL.md metadata and body"},
+	{name: "reload", desc: "Rescan skill directories and update prompt"},
+	{name: "status", desc: "Check skill-hub status [--global]"},
+	{name: "avail", desc: "List available skills in skill-hub"},
+	{name: "use", desc: "Enable and apply a skill [--global]"},
+	{name: "remove", desc: "Remove a skill-hub-managed skill [--global]"},
+	{name: "sync", desc: "Sync skill-hub repos & refresh [--global]"},
+}
+
 var mcpArgOptions = []struct {
 	name string
 	desc string
@@ -154,6 +169,22 @@ func (m *Model) updateCompletion() {
 		if matchArg("/perm ", completionPermArg, permArgOptions) ||
 			matchArg("/effort ", completionReasoningArg, reasoningArgOptions) ||
 			matchArg("/mcp ", completionMCPArg, mcpArgOptions) {
+			return
+		}
+		if strings.HasPrefix(lower, "/skills show ") {
+			var opts []struct{ name, desc string }
+			for _, sk := range m.engine.Skills() {
+				desc := sk.Description
+				if desc == "" && sk.Scope != "" {
+					desc = string(sk.Scope)
+				}
+				opts = append(opts, struct{ name, desc string }{name: sk.Name, desc: desc})
+			}
+			if matchArg("/skills show ", completionSkillsArg, opts) {
+				return
+			}
+		}
+		if matchArg("/skills ", completionSkillsArg, skillsArgOptions) {
 			return
 		}
 		if strings.HasPrefix(lower, "/provider ") {
@@ -248,7 +279,7 @@ func (m *Model) applySelectedCompletion() bool {
 	}
 	item := m.completion.items[m.completion.selected]
 	switch m.completion.kind {
-	case completionSlash, completionPermArg, completionReasoningArg, completionMCPArg:
+	case completionSlash, completionPermArg, completionReasoningArg, completionSkillsArg, completionMCPArg:
 		m.input.SetValue(item.Insert)
 		m.input.CursorEnd()
 	case completionFile:
@@ -379,6 +410,8 @@ func (m *Model) renderCompletionPopup(width int) string {
 		title = "Models / subcommands (Tab/Enter, Esc)"
 	case completionReasoningArg:
 		title = "Reasoning effort (Tab/Enter, Esc)"
+	case completionSkillsArg:
+		title = "Skills / subcommands (Tab/Enter, Esc)"
 	case completionMCPArg:
 		title = "MCP subcommands (Tab/Enter, Esc)"
 	case completionFile:

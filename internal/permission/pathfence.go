@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 )
 
 // ErrPathDenied is returned when a resolved path matches a configured denied path prefix.
@@ -15,12 +16,15 @@ var ErrPathDenied = errors.New("path is denied by security policy")
 const maxSymlinkHops = 40
 
 // PathFence anchors relative paths to an absolute workspace root cwd, supports
-// additional allowed workspace roots, enforces a sensitive-path denylist, and
-// detects symlink escapes (including dangling symlinks).
+// additional allowed workspace roots, read-only roots (for discovered skills),
+// enforces a sensitive-path denylist, and detects symlink escapes (including
+// dangling symlinks).
 type PathFence struct {
-	root   string
-	roots  []string
-	denied []string
+	root          string
+	roots         []string
+	denied        []string
+	mu            sync.RWMutex
+	readOnlyRoots []string
 }
 
 // NewPathFence normalizes cwd via filepath.Abs and filepath.EvalSymlinks.
@@ -122,6 +126,54 @@ func (f *PathFence) DeniedPaths() []string {
 	return out
 }
 
+// SetReadOnlyRoots replaces the normalized read-only root allowlist (e.g.
+// discovered skill directories). Denied paths are filtered out and always take
+// precedence. Writable roots are unaffected.
+func (f *PathFence) SetReadOnlyRoots(paths []string) {
+	if f == nil {
+		return
+	}
+	seen := make(map[string]struct{}, len(paths))
+	var next []string
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		if p == "" || !filepath.IsAbs(p) {
+			continue
+		}
+		resolved, err := resolveWithExistingAncestor(filepath.Clean(p))
+		if err != nil {
+			continue
+		}
+		resolved = filepath.Clean(resolved)
+		if f.isDeniedResolved(resolved) {
+			continue
+		}
+		if _, ok := seen[resolved]; ok {
+			continue
+		}
+		seen[resolved] = struct{}{}
+		next = append(next, resolved)
+	}
+	f.mu.Lock()
+	f.readOnlyRoots = next
+	f.mu.Unlock()
+}
+
+// ReadOnlyRoots returns a copy of all normalized read-only root directories.
+func (f *PathFence) ReadOnlyRoots() []string {
+	if f == nil {
+		return nil
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	if len(f.readOnlyRoots) == 0 {
+		return nil
+	}
+	out := make([]string, len(f.readOnlyRoots))
+	copy(out, f.readOnlyRoots)
+	return out
+}
+
 func (f *PathFence) isDeniedResolved(resolved string) bool {
 	if f == nil || len(f.denied) == 0 {
 		return false
@@ -157,17 +209,29 @@ func (f *PathFence) IsDenied(path string) bool {
 // Resolve resolves input (relative to primary root or absolute), follows symlinks
 // (including dangling symlinks) on the target or its nearest existing ancestor,
 // rejects denied paths with ErrPathDenied, and reports whether the resolved path
-// stays inside any allowed workspace root.
+// stays inside any allowed writable workspace root.
 func (f *PathFence) Resolve(input string) (absPath string, inWorkspace bool, err error) {
+	abs, inWS, _, err := f.resolveInternal(input, false)
+	return abs, inWS, err
+}
+
+// ResolveReadOnly resolves input like Resolve, and also reports whether the
+// resolved path stays inside any configured read-only root (such as discovered
+// skill directories). Denied paths always return ErrPathDenied.
+func (f *PathFence) ResolveReadOnly(input string) (absPath string, inWritable bool, inReadOnly bool, err error) {
+	return f.resolveInternal(input, true)
+}
+
+func (f *PathFence) resolveInternal(input string, checkReadOnly bool) (absPath string, inWritable bool, inReadOnly bool, err error) {
 	if f == nil {
-		return "", false, fmt.Errorf("path fence is nil")
+		return "", false, false, fmt.Errorf("path fence is nil")
 	}
 	input = strings.TrimSpace(input)
 	if input == "" {
 		if f.isDeniedResolved(f.root) {
-			return f.root, false, fmt.Errorf("%w: %s", ErrPathDenied, f.root)
+			return f.root, false, false, fmt.Errorf("%w: %s", ErrPathDenied, f.root)
 		}
-		return f.root, true, nil
+		return f.root, true, false, nil
 	}
 	candidate := input
 	if !filepath.IsAbs(candidate) {
@@ -177,18 +241,28 @@ func (f *PathFence) Resolve(input string) (absPath string, inWorkspace bool, err
 
 	resolved, err := resolveWithExistingAncestor(candidate)
 	if err != nil {
-		return "", false, fmt.Errorf("resolve path %q: %w", input, err)
+		return "", false, false, fmt.Errorf("resolve path %q: %w", input, err)
 	}
 	resolved = filepath.Clean(resolved)
 	if f.isDeniedResolved(resolved) {
-		return resolved, false, fmt.Errorf("%w: %s", ErrPathDenied, input)
+		return resolved, false, false, fmt.Errorf("%w: %s", ErrPathDenied, input)
 	}
 	for _, r := range f.roots {
 		if isWithinRoot(r, resolved) {
-			return resolved, true, nil
+			return resolved, true, false, nil
 		}
 	}
-	return resolved, false, nil
+	if checkReadOnly {
+		f.mu.RLock()
+		for _, r := range f.readOnlyRoots {
+			if isWithinRoot(r, resolved) {
+				f.mu.RUnlock()
+				return resolved, false, true, nil
+			}
+		}
+		f.mu.RUnlock()
+	}
+	return resolved, false, false, nil
 }
 
 // resolveWithExistingAncestor resolves symlinks for path. If path (or trailing

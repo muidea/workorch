@@ -331,24 +331,7 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 		return slashOutcome{handled: true, notice: fmt.Sprintf("Reasoning effort set to %s.", cur)}
 
 	case "/skills":
-		skills := m.engine.Skills()
-		if len(skills) == 0 {
-			return slashOutcome{handled: true, notice: "No skills discovered."}
-		}
-		lines := make([]string, 0, len(skills)+1)
-		lines = append(lines, fmt.Sprintf("Skills (%d):", len(skills)))
-		for _, sk := range skills {
-			p := sk.Path
-			if rel, err := filepath.Rel(m.cwd, p); err == nil && !strings.HasPrefix(rel, "..") {
-				p = filepath.ToSlash(rel)
-			}
-			if sk.Description != "" {
-				lines = append(lines, fmt.Sprintf("  %s (%s): %s", sk.Name, p, sk.Description))
-			} else {
-				lines = append(lines, fmt.Sprintf("  %s (%s)", sk.Name, p))
-			}
-		}
-		return slashOutcome{handled: true, notice: strings.Join(lines, "\n")}
+		return m.handleSkillsCommand(strings.Join(fields[1:], " "))
 
 	case "/mcp":
 		switch argLower {
@@ -440,7 +423,7 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 				"  /diff                              Show current git diff summary",
 				"  /trace                             Show token, context%, cache%, and timing stats",
 				"  /status                            Show session, rules, skills, tools, and cache status",
-				"  /skills                            List discovered workspace skills",
+				"  /skills [list|show|reload|status|avail|use|remove|sync]  Inspect or manage skills via skill-hub",
 				"  /mcp [reload]                      List MCP tools or reload MCP connections",
 				"  /export [path]                     Export conversation as Markdown",
 				"  /init                              Scan repository and generate/update AGENTS.md",

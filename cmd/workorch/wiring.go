@@ -21,6 +21,7 @@ type wiredRuntime struct {
 	cwd        string
 	configPath string
 	cfg        config.Config
+	fence      *permission.PathFence
 	provider   llm.Provider
 	store      *session.Store
 	sess       *session.Session
@@ -28,6 +29,19 @@ type wiredRuntime struct {
 	mcpMgr     *mcpclient.Manager
 	reloadMu   sync.Mutex
 	engine     *agent.Engine
+}
+
+func (w *wiredRuntime) ReloadSkills() []config.Skill {
+	w.reloadMu.Lock()
+	defer w.reloadMu.Unlock()
+	skills := config.DiscoverSkillsWithRoots(w.cwd, w.cfg.AllowedRoots, w.cfg.DeniedPaths)
+	if w.fence != nil {
+		w.fence.SetReadOnlyRoots(config.SkillReadOnlyRoots(skills))
+	}
+	if w.engine != nil {
+		w.engine.SetSkills(skills)
+	}
+	return skills
 }
 
 func (w *wiredRuntime) ReloadMCP(ctx context.Context) (string, error) {
@@ -125,7 +139,8 @@ func wireRuntime(
 	}
 
 	rules := config.DiscoverRules(fence.Root())
-	skills := config.DiscoverSkills(fence.Root())
+	skills := config.DiscoverSkillsWithRoots(fence.Root(), cfg.AllowedRoots, cfg.DeniedPaths)
+	fence.SetReadOnlyRoots(config.SkillReadOnlyRoots(skills))
 	reg := tools.NewRegistry()
 
 	var eng *agent.Engine
@@ -134,7 +149,12 @@ func wireRuntime(
 			return eng.Provider(), eng.Model()
 		}
 		return prov, cfg.Provider.Model
-	}, fence, fence.Root(), rules)
+	}, fence, fence.Root(), rules, func() []config.Skill {
+		if eng != nil {
+			return eng.Skills()
+		}
+		return skills
+	})
 	tools.RegisterBuiltins(reg, fence, nil, nil, config.DefaultShellTimeout, func(items []session.TodoItem) {
 		if eng != nil {
 			eng.NotifyTodoUpdate(items)
@@ -176,6 +196,7 @@ func wireRuntime(
 	return &wiredRuntime{
 		cwd:      fence.Root(),
 		cfg:      cfg,
+		fence:    fence,
 		provider: prov,
 		store:    store,
 		sess:     sess,

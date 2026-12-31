@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 )
 
@@ -221,4 +222,74 @@ func TestPathFenceMultiRootAndDeniedSymlinkEscape(t *testing.T) {
 	if !fence.IsDenied(danglingLink) {
 		t.Fatalf("expected IsDenied on dangling symlink to denied path == true")
 	}
+}
+
+func TestPathFenceReadOnlyRootsPolicy(t *testing.T) {
+	tmp := t.TempDir()
+	ws := filepath.Join(tmp, "ws")
+	roDir := filepath.Join(tmp, "global-skill")
+	deniedDir := filepath.Join(roDir, "secret")
+	for _, d := range []string{ws, roDir, deniedDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	skillFile := filepath.Join(roDir, "SKILL.md")
+	secretFile := filepath.Join(deniedDir, "token.txt")
+	if err := os.WriteFile(skillFile, []byte("skill"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secretFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	fence, err := NewPathFenceWithPolicy(ws, nil, []string{deniedDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fence.SetReadOnlyRoots([]string{roDir, deniedDir, "relative/ignored"})
+
+	// Resolve (writable) must still treat roDir as out-of-workspace.
+	if _, inWS, rerr := fence.Resolve(skillFile); rerr != nil || inWS {
+		t.Fatalf("Resolve must not mark readOnlyRoot writable, got inWS=%v err=%v", inWS, rerr)
+	}
+	// ResolveReadOnly marks roDir as inReadOnly=true.
+	if _, inWS, inRO, rerr := fence.ResolveReadOnly(skillFile); rerr != nil || inWS || !inRO {
+		t.Fatalf("expected inWS=false inRO=true for skillFile, got inWS=%v inRO=%v err=%v", inWS, inRO, rerr)
+	}
+	// Denied paths take precedence over readOnlyRoots.
+	if _, _, _, rerr := fence.ResolveReadOnly(secretFile); !errors.Is(rerr, ErrPathDenied) {
+		t.Fatalf("expected ErrPathDenied for denied path inside readOnlyRoot, got %v", rerr)
+	}
+	if runtime.GOOS != "windows" {
+		link := filepath.Join(roDir, "leak")
+		if err := os.Symlink(secretFile, link); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, rerr := fence.ResolveReadOnly(link); !errors.Is(rerr, ErrPathDenied) {
+			t.Fatalf("expected symlink to denied file blocked via ResolveReadOnly, got %v", rerr)
+		}
+	}
+	if got := fence.ReadOnlyRoots(); len(got) != 1 {
+		t.Fatalf("expected denied and relative entries filtered from ReadOnlyRoots, got %v", got)
+	}
+
+	// Concurrent SetReadOnlyRoots / ResolveReadOnly must be race-free.
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				fence.SetReadOnlyRoots([]string{roDir})
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				_, _, _, _ = fence.ResolveReadOnly(skillFile)
+			}
+		}()
+	}
+	wg.Wait()
 }

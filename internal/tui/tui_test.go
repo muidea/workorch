@@ -1998,3 +1998,82 @@ func TestSetupWizardSkipAndSlashCommandDiscovery(t *testing.T) {
 		t.Fatalf("expected skip notice mentioning /setup, got %+v", m.entries)
 	}
 }
+
+func TestTUISkillsCommandsCompletionReadOnlyGuardAndReload(t *testing.T) {
+	dir := t.TempDir()
+	skillDir := filepath.Join(dir, ".agents", "skills", "demo-skill")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	skillFile := filepath.Join(skillDir, "SKILL.md")
+	if err := os.WriteFile(skillFile, []byte("---\nname: demo-skill\ndescription: Demo desc\nmetadata:\n  version: \"1.0.2\"\n---\nDemo Body Content\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("WORKORCH_HOME", filepath.Join(dir, "w-home"))
+	t.Setenv("SKILL_HUB_HOME", filepath.Join(dir, "sh-home"))
+
+	skills := config.DiscoverSkills(dir)
+	eng := agent.NewEngine(agent.Options{CWD: dir, Model: "m1", Provider: noopProvider{}, Skills: skills})
+	m := NewModel(eng, dir, nil)
+	m.applyWindowSize(100, 30)
+
+	// /skills list
+	listOut := m.handleSlashCommand("/skills")
+	if !listOut.handled || !strings.Contains(listOut.notice, "demo-skill [project, v1.0.2]") {
+		t.Fatalf("unexpected /skills output: %+v", listOut)
+	}
+
+	// /skills show
+	showOut := m.handleSlashCommand("/skills show demo-skill")
+	if !showOut.handled || !strings.Contains(showOut.notice, "Demo Body Content") {
+		t.Fatalf("unexpected /skills show output: %+v", showOut)
+	}
+
+	// Tab completion for /skills subcommands and /skills show <name>
+	m.input.SetValue("/skills ")
+	m.updateCompletion()
+	if m.completion.kind != completionSkillsArg || len(m.completion.items) < 5 {
+		t.Fatalf("expected /skills subcommand completions, got %+v", m.completion)
+	}
+	m.input.SetValue("/skills show de")
+	m.updateCompletion()
+	if m.completion.kind != completionSkillsArg || len(m.completion.items) != 1 || m.completion.items[0].Insert != "/skills show demo-skill" {
+		t.Fatalf("expected /skills show demo-skill completion, got %+v", m.completion)
+	}
+	m.applySelectedCompletion()
+	if m.input.Value() != "/skills show demo-skill" {
+		t.Fatalf("expected completion inserted, got %q", m.input.Value())
+	}
+
+	// read_only guard blocks use/remove/sync.
+	eng.SetPermissionMode(permission.ModeReadOnly)
+	for _, cmd := range []string{"/skills use foo", "/skills remove foo", "/skills sync"} {
+		out := m.handleSlashCommand(cmd)
+		if !out.handled || !strings.Contains(out.notice, "read_only") {
+			t.Fatalf("expected read_only guard for %q, got %+v", cmd, out)
+		}
+	}
+
+	// Busy guard blocks reload when running.
+	eng.SetPermissionMode(permission.ModeAsk)
+	m.running = true
+	busyOut := m.handleSlashCommand("/skills reload")
+	if !busyOut.handled || !strings.Contains(busyOut.notice, "Busy") {
+		t.Fatalf("expected busy guard for /skills reload, got %+v", busyOut)
+	}
+	m.running = false
+
+	// Reload picks up newly added skill.
+	newDir := filepath.Join(dir, ".agents", "skills", "second-skill")
+	if err := os.MkdirAll(newDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(newDir, "SKILL.md"), []byte("---\nname: second-skill\n---\nbody\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reloadOut := m.handleSlashCommand("/skills reload")
+	if !reloadOut.handled || !strings.Contains(reloadOut.notice, "Reloaded skills: 2") || !strings.Contains(reloadOut.notice, "second-skill") {
+		t.Fatalf("unexpected /skills reload output: %+v", reloadOut)
+	}
+}

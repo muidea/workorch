@@ -49,7 +49,7 @@ func (t *ReadFileTool) Preview(_ context.Context, args json.RawMessage) (Preview
 	if err := json.Unmarshal(args, &a); err != nil {
 		return PreviewInfo{}, err
 	}
-	abs, inWS, err := t.fence.Resolve(a.Path)
+	abs, inWS, inRO, err := t.fence.ResolveReadOnly(a.Path)
 	if err != nil {
 		return PreviewInfo{}, err
 	}
@@ -57,7 +57,7 @@ func (t *ReadFileTool) Preview(_ context.Context, args json.RawMessage) (Preview
 		Summary:        "read " + a.Path,
 		RiskLevel:      "low",
 		TargetPath:     abs,
-		OutOfWorkspace: !inWS,
+		OutOfWorkspace: !(inWS || inRO),
 	}, nil
 }
 
@@ -69,7 +69,7 @@ func (t *ReadFileTool) Execute(ctx context.Context, args json.RawMessage) (ToolR
 	if strings.TrimSpace(a.Path) == "" {
 		return errorResult("path is required"), nil
 	}
-	abs, _, err := t.fence.Resolve(a.Path)
+	abs, inWS, inRO, err := t.fence.ResolveReadOnly(a.Path)
 	if err != nil {
 		return errorResult("%v", err), nil
 	}
@@ -78,7 +78,9 @@ func (t *ReadFileTool) Execute(ctx context.Context, args json.RawMessage) (ToolR
 	}
 
 	var data []byte
-	if t.delegate != nil {
+	// Skip ACP client delegation for read-only-root-only files (e.g. global skills)
+	// so host workspace sandboxes never reject legitimate machine-global SKILL.md reads.
+	if t.delegate != nil && (!inRO || inWS) {
 		limit := 0
 		if a.StartLine > 0 && a.EndLine >= a.StartLine {
 			limit = a.EndLine - a.StartLine + 1

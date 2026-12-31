@@ -459,3 +459,101 @@ func TestGitToolOptionalDirInsideAllowedRootsOnly(t *testing.T) {
 		t.Fatalf("expected outsideRepo rejected, got %+v", resOut)
 	}
 }
+
+type stubFSDelegate struct {
+	reads int
+}
+
+func (d *stubFSDelegate) ReadTextFile(_ context.Context, _ string, _, _ int) (string, bool, error) {
+	d.reads++
+	return "from-delegate", true, nil
+}
+func (d *stubFSDelegate) WriteTextFile(_ context.Context, _, _ string) (bool, error) {
+	return false, ErrDelegateUnavailable
+}
+
+func TestReadFileAllowsSkillReadOnlyRootAndSkipsACPDelegate(t *testing.T) {
+	tmp := t.TempDir()
+	ws := filepath.Join(tmp, "ws")
+	skillDir := filepath.Join(tmp, "global-skill")
+	refDir := filepath.Join(skillDir, "references")
+	for _, d := range []string{ws, refDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wsFile := filepath.Join(ws, "main.go")
+	skillFile := filepath.Join(skillDir, "SKILL.md")
+	refFile := filepath.Join(refDir, "guide.md")
+	if err := os.WriteFile(wsFile, []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(skillFile, []byte("global skill body"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(refFile, []byte("ref guide needle"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fence, err := permission.NewPathFence(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fence.SetReadOnlyRoots([]string{skillDir})
+
+	del := &stubFSDelegate{}
+	rf := NewReadFileTool(fence, del)
+
+	// Workspace file still uses delegate.
+	wsArgs, _ := json.Marshal(map[string]any{"path": wsFile})
+	wsRes, _ := rf.Execute(context.Background(), wsArgs)
+	if wsRes.IsError || !strings.Contains(wsRes.Output, "from-delegate") || del.reads != 1 {
+		t.Fatalf("expected workspace read via delegate, got res=%+v reads=%d", wsRes, del.reads)
+	}
+
+	// Global skill & references/ are treated as in-workspace for read-only Preview and bypass delegate.
+	roArgs, _ := json.Marshal(map[string]any{"path": refFile})
+	prev, err := rf.Preview(context.Background(), roArgs)
+	if err != nil || prev.OutOfWorkspace {
+		t.Fatalf("expected refFile Preview OutOfWorkspace=false, got %+v err=%v", prev, err)
+	}
+	roRes, _ := rf.Execute(context.Background(), roArgs)
+	if roRes.IsError || !strings.Contains(roRes.Output, "ref guide needle") || del.reads != 1 {
+		t.Fatalf("expected global skill ref read locally without delegate, got res=%+v reads=%d", roRes, del.reads)
+	}
+
+	// Mutating tools still mark readOnlyRoots as OutOfWorkspace=true.
+	ef := NewEditFileTool(fence, nil)
+	editPrev, err := ef.Preview(context.Background(), json.RawMessage(`{"path":`+mustJSON(t, skillFile)+`,"old_string":"global","new_string":"x"}`))
+	if err != nil || !editPrev.OutOfWorkspace {
+		t.Fatalf("expected edit_file on readOnlyRoot OutOfWorkspace=true, got %+v err=%v", editPrev, err)
+	}
+	wf := NewWriteFileTool(fence, nil)
+	writePrev, err := wf.Preview(context.Background(), json.RawMessage(`{"path":`+mustJSON(t, skillFile)+`,"content":"overwrite"}`))
+	if err != nil || !writePrev.OutOfWorkspace {
+		t.Fatalf("expected write_file on readOnlyRoot OutOfWorkspace=true, got %+v err=%v", writePrev, err)
+	}
+
+	// glob and grep accept readOnlyRoots as in-workspace.
+	gl := NewGlobTool(fence)
+	glArgs, _ := json.Marshal(map[string]any{"pattern": "**/*.md", "path": skillDir})
+	glPrev, err := gl.Preview(context.Background(), glArgs)
+	if err != nil || glPrev.OutOfWorkspace {
+		t.Fatalf("expected glob on readOnlyRoot OutOfWorkspace=false, got %+v err=%v", glPrev, err)
+	}
+	gr := NewGrepTool(fence)
+	grArgs, _ := json.Marshal(map[string]any{"pattern": "needle", "path": skillDir})
+	grPrev, err := gr.Preview(context.Background(), grArgs)
+	if err != nil || grPrev.OutOfWorkspace {
+		t.Fatalf("expected grep on readOnlyRoot OutOfWorkspace=false, got %+v err=%v", grPrev, err)
+	}
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

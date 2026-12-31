@@ -35,6 +35,8 @@ type ServerConfig struct {
 type acpSession struct {
 	id             string
 	cwd            string
+	fence          *permission.PathFence
+	allowedRoots   []string
 	engine         *agent.Engine
 	sess           *session.Session
 	mcpMgr         *mcpclient.Manager
@@ -412,6 +414,8 @@ func (s *Server) buildSession(
 	as := &acpSession{
 		id:             sess.ID,
 		cwd:            fence.Root(),
+		fence:          fence,
+		allowedRoots:   append([]string(nil), allowedRoots...),
 		sess:           sess,
 		providers:      effProviders,
 		activeProvider: activeName,
@@ -432,7 +436,8 @@ func (s *Server) buildSession(
 	termDel := NewClientTerminalDelegate(s.transport, sess.ID, caps, isReadOnly)
 
 	rules := config.DiscoverRules(fence.Root())
-	skills := config.DiscoverSkills(fence.Root())
+	skills := config.DiscoverSkillsWithRoots(fence.Root(), allowedRoots, s.cfg.Config.DeniedPaths)
+	fence.SetReadOnlyRoots(config.SkillReadOnlyRoots(skills))
 	reg := tools.NewRegistry()
 
 	var eng *agent.Engine
@@ -441,7 +446,12 @@ func (s *Server) buildSession(
 			return eng.Provider(), eng.Model()
 		}
 		return s.cfg.Provider, s.cfg.Config.Provider.Model
-	}, fence, fence.Root(), rules)
+	}, fence, fence.Root(), rules, func() []config.Skill {
+		if eng != nil {
+			return eng.Skills()
+		}
+		return skills
+	})
 	tools.RegisterBuiltins(reg, fence, fsDel, termDel, config.DefaultShellTimeout, func(items []session.TodoItem) {
 		if eng != nil {
 			eng.NotifyTodoUpdate(items)
@@ -716,7 +726,8 @@ func (s *Server) emitAvailableCommands(sessionID string) {
 				{"name": "compact", "description": "Summarize earlier conversation history to free context"},
 				{"name": "undo", "description": "Restore the workspace to the latest git checkpoint"},
 				{"name": "diff", "description": "Show current git diff summary"},
-				{"name": "status", "description": "Show session, model, context usage, and cache metrics"},
+				{"name": "status", "description": "Show session, model, context usage, skills, and cache metrics"},
+				{"name": "skills", "description": "List or reload discovered skills (/skills [reload])"},
 			},
 		},
 	})
@@ -1221,8 +1232,17 @@ func (s *Server) tryHandleSlashCommand(ctx context.Context, as *acpSession, trim
 		if !as.engine.SessionPersisted() {
 			sessLine += " (unsaved)"
 		}
+		skills := as.engine.Skills()
+		skillsLine := "0"
+		if len(skills) > 0 {
+			names := make([]string, 0, len(skills))
+			for _, sk := range skills {
+				names = append(names, sk.Name)
+			}
+			skillsLine = fmt.Sprintf("%d (%s)", len(skills), strings.Join(names, ", "))
+		}
 		return fmt.Sprintf(
-			"session: %s\ncwd: %s\nmode: %s\npermission: %s\nprovider: %s\nmodel: %s\neffort: %s\ncontext: %s\nsteps: %d · tool_calls: %d · cache_hit: %.1f%%",
+			"session: %s\ncwd: %s\nmode: %s\npermission: %s\nprovider: %s\nmodel: %s\neffort: %s\ncontext: %s\nsteps: %d · tool_calls: %d · cache_hit: %.1f%%\nskills: %s",
 			sessLine,
 			as.cwd,
 			as.engine.Mode(),
@@ -1234,7 +1254,59 @@ func (s *Server) tryHandleSlashCommand(ctx context.Context, as *acpSession, trim
 			tr.Steps,
 			tr.ToolCalls,
 			tr.CacheHitRate()*100,
+			skillsLine,
 		), true, nil
+	case "/skills":
+		fields := strings.Fields(trimmed)
+		sub := ""
+		if len(fields) > 1 {
+			sub = strings.ToLower(fields[1])
+		}
+		switch sub {
+		case "", "list":
+			skills := as.engine.Skills()
+			if len(skills) == 0 {
+				return "No skills discovered.", true, nil
+			}
+			lines := make([]string, 0, len(skills)+1)
+			lines = append(lines, fmt.Sprintf("Skills (%d):", len(skills)))
+			for _, sk := range skills {
+				var tags []string
+				if sk.Scope != "" {
+					tags = append(tags, string(sk.Scope))
+				}
+				if sk.Version != "" {
+					tags = append(tags, "v"+sk.Version)
+				}
+				meta := ""
+				if len(tags) > 0 {
+					meta = " [" + strings.Join(tags, ", ") + "]"
+				}
+				if sk.Description != "" {
+					lines = append(lines, fmt.Sprintf("  - %s%s (%s): %s", sk.Name, meta, sk.Path, sk.Description))
+				} else {
+					lines = append(lines, fmt.Sprintf("  - %s%s (%s)", sk.Name, meta, sk.Path))
+				}
+			}
+			return strings.Join(lines, "\n"), true, nil
+		case "reload":
+			skills := config.DiscoverSkillsWithRoots(as.cwd, as.allowedRoots, s.cfg.Config.DeniedPaths)
+			if as.fence != nil {
+				as.fence.SetReadOnlyRoots(config.SkillReadOnlyRoots(skills))
+			}
+			as.engine.SetSkills(skills)
+			s.emitConfigOptionUpdate(as)
+			if len(skills) == 0 {
+				return "Reloaded skills: 0 discovered.", true, nil
+			}
+			names := make([]string, 0, len(skills))
+			for _, sk := range skills {
+				names = append(names, sk.Name)
+			}
+			return fmt.Sprintf("Reloaded skills: %d (%s)", len(skills), strings.Join(names, ", ")), true, nil
+		default:
+			return "", true, fmt.Errorf("unknown /skills subcommand %q (usage: /skills [list|reload])", sub)
+		}
 	default:
 		return "", false, nil
 	}
@@ -1441,6 +1513,20 @@ func effortOptionValues(levels []string) []ConfigOptionValue {
 	return opts
 }
 
+func buildSkillDescriptors(skills []config.Skill) []SkillDescriptor {
+	out := make([]SkillDescriptor, 0, len(skills))
+	for _, sk := range skills {
+		out = append(out, SkillDescriptor{
+			Name:        sk.Name,
+			Description: sk.Description,
+			Version:     sk.Version,
+			Scope:       string(sk.Scope),
+			Path:        sk.Path,
+		})
+	}
+	return out
+}
+
 func (s *Server) sessionMeta(as *acpSession) map[string]any {
 	activePC := s.activeProviderConfig(as)
 	provs := make(map[string]config.ProviderConfig, len(as.providers)+1)
@@ -1457,6 +1543,7 @@ func (s *Server) sessionMeta(as *acpSession) map[string]any {
 		"activeModel":    as.engine.Model(),
 		"capabilities":   activePC.Capabilities(),
 		"providers":      buildProviderDescriptors(provs, activePC.Name),
+		"skills":         buildSkillDescriptors(as.engine.Skills()),
 	}
 }
 

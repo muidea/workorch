@@ -1994,3 +1994,188 @@ func TestACPProviderCapabilitiesExposure(t *testing.T) {
 		t.Fatalf("expected config_option_update to include _meta with capabilities")
 	}
 }
+
+func TestACPSkillsMultiRootMetaStatusReloadAndGlobalRead(t *testing.T) {
+	tmp := t.TempDir()
+	ws := filepath.Join(tmp, "ws")
+	extraRoot := filepath.Join(tmp, "data-repo")
+	workorchHome := filepath.Join(tmp, "workorch-home")
+	shHome := filepath.Join(tmp, "skill-hub-home")
+	t.Setenv("WORKORCH_HOME", workorchHome)
+	t.Setenv("SKILL_HUB_HOME", shHome)
+
+	for _, d := range []string{ws, filepath.Join(extraRoot, ".git"), filepath.Join(shHome, "global", "skills", "hub-skill"), filepath.Join(extraRoot, ".agents", "skills", "data-skill")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	globalSkillPath := filepath.Join(shHome, "global", "skills", "hub-skill", "SKILL.md")
+	if err := os.WriteFile(globalSkillPath, []byte("---\nname: hub-skill\ndescription: Global skill\nmetadata:\n  version: \"1.5.0\"\n---\nhub-skill-secret-body\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dataSkillPath := filepath.Join(extraRoot, ".agents", "skills", "data-skill", "SKILL.md")
+	if err := os.WriteFile(dataSkillPath, []byte("---\nname: data-skill\ndescription: Data root skill\n---\ndata-skill-body\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var llmStep int
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		llmStep++
+		w.Header().Set("Content-Type", "text/event-stream")
+		if llmStep == 1 {
+			rawArgs, _ := json.Marshal(fmt.Sprintf(`{"path":%q}`, globalSkillPath))
+			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call1\",\"function\":{\"name\":\"read_file\",\"arguments\":%s}}]},\"finish_reason\":\"tool_calls\"}]}\n\n", string(rawArgs))
+			fmt.Fprint(w, "data: [DONE]\n\n")
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(body), "hub-skill-secret-body") {
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"MISSING_SKILL_BODY\"},\"finish_reason\":\"stop\"}]}\n\n")
+		} else {
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"READ_GLOBAL_OK\"},\"finish_reason\":\"stop\"}]}\n\n")
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer mock.Close()
+
+	cfg := config.Default()
+	cfg.DefaultMode = "plan"
+	cfg.PermissionMode = "read_only"
+	cfg.SessionDir = t.TempDir()
+	cfg.Provider = config.ProviderConfig{Name: "openai", Type: "openai", BaseURL: mock.URL, APIKey: "k", Model: "mock"}
+
+	clientR, agentW := io.Pipe()
+	agentR, clientW := io.Pipe()
+	srv := NewServer(ServerConfig{
+		Version:      "0.4.0",
+		Config:       cfg,
+		SessionStore: session.NewStore(cfg.SessionDir),
+		LogWriter:    io.Discard,
+	}, agentR, agentW)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.Serve(ctx)
+		_ = agentW.Close()
+	}()
+
+	var mu sync.Mutex
+	resps := make(map[string]RPCMessage)
+	var notifs []RPCMessage
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		sc := bufio.NewScanner(clientR)
+		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for sc.Scan() {
+			var msg RPCMessage
+			if err := json.Unmarshal(sc.Bytes(), &msg); err != nil {
+				continue
+			}
+			// Reject any client fs/read_text_file request to prove global skills bypass host sandbox delegation.
+			if msg.Method == "fs/read_text_file" {
+				errResp := map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(msg.ID), "error": map[string]any{"code": -32000, "message": "host sandbox denied global skill"}}
+				b, _ := json.Marshal(errResp)
+				_, _ = clientW.Write(append(b, '\n'))
+				continue
+			}
+			mu.Lock()
+			if len(msg.ID) > 0 && msg.Method == "" {
+				resps[strings.TrimSpace(string(msg.ID))] = msg
+			} else if msg.Method != "" {
+				notifs = append(notifs, msg)
+			}
+			mu.Unlock()
+		}
+	}()
+
+	sendReq := func(id string, method string, params any) RPCMessage {
+		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": method, "params": params})
+		if _, err := clientW.Write(append(b, '\n')); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			mu.Lock()
+			msg, ok := resps[id]
+			mu.Unlock()
+			if ok {
+				return msg
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timeout waiting for response %s (%s)", id, method)
+		return RPCMessage{}
+	}
+
+	sendReq("1", "initialize", map[string]any{
+		"protocolVersion":    1,
+		"clientCapabilities": map[string]any{"fs": map[string]any{"readTextFile": true, "writeTextFile": false}, "terminal": false},
+	})
+	newResp := sendReq("2", "session/new", map[string]any{
+		"cwd":   ws,
+		"_meta": map[string]any{"additionalRoots": []string{extraRoot}},
+	})
+	if newResp.Error != nil {
+		t.Fatalf("session/new failed: %+v", newResp.Error)
+	}
+	var sr SessionResult
+	if err := json.Unmarshal(newResp.Result, &sr); err != nil {
+		t.Fatal(err)
+	}
+	rawSkills, _ := json.Marshal(sr.Meta["skills"])
+	if !strings.Contains(string(rawSkills), "hub-skill") || !strings.Contains(string(rawSkills), "data-skill") || !strings.Contains(string(rawSkills), `"version":"1.5.0"`) {
+		t.Fatalf("expected hub-skill and data-skill in _meta.skills, got %s", rawSkills)
+	}
+
+	// Verify read_only mode reads global skill locally even though client fs/read_text_file denies it.
+	pResp := sendReq("3", "session/prompt", map[string]any{
+		"sessionId": sr.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "read hub-skill"}},
+	})
+	if pResp.Error != nil {
+		t.Fatalf("prompt failed: %+v", pResp.Error)
+	}
+	// Verify /status and /skills include skills.
+	sendReq("4", "session/prompt", map[string]any{
+		"sessionId": sr.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "/status"}},
+	})
+	sendReq("5", "session/prompt", map[string]any{
+		"sessionId": sr.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "/skills"}},
+	})
+
+	// Add a new project skill and verify /skills reload picks it up.
+	lateDir := filepath.Join(ws, ".agents", "skills", "late-skill")
+	if err := os.MkdirAll(lateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lateDir, "SKILL.md"), []byte("---\nname: late-skill\ndescription: Added later\n---\nbody\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sendReq("6", "session/prompt", map[string]any{
+		"sessionId": sr.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "/skills reload"}},
+	})
+
+	_ = clientW.Close()
+	<-readDone
+	<-done
+
+	mu.Lock()
+	var joined strings.Builder
+	for _, n := range notifs {
+		joined.Write(n.Params)
+		joined.WriteByte('\n')
+	}
+	mu.Unlock()
+	all := joined.String()
+	for _, want := range []string{"READ_GLOBAL_OK", "skills: 2 (data-skill, hub-skill)", "hub-skill [global, v1.5.0]", "Reloaded skills: 3", "late-skill"} {
+		if !strings.Contains(all, want) {
+			t.Fatalf("expected %q in ACP notifications, got:\n%s", want, all)
+		}
+	}
+}

@@ -241,6 +241,19 @@ func (e *Engine) Skills() []config.Skill {
 	return out
 }
 
+// SetSkills replaces the active skill index and rebuilds the system prompt deterministically.
+func (e *Engine) SetSkills(skills []config.Skill) {
+	var copied []config.Skill
+	if len(skills) > 0 {
+		copied = make([]config.Skill, len(skills))
+		copy(copied, skills)
+	}
+	e.mu.Lock()
+	e.skills = copied
+	e.rebuildSystemPromptLocked()
+	e.mu.Unlock()
+}
+
 // ToolNames returns all registered tool names in sorted order.
 func (e *Engine) ToolNames() []string {
 	if e.registry == nil {
@@ -1090,14 +1103,15 @@ func (e *Engine) executeToolBatch(
 }
 
 // NewReadOnlySubagentRunner returns a SubagentRunner bound to a short-lived read-only Engine.
-func NewReadOnlySubagentRunner(provider llm.Provider, model string, fence *permission.PathFence, cwd string, rules []config.RuleDoc) tools.SubagentRunner {
+func NewReadOnlySubagentRunner(provider llm.Provider, model string, fence *permission.PathFence, cwd string, rules []config.RuleDoc, skills ...config.Skill) tools.SubagentRunner {
+	copied := append([]config.Skill(nil), skills...)
 	return NewDynamicReadOnlySubagentRunner(func() (llm.Provider, string) {
 		return provider, model
-	}, fence, cwd, rules)
+	}, fence, cwd, rules, func() []config.Skill { return copied })
 }
 
-// NewDynamicReadOnlySubagentRunner resolves the active provider and model on each subagent invocation.
-func NewDynamicReadOnlySubagentRunner(getProvider func() (llm.Provider, string), fence *permission.PathFence, cwd string, rules []config.RuleDoc) tools.SubagentRunner {
+// NewDynamicReadOnlySubagentRunner resolves the active provider, model, and skills on each subagent invocation.
+func NewDynamicReadOnlySubagentRunner(getProvider func() (llm.Provider, string), fence *permission.PathFence, cwd string, rules []config.RuleDoc, getSkills func() []config.Skill) tools.SubagentRunner {
 	return func(ctx context.Context, prompt string) (string, error) {
 		if getProvider == nil {
 			return "", fmt.Errorf("subagent provider getter is not configured")
@@ -1105,6 +1119,10 @@ func NewDynamicReadOnlySubagentRunner(getProvider func() (llm.Provider, string),
 		provider, model := getProvider()
 		if provider == nil {
 			return "", fmt.Errorf("subagent provider is not configured")
+		}
+		var childSkills []config.Skill
+		if getSkills != nil {
+			childSkills = getSkills()
 		}
 		roReg := tools.NewRegistry()
 		roReg.Register(tools.NewReadFileTool(fence, nil))
@@ -1120,6 +1138,7 @@ func NewDynamicReadOnlySubagentRunner(getProvider func() (llm.Provider, string),
 			Mode:         "plan",
 			MaxLoopCount: 15,
 			Rules:        rules,
+			Skills:       childSkills,
 			Provider:     provider,
 			Registry:     roReg,
 			Gate:         permission.NewGate(permission.ModeReadOnly, permission.DenyApprover{}),

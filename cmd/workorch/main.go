@@ -127,6 +127,7 @@ func newRootCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&f.showVer, "version", false, "Print version and exit")
 	cmd.AddCommand(newSetupCmd(&f))
 	cmd.AddCommand(newDoctorCmd(&f))
+	cmd.AddCommand(newSkillsCmd(&f))
 	cmd.AddCommand(newSessionsCmd(&f))
 	cmd.AddCommand(newUpgradeCmd())
 	return cmd
@@ -236,6 +237,7 @@ func runTUI(ctx context.Context, cwd, configPath string, cfg config.Config, resu
 		Config:           &rt.cfg,
 		ConfigPath:       cfg.ConfigFile,
 		ReloadMCP:        rt.ReloadMCP,
+		ReloadSkills:     rt.ReloadSkills,
 		Cleanup:          rt.Close,
 		OpenSetupOnStart: openSetup,
 		SetupReason:      setupReason,

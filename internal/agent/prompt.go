@@ -56,12 +56,23 @@ func BuildSystemPrompt(opts SystemPromptOptions) string {
 	}
 
 	if len(opts.Skills) > 0 {
-		b.WriteString("\n\nAvailable skills (read SKILL.md when relevant):")
+		b.WriteString("\n\nAvailable skills (managed via skill-hub; read the relevant SKILL.md and its references/ with read_file when a task matches):")
 		for _, sk := range opts.Skills {
+			var tags []string
+			if sk.Scope != "" {
+				tags = append(tags, string(sk.Scope))
+			}
+			if sk.Version != "" {
+				tags = append(tags, "v"+sk.Version)
+			}
+			meta := ""
+			if len(tags) > 0 {
+				meta = " [" + strings.Join(tags, ", ") + "]"
+			}
 			if sk.Description != "" {
-				fmt.Fprintf(&b, "\n- %s (%s): %s", sk.Name, sk.Path, sk.Description)
+				fmt.Fprintf(&b, "\n- %s%s (%s): %s", sk.Name, meta, sk.Path, sk.Description)
 			} else {
-				fmt.Fprintf(&b, "\n- %s (%s)", sk.Name, sk.Path)
+				fmt.Fprintf(&b, "\n- %s%s (%s)", sk.Name, meta, sk.Path)
 			}
 		}
 	}

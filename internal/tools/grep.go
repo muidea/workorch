@@ -53,7 +53,7 @@ func (t *GrepTool) Preview(_ context.Context, args json.RawMessage) (PreviewInfo
 	if err := json.Unmarshal(args, &a); err != nil {
 		return PreviewInfo{}, err
 	}
-	abs, inWS, err := t.fence.Resolve(a.Path)
+	abs, inWS, inRO, err := t.fence.ResolveReadOnly(a.Path)
 	if err != nil {
 		return PreviewInfo{}, err
 	}
@@ -61,7 +61,7 @@ func (t *GrepTool) Preview(_ context.Context, args json.RawMessage) (PreviewInfo
 		Summary:        "grep " + a.Pattern,
 		RiskLevel:      "low",
 		TargetPath:     abs,
-		OutOfWorkspace: !inWS,
+		OutOfWorkspace: !(inWS || inRO),
 	}, nil
 }
 
@@ -88,7 +88,7 @@ func (t *GrepTool) Execute(_ context.Context, args json.RawMessage) (ToolResult,
 			return errorResult("invalid glob: %v", err), nil
 		}
 	}
-	base, _, err := t.fence.Resolve(a.Path)
+	base, _, _, err := t.fence.ResolveReadOnly(a.Path)
 	if err != nil {
 		return errorResult("%v", err), nil
 	}
@@ -157,7 +157,7 @@ func (t *GrepTool) Execute(_ context.Context, args json.RawMessage) (ToolResult,
 				return nil
 			}
 			if d.Type()&fs.ModeSymlink != 0 {
-				if _, inWS, rerr := t.fence.Resolve(path); rerr != nil || !inWS {
+				if _, inWS, inRO, rerr := t.fence.ResolveReadOnly(path); rerr != nil || !(inWS || inRO) {
 					return nil
 				}
 			}

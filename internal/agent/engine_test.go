@@ -3,11 +3,14 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/muidea/workorch/internal/config"
 	"github.com/muidea/workorch/internal/llm"
 	"github.com/muidea/workorch/internal/permission"
 	"github.com/muidea/workorch/internal/session"
@@ -526,5 +529,81 @@ func TestRunTurnForwardsRefusalDelta(t *testing.T) {
 	}
 	if textDeltas.String() != "blocked" {
 		t.Fatalf("expected RefusalDelta forwarded as EventTextDelta, got %q", textDeltas.String())
+	}
+}
+
+func TestEngineSkillReadOnlyAccessSetSkillsAndSubagent(t *testing.T) {
+	tmp := t.TempDir()
+	ws := filepath.Join(tmp, "ws")
+	skillDir := filepath.Join(tmp, "global-skill")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	skillPath := filepath.Join(skillDir, "SKILL.md")
+	if err := os.WriteFile(skillPath, []byte("global-skill-content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fence, err := permission.NewPathFence(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sk := config.Skill{Name: "my-skill", Description: "Use me", Version: "1.2.3", Scope: config.SkillScopeGlobal, Dir: skillDir, Path: skillPath}
+	fence.SetReadOnlyRoots(config.SkillReadOnlyRoots([]config.Skill{sk}))
+
+	reg := tools.NewRegistry()
+	reg.Register(tools.NewReadFileTool(fence, nil))
+	reg.Register(tools.NewWriteFileTool(fence, nil))
+
+	readArgs, _ := json.Marshal(map[string]any{"path": skillPath})
+	writeArgs, _ := json.Marshal(map[string]any{"path": skillPath, "content": "nope"})
+	doneMsg := llm.TextMessage(llm.RoleAssistant, "done")
+	prov := &scriptProvider{
+		win: 100000,
+		replies: []*llm.Message{
+			{Role: llm.RoleAssistant, Content: []llm.ContentBlock{
+				{Type: "tool_use", ToolCallID: "r1", ToolName: "read_file", Arguments: string(readArgs)},
+				{Type: "tool_use", ToolCallID: "w1", ToolName: "write_file", Arguments: string(writeArgs)},
+			}},
+			&doneMsg,
+		},
+	}
+
+	eng := NewEngine(Options{
+		CWD:      ws,
+		Model:    "mock",
+		Mode:     "plan",
+		Provider: prov,
+		Registry: reg,
+		Gate:     permission.NewGate(permission.ModeReadOnly, permission.DenyApprover{}),
+	})
+	eng.SetSkills([]config.Skill{sk})
+
+	if _, err := eng.RunTurn(context.Background(), "check skill"); err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+	if !strings.Contains(prov.reqs[0].SystemPrompt, "my-skill [global, v1.2.3]") {
+		t.Fatalf("expected updated skill metadata in system prompt, got:\n%s", prov.reqs[0].SystemPrompt)
+	}
+	toolMsg := prov.reqs[1].Messages[len(prov.reqs[1].Messages)-1]
+	if !strings.Contains(toolMsg.Content[0].Text, "global-skill-content") || toolMsg.Content[0].IsError {
+		t.Fatalf("expected global skill read allowed in read_only, got %+v", toolMsg.Content[0])
+	}
+	if !toolMsg.Content[1].IsError || !strings.Contains(toolMsg.Content[1].Text, "blocked") {
+		t.Fatalf("expected write_file on global skill blocked in read_only, got %+v", toolMsg.Content[1])
+	}
+
+	subReply := llm.TextMessage(llm.RoleAssistant, "sub ok")
+	subProv := &scriptProvider{win: 100000, replies: []*llm.Message{&subReply}}
+	runner := NewDynamicReadOnlySubagentRunner(func() (llm.Provider, string) { return subProv, "mock" }, fence, ws, nil, eng.Skills)
+	out, err := runner(context.Background(), "inspect")
+	if err != nil || out != "sub ok" {
+		t.Fatalf("subagent failed: out=%q err=%v", out, err)
+	}
+	if !strings.Contains(subProv.reqs[0].SystemPrompt, "my-skill [global, v1.2.3]") {
+		t.Fatalf("expected subagent system prompt to include skills, got:\n%s", subProv.reqs[0].SystemPrompt)
 	}
 }

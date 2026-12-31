@@ -209,6 +209,15 @@ type ProviderDescriptor struct {
 	Capabilities config.ProviderCapabilities `json:"capabilities"`
 }
 
+// SkillDescriptor exposes non-secret discovered skill metadata over ACP _meta.
+type SkillDescriptor struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Version     string `json:"version,omitempty"`
+	Scope       string `json:"scope,omitempty"`
+	Path        string `json:"path"`
+}
+
 type SessionResult struct {
 	SessionID     string            `json:"sessionId"`
 	Modes         *SessionModeState `json:"modes,omitempty"`
