@@ -1,10 +1,10 @@
 # WorkOrch ReAct 架构极简化重构设计说明书（纯 Go CLI/TUI + ACP v1 单二进制形态）
 
-* **Status**: `active`（已锁定纯 Go 技术栈、纯 CLI/TUI + ACP v1 边界与 `R0` 核心接口契约，可直接启动 `R0` 实施）
+* **Status**: `implemented`（`R0`–`R2` 已于 `v0.1.0` 全部完成，并持续演进至 `v0.4.0`；纯 Go 单二进制 ReAct + CLI/TUI + ACP v1 架构已全面落地）
 * **Type**: `architecture-pivot-and-simplification-design`
-* **Document Version**: `v1.3`（锁定坚持 Go 路线，补齐 `R0` 核心 Go 接口/数据结构契约、旧 `blocks/*` 精确抽离映射与验收门禁的单文档定稿版）
-* **Last Verified**: `2026-12-23`
-* **目标仓库**: `github.com/muidea/workorch`（基线 `HEAD = 7717421`，现存 `1,816` 个生产 Go 文件 / `430,104` 行生产代码、`16` 单元、`249` 生产 EventHub Topics）
+* **Document Version**: `v1.4`（校准 `R0`–`R2` 完成状态、当前基线代码规模与 `v0.2.0`–`v0.4.0` 新增 CLI/TUI/ACP 契约）
+* **Last Verified**: `2026-12-31`
+* **目标仓库**: `github.com/muidea/workorch`（当前核对基线 `v0.4.0` / `HEAD = 10fb6e5`：`68` 个生产 Go 文件 / `20,020` 行生产代码，已达成 `<= 30,000` 行目标；重构前历史基线为 `HEAD = 7717421` 的 `1,816` 个生产 Go 文件 / `430,104` 行生产代码、`16` 单元、`249` 生产 EventHub Topics，已归档至分支 `archive/pre-react-20261224`）
 * **技术栈锁定**: 纯 Go（`Go 1.26.x`，零 CGo、零 Node/前端构建链；TUI 采用 Charm 生态 `bubbletea` / `lipgloss` / `glamour`）
 * **参考汲取**: `github.com/muidea/magicCodeAgent`（吸纳轻量工具注册、`update_todo_list`、软暂停、`Setpgid + LogBuffer` 与 `/trace` 统计思路，摒弃 XML 协议、EventHub 回调循环、Web UI 与 CGo DuckDB）
 * **产品定位**: 轻量、通用、纯 Go 单二进制本地 ReAct 编程与工程交付智能体，提供 **交互式 CLI/TUI + 无头 `-p` + 标准 ACP v1（`--acp`）** 三种运行入口
@@ -14,7 +14,7 @@
 
 ### 1.1 架构范式切换与坚持 Go 路线的核心结论
 
-截至 `HEAD = 7717421`，WorkOrch 仍维持 `430,104` 行生产代码与 `249` 个 EventHub Topics。本次重构彻底告别重型多状态机编排与自建 Web Console，转向 **纯 Go 单二进制 ReAct 内核 + 标准 ACP（Agent Client Protocol v1）协议**：
+重构启动前（历史基线 `HEAD = 7717421`），WorkOrch 曾维持 `430,104` 行生产代码与 `249` 个 EventHub Topics。本次重构已彻底告别重型多状态机编排与自建 Web Console，转向 **纯 Go 单二进制 ReAct 内核 + 标准 ACP（Agent Client Protocol v1）协议**：
 
 * **坚持 Go 而非切 Rust**：ReAct 编程 Agent `98%+` 的耗时在 LLM 网络推理与外部测试命令，而非语言运行时；保留 Go 可直接抽离复用现仓 `blocks/{llm,file,shell,git,mcp,catalog}` 经过实战踩坑的流式解析、错误诊断与 MCP Client 资产，免去 2~3 倍的绿地重写周期，且 `context.Context` + goroutine 对 ACP 双向 stdio JSON-RPC 与流式取消极其契合。
 * **纯 CLI/TUI + ACP v1 替代自建 Web UI**：彻底下线自建 Web Console、HTTP/SSE 服务与前端构建链（`make console-build` 退出历史）；本地终端使用内置 TUI，IDE/编辑器图形化集成通过标准 `workorch --acp` 一次打通。
@@ -71,7 +71,7 @@ flowchart TD
 
 ```text
 workorch/
-├── cmd/workorch/               # 纯 Go 单二进制入口（默认 TUI；-p 无头单次执行；--acp 启动 ACP v1 stdio 服务）
+├── cmd/workorch/               # 纯 Go 单二进制入口（默认 TUI；-p 无头单次执行；--acp；setup / doctor / sessions / upgrade 子命令）
 └── internal/
     ├── agent/                  # 同步 ReAct Loop、Plan/Build、Subagent、上下文压缩、EventSink
     ├── llm/                    # 多厂商流式 Provider、传输退避重试（3次/60s）、HTTP 错误诊断落盘
@@ -231,17 +231,19 @@ type RunTurnResult struct {
 | **Agent → Client** | `session/request_permission` | 实现 `permission.Approver` 双向回调（标准 `toolCall` 结构，挂起等待放行/拒绝；`outcome: "cancelled"` 直接取消当前 Turn） |
 | **Agent → Client（可选）** | `fs/read_text_file`、`fs/write_text_file`、`terminal/*` | 仅当 `initialize` 协商客户端声明支持时按需委派（`terminal/create` 规范拆分 `command: "bash"` + `args: ["-c", cmd]` 与 `outputByteLimit`）；仅在未启用或返回 `-32601 Method Not Found` 时回退至内置 `internal/tools`，其他客户端错误显式透出 |
 
+> 注：`v0.2.0`–`v0.3.0` 进一步扩展了 `_session/steering`、`_meta.additionalRoots`、`promptCapabilities.image = true`、仅内存生效的 `_meta.provider` / `_meta.providers` 运行期注入及脱敏 `_meta.{activeProvider,activeModel,capabilities,providers}` 能力暴露（详见 [../design_v2.17_workorch_integration_workorch_side.md](../design_v2.17_workorch_integration_workorch_side.md)）。
+
 ### 4.7 `internal/tui`：交互契约（斜杠命令 / 快捷键 / 复制粘贴）
 
-* **斜杠命令与快捷前缀**：`/plan`、`/build`、`/perm [read_only|ask|full_auto|reset]`（无参数时打开权限选择器）、`/model [id]`、`/effort [low|medium|high|off]`、`/compact`、`/undo`、`/diff`、`/trace`、`/status`、`/skills`、`/mcp [reload]`、`/export [path]`、`/init`、`/new`、`/sessions [id]`、`/clear`、`/help`、`/exit`（`/quit`），以及 `!<cmd>` 本地直跑（不调用 LLM、不污染对话历史）。CLI 子命令：`workorch doctor`、`workorch sessions [list|delete <id>]`。
+* **斜杠命令与快捷前缀**：`/plan`、`/build`、`/perm [read_only|ask|full_auto|reset]`（无参数时打开权限选择器）、`/setup`（启动交互式 LLM Provider 配置向导；未配置 TTY 启动时自动弹出，可用 `--no-setup` 或 `Esc` 跳过）、`/provider [list|use|default|add|set|key|remove]`（管理多 Provider 与掩码密钥输入，`0600` 原子写回 `config.toml`）、`/model [id|provider/id|list|add|remove|default]`、`/effort [none|low|medium|high|max|off]`、`/compact`、`/undo`、`/diff`、`/trace`、`/status`、`/skills`、`/mcp [reload]`、`/export [path]`、`/init`、`/new`、`/sessions [id]`、`/clear`、`/help`、`/exit`（`/quit`），以及 `!<cmd>` 本地直跑（不调用 LLM、不污染对话历史）。CLI 子命令：`workorch setup`、`workorch doctor`、`workorch sessions [list|delete <id>]`、`workorch upgrade [--check|--version|--force|--repo|--from-dir]`。
 * **审批浮层**：行内 `y`（本次放行）/ `a`（会话放行）/ `n`（拒绝）/ `r`（填写反馈理由后拒绝）/ `j`·`k`·`PgUp`·`PgDn` 滚动 Diff / `Ctrl+Y` 复制完整审批详情与 Diff。
 * **输入与导航**：`Enter` 发送（运行中则追加/排队至下一步自动注入）并接受补全、`Alt+Enter` 换行、`Shift+Tab` 切换 BUILD ↔ PLAN、`Ctrl+P` 权限选择器、`Ctrl+O` 展开/折叠详情、`Tab` 补全 `/命令` 或 `@文件`、`PgUp`/`PgDn`/`End` 滚动与回到底部、`Ctrl+C` 取消运行中的操作（同时清空队列）或退出。
 * **复制与粘贴**（`internal/tui/clipboard.go`、`internal/tui/selection.go`）：鼠标左键拖拽划选对话区文本（跨行可用，松开即复制并反向高亮保留，`Shift`/`Alt` + 拖拽留给终端原生选区），`Ctrl+Y` 复制当前可见视图（去除 ANSI 样式后的纯文本），`Ctrl+V` 与鼠标右键读取系统剪贴板插入输入框（审批反馈单行输入框中的换行折成空格）。不提供 `/copy` 斜杠命令。写入优先使用本机工具（`wl-copy`、`xclip`、`xsel`、`pbcopy`、`Set-Clipboard`），不可用时回退 OSC 52（tmux / screen 自动包装），超过 `64KB` 的选区显式报错而非静默截断；读取仅使用本机工具（OSC 52 读需终端握手应答，故不采用），终端自身的括号粘贴照常可用。
 
 ## 5. 三阶段干净重建与旧引擎下线路线图（`R0 -> R2`）
 
-| 阶段 | 核心交付范围 | 退出验收标准 |
-| :--- | :--- | :--- |
-| **R0：新核骨架与底座抽离** | 新建 `internal/{agent,llm,tools,permission,session,config,mcpclient}`；按第 2.2 节清单从旧 `blocks/*` 抽离纯执行逻辑；落地第 4 节全部核心接口、`ToolRegistry`、`Setpgid + LogBuffer`、Session JSONL 与 Git Checkpoint | 新包独立编译通过且 `go test -race ./internal/{agent,llm,tools,permission,session,config,mcpclient}/...` 全绿，与旧 `internal/modules/` 零互相引用 |
-| **R1：CLI/TUI + ACP v1 完整闭环** | 落地 `cmd/workorch`、`internal/tui` 与 `internal/acp`（`--acp`），打通同步 ReAct Loop、`Plan/Build`、TUI 与 ACP 双向审批、10 原子工具 + 会话级 MCP Client、`/compact`、`/undo`、`/trace`、鼠标划选复制、`Ctrl+Y`/`Ctrl+V` 与右键粘贴、`--resume`、`-p` | CLI/TUI 可在本地真实仓库自举完成多文件开发、单测修复与回滚；`workorch --acp` 通过端到端 stdio JSON-RPC 回归测试套件（覆盖 `initialize` → `session/new` → `session/prompt` → `session/update` → `request_permission` → `session/cancel` → `session/load`） |
-| **R2：整块下线旧编排、Web UI 与文档封板** | 整块删除旧 `internal/modules/`、Web Console 前端源码与构建脚本、4 个 `workorch*contract` 包、249 Topic 契约、`scripts/generate-runtime-value-ops.go` 与旧边界守卫脚本；重写精简版 `AGENTS.md` / `README.md` / `CI` | 纯 Go 单二进制零前端/零 CGo 构建，全仓 `go test -race ./...` 全绿，生产代码量收敛至 `<= 30,000` 行，CI 全流程耗时压降至 `< 3` 分钟 |
+| 阶段 | 核心交付范围 | 退出验收标准 | 完成状态 |
+| :--- | :--- | :--- | :--- |
+| **R0：新核骨架与底座抽离** | 新建 `internal/{agent,llm,tools,permission,session,config,mcpclient}`；按第 2.2 节清单从旧 `blocks/*` 抽离纯执行逻辑；落地第 4 节全部核心接口、`ToolRegistry`、`Setpgid + LogBuffer`、Session JSONL 与 Git Checkpoint | 新包独立编译通过且 `go test -race ./internal/{agent,llm,tools,permission,session,config,mcpclient}/...` 全绿，与旧 `internal/modules/` 零互相引用 | 已完成（`v0.1.0`） |
+| **R1：CLI/TUI + ACP v1 完整闭环** | 落地 `cmd/workorch`、`internal/tui` 与 `internal/acp`（`--acp`），打通同步 ReAct Loop、`Plan/Build`、TUI 与 ACP 双向审批、10 原子工具 + 会话级 MCP Client、`/compact`、`/undo`、`/trace`、鼠标划选复制、`Ctrl+Y`/`Ctrl+V` 与右键粘贴、`--resume`、`-p` | CLI/TUI 可在本地真实仓库自举完成多文件开发、单测修复与回滚；`workorch --acp` 通过端到端 stdio JSON-RPC 回归测试套件（覆盖 `initialize` → `session/new` → `session/prompt` → `session/update` → `request_permission` → `session/cancel` → `session/load`） | 已完成（`v0.1.0`；`v0.2.0`–`v0.4.0` 持续演进 TaskFlow ACP 增强、多 Provider、自升级与 `setup` 向导） |
+| **R2：整块下线旧编排、Web UI 与文档封板** | 整块删除旧 `internal/modules/`、Web Console 前端源码与构建脚本、4 个 `workorch*contract` 包、249 Topic 契约、`scripts/generate-runtime-value-ops.go` 与旧边界守卫脚本；重写精简版 `AGENTS.md` / `README.md` / `CI` | 纯 Go 单二进制零前端/零 CGo 构建，全仓 `go test -race ./...` 全绿，生产代码量收敛至 `<= 30,000` 行，CI 全流程耗时压降至 `< 3` 分钟 | 已完成（`v0.1.0`，旧源码归档于 `archive/pre-react-20261224`；截至 `v0.4.0` / `10fb6e5` 生产 Go 代码为 `20,020` 行，满足 `<= 30,000` 行红线） |

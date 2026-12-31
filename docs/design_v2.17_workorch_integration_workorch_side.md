@@ -1,8 +1,9 @@
 # WorkOrch 侧对接 TaskFlow（ACP v1）收口方案（v2.17）
 
-- **文档定位**：`[T1 / 特性设计]`（WorkOrch 仓独立收口蓝本，可直接交由 WorkOrch 开发会话执行）
+- **文档定位**：`[T1 / 特性设计]`（WorkOrch 仓独立收口蓝本与双仓集成契约参考；`W1`–`W6` 已于 `v0.2.0` 落地，`ProviderConfig.Models` 已于 `v0.3.0` 升级为结构化 `[]ModelConfig`）
+- **核对基线**：`v0.4.0`（`master` @ `10fb6e5`）
 - **目标仓库**：`https://github.com/muidea/workorch`（默认分支 `master`，纯 Go 单二进制，ACP v1 over stdio）
-- **配套文档**：[design_v2.17_workorch_integration_taskflow_side.md](design_v2.17_workorch_integration_taskflow_side.md)（`muidea/task-flow` 仓侧改动清单 `T1`–`T8`）
+- **配套文档**：`design_v2.17_workorch_integration_taskflow_side.md`（位于外部 `muidea/task-flow` 仓库，对应侧改动清单 `T1`–`T8`）
 - **统一收口门禁**：`make ci`（`fmt-check` + `vet` + `go test -race -count=1 ./...` + `build`）
 
 ---
@@ -20,10 +21,10 @@
 | 目录变量 | 作用 | 对 WorkOrch 的影响 |
 | --- | --- | --- |
 | `$TASKFLOW_WORKSPACE_DIR`（`cwd`） | 权威文档、`artifacts/`、`drafts/`、`.taskflow/`（BuiltinGit 托管） | 作为 `session/new` 的 `cwd`，内部含敏感目录 `.taskflow/runtime` 及运行态状态 `.taskflow/runtime_state.json`，**禁止工具读取或修改**，也不应由 WorkOrch 创建 Git checkpoint 悬空对象。 |
-| `$TASKFLOW_DATA_DIR` | 独立 Git 仓托管业务源码、脚本与构建产物 | 位于 `cwd` **之外**！WorkOrch 当前单根 `PathFence` 会将其判为越界，在 `read_only` 模式下甚至直接硬拒读源码。必须通过多根白名单合法纳管。 |
+| `$TASKFLOW_DATA_DIR` | 独立 Git 仓托管业务源码、脚本与构建产物 | 位于 `cwd` **之外**；已通过 `W1` 多根白名单（`WORKORCH_ALLOWED_ROOTS` / `_meta.additionalRoots`）合法纳管。 |
 | `$TASKFLOW_TMP_DIR` | 临时附件（`chat-attachments/`）、过程缓存与 `runtime/` 只读凭据目录 | 位于 `cwd` **之外**；`chat-attachments/` 需可读取，而 `runtime*` 子目录必须严格列入敏感路径黑名单；WorkOrch 会话文件也应落盘在 `$TASKFLOW_TMP_DIR/workorch-sessions`。 |
 
-> **关键安全前提**：TaskFlow 在 `spawn_read_only` 只读评审模式下会宣告 `clientCapabilities: { fs: { readTextFile: true, writeTextFile: false }, terminal: false }` 并在回调层拦截写与终端请求；**但 WorkOrch 在 `delegate == nil` 或返回 `ErrDelegateUnavailable` 时会静默回退到本地 `os.WriteFile` / `runProcessGroup` 执行！** 因此 WorkOrch 侧必须同步收口 `ModeReadOnly` 硬锁与多根/黑名单 `PathFence`。
+> **关键安全前提**：TaskFlow 在 `spawn_read_only` 只读评审模式下会宣告 `clientCapabilities: { fs: { readTextFile: true, writeTextFile: false }, terminal: false }` 并在回调层拦截写与终端请求；WorkOrch 侧已通过 `W1`/`W2` 落地 `ModeReadOnly` 硬锁与多根/黑名单 `PathFence`，确保 `read_only` 会话绝不回退到本地 `os.WriteFile` / `runProcessGroup` 执行。
 
 ---
 
@@ -78,7 +79,9 @@ TaskFlow 侧将共享 `Endpoint` 资源映射为以下标准环境变量传入 `
 | `WORKORCH_API_KEY` | 托管解密令牌（仅注入 `workorch --acp` 进程；TaskFlow `terminal/create` 会剥离该变量并经 `SecretRedactor` 脱敏，WorkOrch 自身日志与错误诊断亦不得回显明文） |
 | `WORKORCH_MODEL` | 当前默认模型 ID |
 | `WORKORCH_MODELS` | 逗号分隔的候选模型 ID 列表（如 `"gpt-4.1,o3,claude-sonnet-4"`），供 `configOptions[model].options` 透出 |
-| `WORKORCH_REASONING_EFFORT` | `low` / `medium` / `high`（可选） |
+| `WORKORCH_REASONING_EFFORT` | `none` / `low` / `medium` / `high` / `max`（可选，`v0.2.0` 起支持 `none`/`max`） |
+
+> 补充：自 `v0.3.0` 起，宿主亦可通过 `WORKORCH_PROVIDERS_JSON` 或 ACP `initialize` / `session/{new,load,resume}` 的 `_meta.provider` / `_meta.providers` 注入多 Provider 运行期配置（仅内存生效，不落盘覆盖 `config.toml`）。
 
 ### 2.6 会话隔离与 Git 生命周期契约
 
@@ -89,9 +92,9 @@ TaskFlow 侧将共享 `Endpoint` 资源映射为以下标准环境变量传入 `
 
 ---
 
-## 3. WorkOrch 侧调整与完善清单（W1–W6）
+## 3. WorkOrch 侧调整与完善清单（W1–W6，已于 v0.2.0 全部落地）
 
-### W1 [P0] 多根 `PathFence` 与敏感路径黑名单
+### W1 [P0] 多根 `PathFence` 与敏感路径黑名单（已完成，v0.2.0）
 
 - **涉及文件**：
   - `internal/permission/pathfence.go`
@@ -108,7 +111,7 @@ TaskFlow 侧将共享 `Endpoint` 资源映射为以下标准环境变量传入 `
   - `TestPathFenceMultiRootAndDeniedSymlinkEscape`（覆盖主根、附加根 `DATA_DIR`、`TMP_DIR`、跨根相对路径、指向 `runtime/ssh/id_ed25519` 的软链拦截）；
   - `TestGlobGrepSkipDeniedRuntimeDirs`。
 
-### W2 [P0] `ModeReadOnly` 硬锁、环境变量补齐与 `GitTool` 受控目录
+### W2 [P0] `ModeReadOnly` 硬锁、环境变量补齐与 `GitTool` 受控目录（已完成，v0.2.0）
 
 - **涉及文件**：
   - `internal/config/config.go`
@@ -123,7 +126,7 @@ TaskFlow 侧将共享 `Endpoint` 资源映射为以下标准环境变量传入 `
   - `TestACPReadOnlyBlocksLocalWriteAndShellFallback`（模拟 `clientCapabilities.fs.writeTextFile=false, terminal=false`）；
   - `TestGitToolOptionalDirInsideAllowedRootsOnly`。
 
-### W3 [P1] ACP 轮中追加（`_session/steering`）
+### W3 [P1] ACP 轮中追加（`_session/steering`）（已完成，v0.2.0）
 
 - **涉及文件**：
   - `internal/acp/protocol.go`
@@ -135,7 +138,7 @@ TaskFlow 侧将共享 `Endpoint` 资源映射为以下标准环境变量传入 `
 - **验收单测**：
   - `TestACPSessionSteeringInjectsWhileActiveAndRejectsWhenIdle`。
 
-### W4 [P1] 禁用内置 Git Checkpoint 开关
+### W4 [P1] 禁用内置 Git Checkpoint 开关（已完成，v0.2.0）
 
 - **涉及文件**：
   - `internal/config/config.go`
@@ -147,22 +150,24 @@ TaskFlow 侧将共享 `Endpoint` 资源映射为以下标准环境变量传入 `
 - **验收单测**：
   - `TestDisableGitCheckpointLeavesBuiltinGitUntouched`。
 
-### W5 [P1] 候选模型列表透出（`ProviderConfig.Models` / `WORKORCH_MODELS`）
+### W5 [P1] 候选模型列表透出（`ProviderConfig.Models` / `WORKORCH_MODELS`）（已完成，v0.2.0；v0.3.0 升级为结构化 `ModelConfig`）
 
 - **涉及文件**：
-  - `internal/config/config.go`
+  - `internal/config/config.go`、`internal/config/providers.go`
   - `internal/acp/server.go`
 - **改动要点**：
-  1. `ProviderConfig` 新增 `Models []string \`toml:"models" json:"models,omitempty"\``，并解析 `WORKORCH_MODELS`（逗号分隔去重去空）。
-  2. `sessionConfigOptions` 组装 `model` 下拉选项时按 `curModel -> defaultModel -> cfg.Provider.Models` 保序去重输出，使 TaskFlow 下拉框零改造呈现完整模型列表。
+  1. `v0.2.0` 落地 `ProviderConfig.Models` 与 `WORKORCH_MODELS`（逗号分隔去重去空）解析；`v0.3.0` 升级为结构化 `Models []ModelConfig \`toml:"models,omitempty" json:"models,omitempty"\``（支持 `id`、`contextWindow`、`maxTokens`、`reasoningEffort`，`WORKORCH_MODELS` 经 `mergeModelIDs` 合并，`ProviderConfig.ModelIDs()` 提供保序去重 ID 视图）。
+  2. `sessionConfigOptions` 组装 `model` 下拉选项时按 `curModel -> defaultModel -> pc.ModelIDs()` 保序去重输出，并附带基于 `ModelConfig` 的参数描述，使 TaskFlow 下拉框零改造呈现完整模型列表。
 - **验收单测**：
   - `TestACPSessionConfigOptionsIncludesConfiguredModels`。
 
-### W6 [P2] 可选多模态图片输入（`type: "image"`）
+### W6 [P2] 多模态图片输入（`type: "image"`）（已完成，v0.2.0）
 
 - **涉及文件**：
-  - `internal/acp/protocol.go`、`internal/acp/server.go`、`internal/llm/*`
-- **改动要点**：若后续需让 WorkOrch 原生看图（如前端截图核对草案），为 `PromptContentBlock` 增加 `Data` / `MIMEType` 支持并置 `PromptCapabilities.Image = true`。**未实现前保持 `false`**（TaskFlow 已自动降级为 `[Attached Image] <path>` 文本说明，不会出错）。
+  - `internal/acp/protocol.go`、`internal/acp/server.go`、`internal/agent/engine.go`、`internal/llm/*`
+- **改动要点**：已于 `v0.2.0` 完成落地——`PromptContentBlock` 支持 `Data` / `MIMEType` / `Detail`（`type: "image"`），`handleInitialize` 已置 `PromptCapabilities.Image = true`，`handleSessionPrompt` 经 `extractPromptBlocks` 调用 `Engine.RunTurnBlocks`，并在 OpenAI Chat、OpenAI Responses、Anthropic、Gemini 流式 Provider 中支持多模态图片输入。
+- **验收单测**：
+  - `TestACPMultimodalImagePromptAndEffortOptions`（`internal/acp/acp_test.go`）。
 
 ---
 
@@ -170,11 +175,11 @@ TaskFlow 侧将共享 `Endpoint` 资源映射为以下标准环境变量传入 `
 
 ### 4.1 WorkOrch 侧批次与 TaskFlow 对应项
 
-| 批次 | WorkOrch 侧范围 | TaskFlow 对应项 | 里程碑产出 |
-| --- | --- | --- | --- |
-| **Batch 1（MVP + 安全红线）** | **W1**（多根 `PathFence` + `DENIED_PATHS`）、**W2**（`read_only` 硬锁 + `WORKORCH_MODE`/`MAX_LOOPS` + `GitTool.dir`）、**W4**（`DISABLE_GIT_CHECKPOINT`） | `T1`、`T3`、`T4` | 安全可信的 `workorch --acp` 接入：只读评审不越权、支持多根源码检索、不碰 `.taskflow/runtime` 与 BuiltinGit |
-| **Batch 2（深度融合）** | **W3**（`_session/steering`）、**W5**（`WORKORCH_MODELS`） | `T2`、`T5`、`T6`、`T8` | 完整支持轮中热追加与模型候选列表透出 |
-| **Batch 3（体验增强）** | **W6**（按需 `type: "image"`） | `T7` | 原生多模态图片输入 |
+| 批次 | WorkOrch 侧范围 | TaskFlow 对应项 | 里程碑产出 | 状态 |
+| --- | --- | --- | --- | --- |
+| **Batch 1（MVP + 安全红线）** | **W1**（多根 `PathFence` + `DENIED_PATHS`）、**W2**（`read_only` 硬锁 + `WORKORCH_MODE`/`MAX_LOOPS` + `GitTool.dir`）、**W4**（`DISABLE_GIT_CHECKPOINT`） | `T1`、`T3`、`T4` | 安全可信的 `workorch --acp` 接入：只读评审不越权、支持多根源码检索、不碰 `.taskflow/runtime` 与 BuiltinGit | 已完成（v0.2.0） |
+| **Batch 2（深度融合）** | **W3**（`_session/steering`）、**W5**（`WORKORCH_MODELS`） | `T2`、`T5`、`T6`、`T8` | 完整支持轮中热追加与模型候选列表透出 | 已完成（v0.2.0；W5 于 v0.3.0 升级为 `ModelConfig`） |
+| **Batch 3（体验增强）** | **W6**（`type: "image"`） | `T7` | 原生多模态图片输入 | 已完成（v0.2.0） |
 
 ### 4.2 交付门禁与真实双二进制联调验收
 
