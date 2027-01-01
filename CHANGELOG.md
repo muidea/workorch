@@ -2,6 +2,17 @@
 
 All notable changes to WorkOrch are documented in this file.
 
+## [v0.5.1] - 2027-01-01
+
+### Added
+- Extracted shared cross-platform proxy package `internal/netproxy` (`DefaultTransport`, `NewHTTPClient`, `ProxyFunc`, redacted `Describe`) and wired it across all 4 LLM providers (`openai_chat`, `openai_responses`, `anthropic`, `gemini`), HTTP/SSE MCP client (`internal/mcpclient`), and `workorch upgrade`: loopback short-circuit, dynamic `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` (`socks://` -> `socks5://`), Windows WinHTTP PAC/WPAD/static + registry fallback (with bounded TTL `pacCache`), and Linux GNOME/KDE & macOS `scutil` manual/PAC (`libproxy` `proxy` helper).
+- Added redacted `proxy:` status diagnostics to `workorch doctor` (including actionable warnings when OS PAC is configured without `libproxy-tools`).
+
+### Fixed
+- Fixed Windows PAC/WPAD proxy routing for LLM and MCP HTTP requests so proxy-only hosts no longer fail on local DNS lookup, and aligned Linux GNOME (`mode == 'manual'` without gating on deprecated `http.enabled`, honoring `ignore-hosts`) and KDE proxy detection.
+- Prevented cancelled or timed-out request contexts from poisoning the 10s OS proxy cache on Unix/Windows or falling back to KDE after a cancelled GNOME probe.
+- Hardened PAC security: stripped `User`, `RawQuery`, and `Fragment` (`sanitizeURLForPAC`) before calling `libproxy` or WinHTTP PAC, redacted malformed credentialed PAC/proxy URLs and parse errors across `Describe` and `ProxyFunc`, stopped invalid `libproxy` output from entering `pacCache`, and eliminated `seenURI`/`sawTarget` data races in proxy end-to-end tests.
+
 ## [v0.5.0] - 2026-12-31
 
 ### Added
