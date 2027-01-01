@@ -2,6 +2,11 @@
 
 All notable changes to WorkOrch are documented in this file.
 
+## [v0.5.3] - 2027-01-01
+
+### Fixed
+- Preserved vendor API key auto-detection (`DEEPSEEK_API_KEY` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` / `OPENAI_API_KEY`) and `ReadinessNoConfig` reporting when `~/.workorch/config.toml` exists with only global settings (such as `permissionMode` persisted via `/perm`) and no `[providers]` or `defaultProvider` section (`internal/config/config.go`, `internal/config/providers.go`), without letting vendor keys hijack an explicit `WORKORCH_PROVIDER` or `defaultProvider`.
+
 ## [v0.5.2] - 2027-01-01
 
 ### Added

@@ -1,10 +1,10 @@
 # WorkOrch ReAct 架构极简化重构设计说明书（纯 Go CLI/TUI + ACP v1 单二进制形态）
 
-* **Status**: `implemented`（`R0`–`R2` 已于 `v0.1.0` 全部完成，并持续演进至 `v0.5.2`；纯 Go 单二进制 ReAct + CLI/TUI + ACP v1 架构已全面落地）
+* **Status**: `implemented`（`R0`–`R2` 已于 `v0.1.0` 全部完成，并持续演进至 `v0.5.3`；纯 Go 单二进制 ReAct + CLI/TUI + ACP v1 架构已全面落地）
 * **Type**: `architecture-pivot-and-simplification-design`
-* **Document Version**: `v1.4`（校准 `R0`–`R2` 完成状态、当前基线代码规模与 `v0.2.0`–`v0.5.2` 新增 CLI/TUI/ACP 契约）
+* **Document Version**: `v1.4`（校准 `R0`–`R2` 完成状态、当前基线代码规模与 `v0.2.0`–`v0.5.3` 新增 CLI/TUI/ACP 契约）
 * **Last Verified**: `2027-01-01`
-* **目标仓库**: `github.com/muidea/workorch`（当前核对基线 `v0.5.2`：`71` 个生产 Go 文件 / `22,659` 行生产代码，已达成 `<= 30,000` 行目标；重构前历史基线为 `HEAD = 7717421` 的 `1,816` 个生产 Go 文件 / `430,104` 行生产代码、`16` 单元、`249` 生产 EventHub Topics，已归档至分支 `archive/pre-react-20261224`）
+* **目标仓库**: `github.com/muidea/workorch`（当前核对基线 `v0.5.3`：`71` 个生产 Go 文件 / `22,659` 行生产代码，已达成 `<= 30,000` 行目标；重构前历史基线为 `HEAD = 7717421` 的 `1,816` 个生产 Go 文件 / `430,104` 行生产代码、`16` 单元、`249` 生产 EventHub Topics，已归档至分支 `archive/pre-react-20261224`）
 * **技术栈锁定**: 纯 Go（`Go 1.26.x`，零 CGo、零 Node/前端构建链；TUI 采用 Charm 生态 `bubbletea` / `lipgloss` / `glamour`）
 * **参考汲取**: `github.com/muidea/magicCodeAgent`（吸纳轻量工具注册、`update_todo_list`、软暂停、`Setpgid + LogBuffer` 与 `/trace` 统计思路，摒弃 XML 协议、EventHub 回调循环、Web UI 与 CGo DuckDB）
 * **产品定位**: 轻量、通用、纯 Go 单二进制本地 ReAct 编程与工程交付智能体，提供 **交互式 CLI/TUI + 无头 `-p` + 标准 ACP v1（`--acp`）** 三种运行入口
@@ -245,5 +245,5 @@ type RunTurnResult struct {
 | 阶段 | 核心交付范围 | 退出验收标准 | 完成状态 |
 | :--- | :--- | :--- | :--- |
 | **R0：新核骨架与底座抽离** | 新建 `internal/{agent,llm,tools,permission,session,config,mcpclient}`；按第 2.2 节清单从旧 `blocks/*` 抽离纯执行逻辑；落地第 4 节全部核心接口、`ToolRegistry`、`Setpgid + LogBuffer`、Session JSONL 与 Git Checkpoint | 新包独立编译通过且 `go test -race ./internal/{agent,llm,tools,permission,session,config,mcpclient}/...` 全绿，与旧 `internal/modules/` 零互相引用 | 已完成（`v0.1.0`） |
-| **R1：CLI/TUI + ACP v1 完整闭环** | 落地 `cmd/workorch`、`internal/tui` 与 `internal/acp`（`--acp`），打通同步 ReAct Loop、`Plan/Build`、TUI 与 ACP 双向审批、10 原子工具 + 会话级 MCP Client、`/compact`、`/undo`、`/trace`、鼠标划选复制、`Ctrl+Y`/`Ctrl+V` 与右键粘贴、`--resume`、`-p` | CLI/TUI 可在本地真实仓库自举完成多文件开发、单测修复与回滚；`workorch --acp` 通过端到端 stdio JSON-RPC 回归测试套件（覆盖 `initialize` → `session/new` → `session/prompt` → `session/update` → `request_permission` → `session/cancel` → `session/load`） | 已完成（`v0.1.0`；`v0.2.0`–`v0.5.2` 持续演进 TaskFlow ACP 增强、多 Provider、自升级、`setup` 向导、`skill-hub` 集成与跨平台系统代理/PAC 支持） |
-| **R2：整块下线旧编排、Web UI 与文档封板** | 整块删除旧 `internal/modules/`、Web Console 前端源码与构建脚本、4 个 `workorch*contract` 包、249 Topic 契约、`scripts/generate-runtime-value-ops.go` 与旧边界守卫脚本；重写精简版 `AGENTS.md` / `README.md` / `CI` | 纯 Go 单二进制零前端/零 CGo 构建，全仓 `go test -race ./...` 全绿，生产代码量收敛至 `<= 30,000` 行，CI 全流程耗时压降至 `< 3` 分钟 | 已完成（`v0.1.0`，旧源码归档于 `archive/pre-react-20261224`；截至 `v0.5.2` 生产 Go 代码为 `22,659` 行 / `71` 个文件，满足 `<= 30,000` 行红线） |
+| **R1：CLI/TUI + ACP v1 完整闭环** | 落地 `cmd/workorch`、`internal/tui` 与 `internal/acp`（`--acp`），打通同步 ReAct Loop、`Plan/Build`、TUI 与 ACP 双向审批、10 原子工具 + 会话级 MCP Client、`/compact`、`/undo`、`/trace`、鼠标划选复制、`Ctrl+Y`/`Ctrl+V` 与右键粘贴、`--resume`、`-p` | CLI/TUI 可在本地真实仓库自举完成多文件开发、单测修复与回滚；`workorch --acp` 通过端到端 stdio JSON-RPC 回归测试套件（覆盖 `initialize` → `session/new` → `session/prompt` → `session/update` → `request_permission` → `session/cancel` → `session/load`） | 已完成（`v0.1.0`；`v0.2.0`–`v0.5.3` 持续演进 TaskFlow ACP 增强、多 Provider、自升级、`setup` 向导、`skill-hub` 集成与跨平台系统代理/PAC 支持） |
+| **R2：整块下线旧编排、Web UI 与文档封板** | 整块删除旧 `internal/modules/`、Web Console 前端源码与构建脚本、4 个 `workorch*contract` 包、249 Topic 契约、`scripts/generate-runtime-value-ops.go` 与旧边界守卫脚本；重写精简版 `AGENTS.md` / `README.md` / `CI` | 纯 Go 单二进制零前端/零 CGo 构建，全仓 `go test -race ./...` 全绿，生产代码量收敛至 `<= 30,000` 行，CI 全流程耗时压降至 `< 3` 分钟 | 已完成（`v0.1.0`，旧源码归档于 `archive/pre-react-20261224`；截至 `v0.5.3` 生产 Go 代码为 `22,659` 行 / `71` 个文件，满足 `<= 30,000` 行红线） |
