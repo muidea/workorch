@@ -18,8 +18,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/muidea/workorch/internal/netproxy"
 )
 
 const (
@@ -150,7 +153,7 @@ func runUpgrade(ctx context.Context, cfg upgradeConfig) error {
 		cfg.Out = os.Stdout
 	}
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = newUpgradeHTTPClient(ctx)
+		cfg.HTTPClient = netproxy.NewHTTPClient(2 * time.Minute)
 	}
 
 	ext, binName, err := platformArchiveSpec(cfg.GOOS, cfg.GOARCH)

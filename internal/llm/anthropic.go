@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/muidea/workorch/internal/netproxy"
 )
 
 // AnthropicProvider implements streaming over Anthropic Messages API (/v1/messages).
@@ -50,7 +52,7 @@ func NewAnthropicProvider(name, baseURL, apiKey, model string, contextWindow, ma
 		contextWindow: contextWindow,
 		maxTokens:     maxTokens,
 		idleTimeout:   timeout,
-		client:        &http.Client{},
+		client:        netproxy.NewHTTPClient(0),
 	}
 }
 

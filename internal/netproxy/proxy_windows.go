@@ -1,12 +1,14 @@
 //go:build windows
 
-package main
+package netproxy
 
 import (
 	"context"
-	"net/http"
 	"net/url"
+	"strconv"
+	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/net/http/httpproxy"
@@ -32,6 +34,10 @@ var (
 	procWinHTTPCloseHandle                 = winhttpDLL.NewProc("WinHttpCloseHandle")
 	kernel32DLL                            = syscall.NewLazyDLL("kernel32.dll")
 	procGlobalFree                         = kernel32DLL.NewProc("GlobalFree")
+
+	winRegCacheMu        sync.Mutex
+	winRegCacheCfg       *httpproxy.Config
+	winRegCacheExpiresAt time.Time
 )
 
 type winHTTPCurrentUserIEProxyConfig struct {
@@ -75,21 +81,41 @@ func utf16PtrToString(p *uint16) string {
 	return syscall.UTF16ToString(slice[:n])
 }
 
-func detectWindowsProxyFunc(ctx context.Context, envNo string) func(*http.Request) (*url.URL, error) {
-	fallbackReg := func() func(*http.Request) (*url.URL, error) {
-		regCfg := detectWindowsProxy(ctx)
-		if regCfg == nil {
-			return nil
-		}
-		regCfg.NoProxy = mergeNoProxy(regCfg.NoProxy, envNo)
-		proxyFn := regCfg.ProxyFunc()
-		return func(req *http.Request) (*url.URL, error) {
-			if req == nil || req.URL == nil {
-				return nil, nil
-			}
-			return proxyFn(req.URL)
-		}
+func getCachedWindowsRegProxy(ctx context.Context) *httpproxy.Config {
+	winRegCacheMu.Lock()
+	if time.Now().Before(winRegCacheExpiresAt) {
+		cfg := winRegCacheCfg
+		winRegCacheMu.Unlock()
+		return cfg
 	}
+	winRegCacheMu.Unlock()
+
+	probeCtx, cancel := context.WithTimeout(ctx, proxyProbeTimeout)
+	cfg := detectWindowsProxy(probeCtx)
+	cancel()
+
+	winRegCacheMu.Lock()
+	winRegCacheCfg = cfg
+	winRegCacheExpiresAt = time.Now().Add(osProxyCacheTTL)
+	winRegCacheMu.Unlock()
+	return cfg
+}
+
+func detectWindowsProxyForRequest(ctx context.Context, target *url.URL, envNo string) (*url.URL, string, error) {
+	if target == nil {
+		return nil, "direct", nil
+	}
+	fallbackReg := func() (*url.URL, string, error) {
+		regCfg := getCachedWindowsRegProxy(ctx)
+		if regCfg == nil {
+			return nil, "direct", nil
+		}
+		copied := *regCfg
+		copied.NoProxy = mergeNoProxy(copied.NoProxy, envNo)
+		u, err := copied.ProxyFunc()(target)
+		return u, "windows-registry", err
+	}
+
 	if procWinHTTPGetIEProxyConfigCurrentUser.Find() != nil {
 		return fallbackReg()
 	}
@@ -116,46 +142,39 @@ func detectWindowsProxyFunc(ctx context.Context, envNo string) func(*http.Reques
 	}
 
 	if autoConfigURL != "" || autoDetect {
-		var staticFn func(*url.URL) (*url.URL, error)
+		cacheKey := pacTargetKey(target) + "|" + autoConfigURL + "|" + strconv.FormatBool(autoDetect)
+		ent, hit := pacCache.get(cacheKey)
+		if !hit {
+			at, p, b, ok := resolveWinHTTPPAC(target.String(), autoConfigURL, autoDetect)
+			ent = pacCacheEntry{
+				accessType: at,
+				proxyStr:   p,
+				bypassStr:  b,
+				ok:         ok,
+			}
+			pacCache.set(cacheKey, ent)
+		}
+		if ent.ok {
+			switch ent.accessType {
+			case winHTTPAccessTypeNoProxy:
+				return nil, "windows-pac", nil
+			case winHTTPAccessTypeNamedProxy:
+				u, err := selectWindowsProxyForURL(target, ent.proxyStr, ent.bypassStr, envNo)
+				return u, "windows-pac", err
+			}
+		}
 		if staticCfg != nil {
-			staticFn = staticCfg.ProxyFunc()
+			u, err := staticCfg.ProxyFunc()(target)
+			return u, "windows-static", err
 		}
-		return func(req *http.Request) (*url.URL, error) {
-			if req == nil || req.URL == nil {
-				return nil, nil
-			}
-			if isLoopbackURL(req.URL) {
-				return nil, nil
-			}
-			if envNo != "" && isBypassedByNoProxy(req.URL, envNo) {
-				return nil, nil
-			}
-			accessType, proxyStr, bypassStr, ok := resolveWinHTTPPAC(req.URL.String(), autoConfigURL, autoDetect)
-			if ok {
-				switch accessType {
-				case winHTTPAccessTypeNoProxy:
-					return nil, nil
-				case winHTTPAccessTypeNamedProxy:
-					return selectWindowsProxyForURL(req.URL, proxyStr, bypassStr, envNo)
-				}
-			}
-			if staticFn != nil {
-				return staticFn(req.URL)
-			}
-			return nil, nil
-		}
+		return nil, "direct", nil
 	}
 
 	if staticCfg != nil {
-		proxyFn := staticCfg.ProxyFunc()
-		return func(req *http.Request) (*url.URL, error) {
-			if req == nil || req.URL == nil {
-				return nil, nil
-			}
-			return proxyFn(req.URL)
-		}
+		u, err := staticCfg.ProxyFunc()(target)
+		return u, "windows-static", err
 	}
-	return nil
+	return nil, "direct", nil
 }
 
 func resolveWinHTTPPAC(targetURL, autoConfigURL string, autoDetect bool) (accessType uint32, proxyStr, bypassStr string, ok bool) {
@@ -178,8 +197,13 @@ func resolveWinHTTPPAC(targetURL, autoConfigURL string, autoDetect bool) (access
 	}
 	defer procWinHTTPCloseHandle.Call(session)
 	if procWinHTTPSetTimeouts.Find() == nil {
-		// Cap resolve/connect/send/receive timeouts to 2s so dead WPAD never stalls upgrade.
-		_, _, _ = procWinHTTPSetTimeouts.Call(session, 2000, 2000, 2000, 2000)
+		if autoConfigURL != "" {
+			// Allow slightly longer resolve/receive timeouts for explicit PAC scripts that call dnsResolve.
+			_, _, _ = procWinHTTPSetTimeouts.Call(session, 5000, 3000, 3000, 5000)
+		} else {
+			// Keep WPAD-only probing capped at 2s so dead auto-discovery never stalls requests.
+			_, _, _ = procWinHTTPSetTimeouts.Call(session, 2000, 2000, 2000, 2000)
+		}
 	}
 
 	targetPtr, err := syscall.UTF16PtrFromString(targetURL)

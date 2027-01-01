@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/muidea/workorch/internal/netproxy"
 )
 
 const (
@@ -82,7 +84,7 @@ func NewOpenAIChatProvider(name, baseURL, apiKey, model string, contextWindow, m
 		contextWindow: contextWindow,
 		maxTokens:     maxTokens,
 		idleTimeout:   timeout,
-		client:        &http.Client{},
+		client:        netproxy.NewHTTPClient(0),
 	}
 }
 

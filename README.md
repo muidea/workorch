@@ -12,7 +12,8 @@ WorkOrch 是一个轻量、通用、纯 Go 单二进制（零 CGo、零前端构
 cmd/workorch/          # 单二进制入口（默认 TUI / -p 无头 / --acp / setup / doctor / skills / sessions / upgrade）
 internal/
 ├── agent/             # 同步 ReAct Loop、Plan/Build、并发只读工具、上下文压缩、Subagent、多模态 RunTurnBlocks 与拒答转发
-├── llm/               # OpenAI Chat/Responses、Anthropic、Gemini 流式 Provider + DeepSeek 扩展与多模态视觉 + 退避重试
+├── llm/               # OpenAI Chat/Responses、Anthropic、Gemini 流式 Provider + DeepSeek 扩展与多模态视觉 + 退避重试（共用 netproxy）
+├── netproxy/          # 跨平台动态代理（env/ALL_PROXY/socks://、Windows WinHTTP PAC/WPAD、Linux GNOME/KDE 与 macOS scutil 手动与 PAC）
 ├── tools/             # ToolRegistry + 10 个内置原子工具 + 动态 MCP 工具桥接
 ├── permission/        # read_only / ask / full_auto + 多根 symlink 安全 PathFence（含 readOnlyRoots）与敏感路径黑名单
 ├── session/           # 惰性创建 Append-Only JSONL (~/.workorch/sessions/<ws_hash>/<id>.jsonl) + 可禁用 Git Checkpoint (/undo)
@@ -75,7 +76,7 @@ workorch upgrade --version v0.2.0
 workorch upgrade --from-dir ./dist
 ```
 
-> 安装脚本与 `workorch upgrade` 均自动遵循 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 代理环境变量；如遇 GitHub API 限流，可设置 `GITHUB_TOKEN`。
+> 全链路代理说明：LLM Provider（含 `/setup` 探活）、远程 HTTP/SSE MCP 与 `workorch upgrade` 共用 `internal/netproxy`，优先遵循 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`（自动将 `socks://` 归一为 `socks5://` 并跳过 `localhost`/`127.0.0.1`/`::1`），未设置环境变量时自动探测系统代理（Windows WinHTTP 手动/PAC/WPAD 及注册表回退、Linux GNOME/KDE 手动与 `libproxy` PAC、macOS `scutil`）；`workorch doctor` 会脱敏展示当前生效的代理与来源。`web_fetch` 工具保持独立 SSRF 防护直连。如遇 GitHub API 限流，可设置 `GITHUB_TOKEN`。
 
 ### 从源码构建与检查
 

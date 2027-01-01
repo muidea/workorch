@@ -847,3 +847,40 @@ func TestCustomAliasWithDeepSeekTypeUsesDeepSeekProtocol(t *testing.T) {
 		t.Fatalf("unexpected beta endpoint: %q", got)
 	}
 }
+
+func TestOpenAIResponsesRoutesThroughProxyWithoutLocalDNS(t *testing.T) {
+	var seenURI string
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenURI = r.RequestURI
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"proxied-ok\"}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+	}))
+	defer proxySrv.Close()
+
+	for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("HTTP_PROXY", proxySrv.URL)
+
+	p := NewOpenAIResponsesProvider("openai-responses", "http://api.test.abc/v1", "k", "mock", 128000, 1024, 5*time.Second)
+	msg, _, err := p.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "hi")}}, nil)
+	if err != nil {
+		t.Fatalf("expected HTTP_PROXY routing without local DNS lookup, got %v", err)
+	}
+	if !strings.Contains(seenURI, "http://api.test.abc/v1/responses") || msg.PlainText() != "proxied-ok" {
+		t.Fatalf("unexpected proxy result: uri=%q msg=%q", seenURI, msg.PlainText())
+	}
+
+	// Verify ALL_PROXY fallback also routes the request without local DNS resolution.
+	seenURI = ""
+	t.Setenv("HTTP_PROXY", "")
+	t.Setenv("ALL_PROXY", proxySrv.URL)
+	msg2, _, err := p.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "hi again")}}, nil)
+	if err != nil {
+		t.Fatalf("expected ALL_PROXY routing without local DNS lookup, got %v", err)
+	}
+	if !strings.Contains(seenURI, "http://api.test.abc/v1/responses") || msg2.PlainText() != "proxied-ok" {
+		t.Fatalf("unexpected ALL_PROXY result: uri=%q msg=%q", seenURI, msg2.PlainText())
+	}
+}

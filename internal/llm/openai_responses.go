@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/muidea/workorch/internal/netproxy"
 )
 
 // OpenAIResponsesProvider implements streaming over /v1/responses.
@@ -49,7 +51,7 @@ func NewOpenAIResponsesProvider(name, baseURL, apiKey, model string, contextWind
 		contextWindow: contextWindow,
 		maxTokens:     maxTokens,
 		idleTimeout:   timeout,
-		client:        &http.Client{},
+		client:        netproxy.NewHTTPClient(0),
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/muidea/workorch/internal/config"
+	"github.com/muidea/workorch/internal/netproxy"
 	"github.com/muidea/workorch/internal/session"
 )
 
@@ -92,6 +93,14 @@ func newDoctorCmd(f *cliFlags) *cobra.Command {
 				}
 				fmt.Fprintf(out, "[OK]   providers: %s\n", strings.Join(summary, ", "))
 			}
+			pCtx, pCancel := context.WithTimeout(cmd.Context(), 3*time.Second)
+			proxyDesc, proxyWarn := netproxy.Describe(pCtx, cfg.Provider.BaseURL)
+			pCancel()
+			proxyTag := "[OK]  "
+			if proxyWarn {
+				proxyTag = "[WARN]"
+			}
+			fmt.Fprintf(out, "%s proxy: %s\n", proxyTag, proxyDesc)
 
 			// 3. Workspace & git.
 			gitInfo := "not a git repository"

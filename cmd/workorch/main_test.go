@@ -142,6 +142,11 @@ func TestDoctorCommandRedactsAPIKeyAndChecksEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("HTTPS_PROXY", "http://alice:proxysecret-999@proxy.corp:8080")
+
 	root := newRootCmd()
 	var out bytes.Buffer
 	root.SetOut(&out)
@@ -151,10 +156,10 @@ func TestDoctorCommandRedactsAPIKeyAndChecksEnv(t *testing.T) {
 		t.Fatalf("doctor command failed: %v\noutput:\n%s", err, out.String())
 	}
 	txt := out.String()
-	if strings.Contains(txt, secret) {
-		t.Fatalf("doctor output MUST redact API key, got:\n%s", txt)
+	if strings.Contains(txt, secret) || strings.Contains(txt, "proxysecret-999") {
+		t.Fatalf("doctor output MUST redact API key and proxy password, got:\n%s", txt)
 	}
-	for _, want := range []string{"config:", "provider:", "providers:", "apiKey=sk-...-999", "workspace:", "rules:", "skills:", "sessions:", "mcp:", "clipboard:"} {
+	for _, want := range []string{"config:", "provider:", "providers:", "apiKey=sk-...-999", "proxy:", "proxy.corp:8080", "workspace:", "rules:", "skills:", "sessions:", "mcp:", "clipboard:"} {
 		if !strings.Contains(txt, want) {
 			t.Fatalf("expected doctor output to contain %q, got:\n%s", want, txt)
 		}

@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/muidea/workorch/internal/netproxy"
 )
 
 // GeminiProvider implements streaming over Gemini streamGenerateContent?alt=sse.
@@ -49,7 +51,7 @@ func NewGeminiProvider(name, baseURL, apiKey, model string, contextWindow, maxTo
 		contextWindow: contextWindow,
 		maxTokens:     maxTokens,
 		idleTimeout:   timeout,
-		client:        &http.Client{},
+		client:        netproxy.NewHTTPClient(0),
 	}
 }
 

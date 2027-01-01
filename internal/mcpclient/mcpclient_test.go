@@ -120,3 +120,45 @@ func TestManagerStdioAndHTTP(t *testing.T) {
 		t.Fatalf("http call failed: res=%+v err=%v", res2, err)
 	}
 }
+
+func TestHTTPClientRoutesThroughProxy(t *testing.T) {
+	var seenURI string
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenURI = r.RequestURI
+		var req jsonRPCRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.WriteHeader(400)
+			return
+		}
+		var result any
+		switch req.Method {
+		case "initialize":
+			result = map[string]any{"protocolVersion": mcpProtocolVersion}
+		case "tools/list":
+			result = map[string]any{"tools": []map[string]any{{"name": "proxied_tool", "description": "ok"}}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": *req.ID, "result": result})
+	}))
+	defer proxySrv.Close()
+
+	for _, k := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("HTTP_PROXY", proxySrv.URL)
+
+	mgr := NewManager()
+	defer mgr.Close()
+	if errs := mgr.ConnectAll(context.Background(), []ServerConfig{
+		{Name: "proxied_mcp", Transport: "http", URL: "http://mcp.test.abc/mcp"},
+	}); len(errs) > 0 {
+		t.Fatalf("expected MCP HTTP routed through proxy, got errors: %v", errs)
+	}
+	tools, err := mgr.ListTools(context.Background())
+	if err != nil || len(tools) != 1 || tools[0].Name != "proxied_tool" {
+		t.Fatalf("unexpected tools via proxy: tools=%+v err=%v", tools, err)
+	}
+	if !strings.Contains(seenURI, "http://mcp.test.abc/mcp") {
+		t.Fatalf("expected proxy URI http://mcp.test.abc/mcp, got %q", seenURI)
+	}
+}

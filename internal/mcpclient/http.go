@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/muidea/workorch/internal/netproxy"
 )
 
 type httpClient struct {
@@ -32,7 +34,7 @@ func dialHTTP(ctx context.Context, cfg ServerConfig) (*httpClient, error) {
 		name:    cfg.Name,
 		url:     strings.TrimSpace(cfg.URL),
 		headers: cfg.Headers,
-		client:  &http.Client{Timeout: 60 * time.Second},
+		client:  netproxy.NewHTTPClient(60 * time.Second),
 	}
 	initParams := map[string]any{
 		"protocolVersion": mcpProtocolVersion,
