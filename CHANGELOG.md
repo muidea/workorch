@@ -2,6 +2,16 @@
 
 All notable changes to WorkOrch are documented in this file.
 
+## [v0.5.2] - 2027-01-01
+
+### Added
+- Layered `Esc` cancellation for active TUI execution (`internal/tui/model.go`, `commands.go`, `skills_commands.go`): closes open modals/overlays/completions/visible selections first, cancels running agent turns, local `!<cmd>` shell runs, and async `/compact`, `/undo`, `/mcp reload`, and `/skills` operations while preserving draft input and clearing queued inputs, deduplicates repeated cancel presses with a `"Cancelling…"` status lock, separates approval `n` (single tool deny) from `Esc`/`Ctrl+C` (cancel active turn), and shows neutral cancellation notices.
+- Persisted `/perm <read_only|ask|full_auto>` and `Ctrl+P` permission picker changes atomically (`0600`) to `config.toml` (`permissionMode`, preserving existing providers, `${ENV_VAR}` secret references, and MCP servers), keeping `/perm reset` session-only, surfacing `WORKORCH_PERMISSION_MODE` override hints when applicable, and degrading safely to session-only mode if the config file is unreadable/unwritable.
+
+### Fixed
+- Propagated `context.Canceled` cleanly through `mcpclient.Manager.ConnectAll`/`ListTools`, `wiredRuntime.ReloadMCP`, `session.GitCheckpointManager`, `config.SkillHubClient`, and TUI async slash command closures so cancelling `/mcp reload`, `/undo`, `/compact`, or `/skills` never misreports subprocess exit errors or auto-starts queued turns.
+- Optimized mouse selection & right-click copy UX (`internal/tui/selection.go`, `model.go`, `commands.go`, `provider_commands.go`): right-clicking while a visible transcript selection is active (or mid-drag) copies and clears the selection instead of immediately pasting into the prompt, `Ctrl+Y` prefers visible selections before falling back to visible view, scrolled-out selections clear silently instead of blocking right-click paste/`Ctrl+Y`/`Esc`, and submitting input, starting a turn, or opening any modal/picker (`sessionsLoadedMsg`, `openPermPicker`, `openSetupWizard`, `openSecretPrompt`) clears active selection and drag state.
+
 ## [v0.5.1] - 2027-01-01
 
 ### Added
