@@ -160,6 +160,24 @@ func (m *Model) selectionText() string {
 	return strings.Join(out, "\n")
 }
 
+// selectionVisible reports whether any line of the active selection intersects
+// the currently visible viewport window [YOffset, YOffset+Height).
+func (m *Model) selectionVisible() bool {
+	if !m.sel.active || !m.ready || len(m.plainLines) == 0 {
+		return false
+	}
+	start, end := m.sel.normalized()
+	if start.line >= len(m.plainLines) {
+		return false
+	}
+	if end.line >= len(m.plainLines) {
+		end.line = len(m.plainLines) - 1
+	}
+	top := m.viewport.YOffset
+	bottom := top + max(1, m.viewport.Height) - 1
+	return end.line >= top && start.line <= bottom
+}
+
 // clearSelection drops the active selection and restores the styled transcript.
 func (m *Model) clearSelection() {
 	if !m.sel.active && !m.selDragging {
@@ -201,7 +219,13 @@ func (m *Model) handleMouseSelection(msg tea.MouseMsg) (tea.Cmd, bool) {
 	}
 	// Right-clicking while a selection is active (or mid-drag) copies the
 	// selection and clears the highlight instead of pasting into the prompt.
+	// An off-screen stale selection is silently cleared so normal right-click
+	// paste proceeds.
 	if msg.Button == tea.MouseButtonRight && (m.sel.active || m.selDragging) {
+		if !m.selDragging && !m.selectionVisible() {
+			m.clearSelection()
+			return nil, false
+		}
 		if msg.Action == tea.MouseActionPress {
 			text := m.selectionText()
 			m.clearSelection()

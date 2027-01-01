@@ -2588,3 +2588,110 @@ func TestTUIRightClickWithActiveSelectionCopiesInsteadOfPasting(t *testing.T) {
 	}
 	m.setupWizard = nil
 }
+
+func TestTUIInvisibleSelectionAndSiblingOverlayReset(t *testing.T) {
+	origWrite := writeClipboardText
+	origRead := readClipboardText
+	var copied []string
+	var reads int
+	writeClipboardText = func(text string) (int, error) {
+		copied = append(copied, text)
+		return len(text), nil
+	}
+	readClipboardText = func() (string, error) {
+		reads++
+		return "clipboard body\n", nil
+	}
+	t.Cleanup(func() {
+		writeClipboardText = origWrite
+		readClipboardText = origRead
+	})
+
+	dir := t.TempDir()
+	eng := agent.NewEngine(agent.Options{CWD: dir, Model: "m1", Provider: noopProvider{}})
+	m := NewModel(eng, dir, nil)
+	m.Update(tea.WindowSizeMsg{Width: 90, Height: 20})
+
+	lines := make([]string, 40)
+	for i := range lines {
+		lines[i] = "transcript line " + strconv.Itoa(i)
+	}
+	m.setTranscriptContent(strings.Join(lines, "\n"))
+	m.viewport.SetYOffset(0)
+	m.sel = selection{active: true, anchor: selPoint{line: 0, col: 0}, cursor: selPoint{line: 1, col: 10}}
+	if !m.selectionVisible() {
+		t.Fatal("expected lines 0-1 visible at YOffset=0")
+	}
+
+	// Scroll to bottom so lines 0-1 are completely off-screen.
+	m.viewport.GotoBottom()
+	if m.selectionVisible() {
+		t.Fatalf("expected selection invisible at YOffset=%d height=%d", m.viewport.YOffset, m.viewport.Height)
+	}
+
+	// 1. Right-click with scrolled-out selection clears it and falls through to paste.
+	_, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonRight, X: 2, Y: m.headerRows})
+	if cmd == nil {
+		t.Fatal("expected right-click with off-screen selection to paste")
+	}
+	m.Update(cmd())
+	if m.sel.active || len(copied) != 0 || reads != 1 || m.input.Value() != "clipboard body" {
+		t.Fatalf("unexpected off-screen right-click behavior: active=%v copied=%+v reads=%d input=%q", m.sel.active, copied, reads, m.input.Value())
+	}
+
+	// 2. Ctrl+Y with scrolled-out selection clears it and copies visible view instead of off-screen lines.
+	m.sel = selection{active: true, anchor: selPoint{line: 0, col: 0}, cursor: selPoint{line: 1, col: 10}}
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyCtrlY})
+	if cmd == nil {
+		t.Fatal("expected Ctrl+Y to copy visible view")
+	}
+	msg := cmd().(clipboardCopiedMsg)
+	m.Update(msg)
+	if m.sel.active || msg.label != "view" || len(copied) != 1 || strings.Contains(copied[0], "transcript line 0") {
+		t.Fatalf("expected off-screen Ctrl+Y to copy visible view, active=%v label=%q copied=%+v", m.sel.active, msg.label, copied)
+	}
+
+	// 3. Esc while running with scrolled-out selection clears selection AND cancels active ctx on first press.
+	ctx, cancel := context.WithCancel(context.Background())
+	m.startRunning(cancel, "Thinking…")
+	m.sel = selection{active: true, anchor: selPoint{line: 0, col: 0}, cursor: selPoint{line: 1, col: 10}}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.sel.active || ctx.Err() != context.Canceled {
+		t.Fatalf("expected first Esc with off-screen selection to cancel active ctx, active=%v err=%v", m.sel.active, ctx.Err())
+	}
+	m.stopRunning()
+
+	// 4. submitInput and startTurn clear active selection and drag state.
+	m.sel = selection{active: true, anchor: selPoint{line: 38, col: 0}, cursor: selPoint{line: 39, col: 5}}
+	m.selDragging = true
+	m.input.SetValue("/help")
+	_, _ = m.submitInput()
+	if m.sel.active || m.selDragging {
+		t.Fatal("expected submitInput to clear selection and drag state")
+	}
+
+	m.sel = selection{active: true, anchor: selPoint{line: 0, col: 0}, cursor: selPoint{line: 0, col: 5}}
+	m.selDragging = true
+	_ = m.startTurn("next prompt")
+	if m.sel.active || m.selDragging {
+		t.Fatal("expected startTurn to clear selection and drag state")
+	}
+	m.stopRunning()
+
+	// 5. Sibling overlays sessionsLoadedMsg and openPermPicker (Ctrl+P) clear active selection and drag state.
+	m.sel = selection{active: true, anchor: selPoint{line: 0, col: 0}, cursor: selPoint{line: 0, col: 5}}
+	m.selDragging = true
+	m.Update(sessionsLoadedMsg{items: []session.SessionInfo{{SessionID: "s1"}}})
+	if !m.pickerOpen || m.sel.active || m.selDragging {
+		t.Fatalf("expected sessionsLoadedMsg to open picker and clear selection, open=%v active=%v dragging=%v", m.pickerOpen, m.sel.active, m.selDragging)
+	}
+	m.pickerOpen = false
+
+	m.sel = selection{active: true, anchor: selPoint{line: 0, col: 0}, cursor: selPoint{line: 0, col: 5}}
+	m.selDragging = true
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
+	if !m.permPickerOpen || m.sel.active || m.selDragging {
+		t.Fatalf("expected Ctrl+P to open perm picker and clear selection, open=%v active=%v dragging=%v", m.permPickerOpen, m.sel.active, m.selDragging)
+	}
+	m.permPickerOpen = false
+}

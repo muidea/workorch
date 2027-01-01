@@ -627,6 +627,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.pickerIdx = 0
 		m.pickerOpen = true
 		m.completion = completionState{}
+		m.clearSelection()
 		m.layoutViewport()
 		return m, nil
 
@@ -981,10 +982,12 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyCtrlY:
-		if m.sel.active {
+		if m.selectionVisible() {
 			if text := m.selectionText(); text != "" {
 				return m, copyTextCmd("selection", text)
 			}
+		} else if m.sel.active && !m.selDragging {
+			m.clearSelection()
 		}
 		if cmd := m.copyViewCmd(); cmd != nil {
 			return m, cmd
@@ -1029,9 +1032,12 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.layoutViewport()
 			return m, nil
 		}
-		if m.sel.active {
+		if m.selDragging || m.selectionVisible() {
 			m.clearSelection()
 			return m, nil
+		}
+		if m.sel.active {
+			m.clearSelection()
 		}
 		if m.running {
 			m.requestCancelActive()
@@ -1118,6 +1124,7 @@ func (m *Model) submitInput() (tea.Model, tea.Cmd) {
 	if val == "" {
 		return m, nil
 	}
+	m.clearSelection()
 	m.input.Reset()
 	m.completion = completionState{}
 	m.pushHistory(redactSensitiveCommand(val))
@@ -1182,6 +1189,7 @@ func (m *Model) submitInput() (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) startTurn(val string) tea.Cmd {
+	m.clearSelection()
 	m.toast = ""
 	m.toastErr = false
 	m.entries = append(m.entries, entry{role: "user", content: val})

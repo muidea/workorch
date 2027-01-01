@@ -528,6 +528,7 @@ func (m *Model) openPermPicker() {
 	m.pickerOpen = false
 	m.completion = completionState{}
 	m.permPickerOpen = true
+	m.clearSelection()
 	switch m.engine.PermissionMode() {
 	case permission.ModeReadOnly:
 		m.permPickerIdx = 0
