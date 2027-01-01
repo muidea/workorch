@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -112,6 +113,9 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 			handled: true,
 			cmd: tea.Batch(m.spinner.Tick, func() tea.Msg {
 				summary, err := m.engine.Compact(ctx)
+				if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+					err = context.Canceled
+				}
 				return asyncOpDoneMsg{kind: "compact", output: summary, err: err}
 			}),
 		}
@@ -126,6 +130,9 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 			handled: true,
 			cmd: tea.Batch(m.spinner.Tick, func() tea.Msg {
 				hash, err := m.engine.Undo(ctx)
+				if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+					err = context.Canceled
+				}
 				return asyncOpDoneMsg{kind: "undo", output: hash, err: err}
 			}),
 		}
@@ -360,6 +367,9 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 				handled: true,
 				cmd: tea.Batch(m.spinner.Tick, func() tea.Msg {
 					summary, err := reload(ctx)
+					if errors.Is(ctx.Err(), context.Canceled) {
+						err = context.Canceled
+					}
 					return asyncOpDoneMsg{kind: "mcp", output: summary, err: err}
 				}),
 			}

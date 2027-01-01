@@ -47,12 +47,18 @@ func (w *wiredRuntime) ReloadSkills() []config.Skill {
 func (w *wiredRuntime) ReloadMCP(ctx context.Context) (string, error) {
 	w.reloadMu.Lock()
 	defer w.reloadMu.Unlock()
+	if ctx != nil && ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 	if w.mcpMgr == nil || w.reg == nil {
 		return "MCP manager not initialized.", nil
 	}
 	fresh, err := config.Load(w.cwd, config.Overrides{ConfigPath: w.configPath})
 	if err != nil {
 		return "", fmt.Errorf("reload config: %w", err)
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return "", ctx.Err()
 	}
 	w.cfg.MCPServers = fresh.MCPServers
 	_ = w.mcpMgr.Close()
@@ -61,7 +67,17 @@ func (w *wiredRuntime) ReloadMCP(ctx context.Context) (string, error) {
 		return "No MCP servers configured.", nil
 	}
 	errs := w.mcpMgr.ConnectAll(ctx, toMCPConfigs(w.cfg.MCPServers))
+	if ctx != nil && ctx.Err() != nil {
+		_ = w.mcpMgr.Close()
+		tools.UnregisterMCPTools(w.reg)
+		return "", ctx.Err()
+	}
 	count, lerr := tools.RegisterMCPTools(ctx, w.reg, w.mcpMgr)
+	if ctx != nil && ctx.Err() != nil {
+		_ = w.mcpMgr.Close()
+		tools.UnregisterMCPTools(w.reg)
+		return "", ctx.Err()
+	}
 	if lerr != nil {
 		errs = append(errs, lerr)
 	}

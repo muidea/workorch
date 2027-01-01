@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -161,5 +162,19 @@ func TestHTTPClientRoutesThroughProxy(t *testing.T) {
 	}
 	if got, _ := seenURI.Load().(string); !strings.Contains(got, "http://mcp.example.invalid/mcp") {
 		t.Fatalf("expected proxy URI http://mcp.example.invalid/mcp, got %q", got)
+	}
+}
+
+func TestConnectAllStopsOnCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	mgr := NewManager()
+	defer mgr.Close()
+	errs := mgr.ConnectAll(ctx, []ServerConfig{
+		{Name: "s1", Transport: "http", URL: "http://mcp1.example.invalid/mcp"},
+		{Name: "s2", Transport: "http", URL: "http://mcp2.example.invalid/mcp"},
+	})
+	if len(errs) != 1 || !errors.Is(errs[0], context.Canceled) {
+		t.Fatalf("expected single context.Canceled error, got %v", errs)
 	}
 }

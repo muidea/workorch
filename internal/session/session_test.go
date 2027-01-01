@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -190,5 +191,14 @@ func TestStoreNewLazyDefersDiskCreationUntilFirstAppend(t *testing.T) {
 	}
 	if len(state.AllMessages) != 1 || state.AllMessages[0].PlainText() != "hello lazy" {
 		t.Fatalf("unexpected replayed messages: %+v", state.AllMessages)
+	}
+}
+
+func TestCheckpointRestoreReturnsContextCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	mgr := NewGitCheckpointManager(t.TempDir())
+	if err := mgr.RestoreCheckpoint(ctx, "deadbeef"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled from RestoreCheckpoint, got %v", err)
 	}
 }

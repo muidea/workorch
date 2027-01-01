@@ -385,3 +385,46 @@ func TestSkillHubClientCommandsAndErrorHandling(t *testing.T) {
 		t.Fatalf("expected missing binary hint with repo URL, got %v", err)
 	}
 }
+
+func TestSkillHubClientPropagatesContextCanceled(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		stdout []byte
+		stderr []byte
+		syncOp bool
+	}{
+		{
+			name:   "status-stderr-killed",
+			stderr: []byte("boom stderr"),
+		},
+		{
+			name:   "status-project-not-found-killed",
+			stdout: []byte(`{"command_error":{"code":"PROJECT_NOT_FOUND","message":"not found"}}`),
+		},
+		{
+			name:   "sync-project-not-found-killed",
+			stdout: []byte(`{"command_error":{"code":"PROJECT_NOT_FOUND","message":"not found"}}`),
+			syncOp: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			client := &SkillHubClient{
+				BinaryPath: "/fake/skill-hub",
+				RunCmd: func(_ context.Context, _, _ string, _ ...string) ([]byte, []byte, error) {
+					cancel()
+					return tc.stdout, tc.stderr, errors.New("signal: killed")
+				},
+			}
+			var err error
+			if tc.syncOp {
+				_, err = client.Sync(ctx, false)
+			} else {
+				_, err = client.Status(ctx, false)
+			}
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("expected context.Canceled, got %v", err)
+			}
+		})
+	}
+}

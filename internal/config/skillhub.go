@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -108,6 +109,9 @@ func defaultSkillHubRunner(ctx context.Context, bin, dir string, args ...string)
 }
 
 func (c *SkillHubClient) exec(ctx context.Context, args ...string) ([]byte, []byte, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
 	if !c.Available() {
 		return nil, nil, c.notFoundError()
 	}
@@ -121,7 +125,11 @@ func (c *SkillHubClient) exec(ctx context.Context, args ...string) ([]byte, []by
 	if runner == nil {
 		runner = defaultSkillHubRunner
 	}
-	return runner(runCtx, c.BinaryPath, c.CWD, args...)
+	stdout, stderr, err := runner(runCtx, c.BinaryPath, c.CWD, args...)
+	if err != nil && ctx != nil && ctx.Err() != nil {
+		return stdout, stderr, ctx.Err()
+	}
+	return stdout, stderr, err
 }
 
 type skillHubCommandError struct {
@@ -146,6 +154,9 @@ func extractSkillHubError(stdout []byte) *skillHubCommandError {
 }
 
 func formatExecFailure(action string, stdout, stderr []byte, err error) error {
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
 	if cerr := extractSkillHubError(stdout); cerr != nil {
 		if cerr.Code != "" {
 			return fmt.Errorf("skill-hub %s failed [%s]: %s", action, cerr.Code, cerr.Message)
@@ -224,6 +235,9 @@ func (c *SkillHubClient) Status(ctx context.Context, global bool) (string, error
 	args = append(args, "--json")
 
 	stdout, stderr, err := c.exec(ctx, args...)
+	if errors.Is(err, context.Canceled) {
+		return "", context.Canceled
+	}
 	if cerr := extractSkillHubError(stdout); cerr != nil {
 		if !global && cerr.Code == "PROJECT_NOT_FOUND" {
 			return "Project is not registered in skill-hub yet.\nRun `skill-hub init` in this workspace to manage project skills, or use `/skills status --global`.", nil
@@ -365,6 +379,9 @@ func (c *SkillHubClient) UseAndApply(ctx context.Context, id string, global bool
 		useArgs = append(useArgs, "--global")
 	}
 	stdout, stderr, err := c.exec(ctx, useArgs...)
+	if errors.Is(err, context.Canceled) {
+		return "", context.Canceled
+	}
 	if cerr := extractSkillHubError(stdout); cerr != nil {
 		return "", formatExecFailure("use", stdout, stderr, err)
 	}
@@ -377,6 +394,9 @@ func (c *SkillHubClient) UseAndApply(ctx context.Context, id string, global bool
 		applyArgs = append(applyArgs, "--global")
 	}
 	stdout, stderr, err = c.exec(ctx, applyArgs...)
+	if errors.Is(err, context.Canceled) {
+		return "", context.Canceled
+	}
 	if cerr := extractSkillHubError(stdout); cerr != nil {
 		return "", formatExecFailure("apply", stdout, stderr, err)
 	}
@@ -402,6 +422,9 @@ func (c *SkillHubClient) Remove(ctx context.Context, id string, global bool) (st
 		args = append(args, "--global")
 	}
 	stdout, stderr, err := c.exec(ctx, args...)
+	if errors.Is(err, context.Canceled) {
+		return "", context.Canceled
+	}
 	if cerr := extractSkillHubError(stdout); cerr != nil {
 		return "", formatExecFailure("remove", stdout, stderr, err)
 	}
@@ -419,6 +442,9 @@ func (c *SkillHubClient) Remove(ctx context.Context, id string, global bool) (st
 // `skill-hub apply [--global] --json`. It never pushes to remotes.
 func (c *SkillHubClient) Sync(ctx context.Context, global bool) (string, error) {
 	stdout, stderr, err := c.exec(ctx, "repo", "sync", "--json")
+	if errors.Is(err, context.Canceled) {
+		return "", context.Canceled
+	}
 	if cerr := extractSkillHubError(stdout); cerr != nil {
 		return "", formatExecFailure("repo sync", stdout, stderr, err)
 	}
@@ -431,6 +457,9 @@ func (c *SkillHubClient) Sync(ctx context.Context, global bool) (string, error) 
 		applyArgs = []string{"apply", "--global", "--json"}
 	}
 	stdout, stderr, err = c.exec(ctx, applyArgs...)
+	if errors.Is(err, context.Canceled) {
+		return "", context.Canceled
+	}
 	if cerr := extractSkillHubError(stdout); cerr != nil {
 		if !global && cerr.Code == "PROJECT_NOT_FOUND" {
 			return "Synced skill-hub repositories. Project is not registered in skill-hub yet (skipped project apply).", nil

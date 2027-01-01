@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -161,6 +162,9 @@ func (m *Model) handleSkillsCommand(rawArgs string) slashOutcome {
 			handled: true,
 			cmd: tea.Batch(m.spinner.Tick, func() tea.Msg {
 				out, err := client.Status(ctx, global)
+				if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+					err = context.Canceled
+				}
 				return asyncOpDoneMsg{kind: "skills", output: out, err: err}
 			}),
 		}
@@ -180,6 +184,9 @@ func (m *Model) handleSkillsCommand(rawArgs string) slashOutcome {
 			handled: true,
 			cmd: tea.Batch(m.spinner.Tick, func() tea.Msg {
 				out, err := client.ListAvailable(ctx, pattern)
+				if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+					err = context.Canceled
+				}
 				return asyncOpDoneMsg{kind: "skills", output: out, err: err}
 			}),
 		}
@@ -228,7 +235,13 @@ func (m *Model) handleSkillsCommand(rawArgs string) slashOutcome {
 					out, err = client.Sync(ctx, global)
 				}
 				if err != nil {
+					if errors.Is(ctx.Err(), context.Canceled) {
+						err = context.Canceled
+					}
 					return asyncOpDoneMsg{kind: "skills", err: err}
+				}
+				if errors.Is(ctx.Err(), context.Canceled) {
+					return asyncOpDoneMsg{kind: "skills", err: context.Canceled}
 				}
 				var skills []config.Skill
 				if reload != nil {

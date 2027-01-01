@@ -2259,3 +2259,191 @@ func TestTUIEscCancelsActiveExecutionAndRespectsOverlays(t *testing.T) {
 	}
 	m.pending = nil
 }
+
+type blockingCancelProvider struct {
+	started chan struct{}
+	retErr  error
+}
+
+func (b *blockingCancelProvider) Name() string       { return "blocking" }
+func (b *blockingCancelProvider) ContextWindow() int { return 128000 }
+func (b *blockingCancelProvider) Stream(ctx context.Context, _ llm.ChatRequest, _ func(llm.StreamChunk) error) (*llm.Message, llm.Usage, error) {
+	select {
+	case b.started <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return nil, llm.Usage{}, b.retErr
+}
+
+type blockingCheckpointer struct {
+	started chan struct{}
+	retErr  error
+}
+
+func (b *blockingCheckpointer) CreateCheckpoint(context.Context) (string, error) { return "", nil }
+func (b *blockingCheckpointer) RestoreCheckpoint(ctx context.Context, _ string) error {
+	select {
+	case b.started <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return b.retErr
+}
+
+func extractAsyncCmd(t *testing.T, cmd tea.Cmd) tea.Cmd {
+	t.Helper()
+	if cmd == nil {
+		t.Fatal("expected non-nil tea.Cmd")
+	}
+	msg := cmd()
+	batch, ok := msg.(tea.BatchMsg)
+	if !ok {
+		t.Fatalf("expected tea.BatchMsg, got %T", msg)
+	}
+	if len(batch) < 2 || batch[len(batch)-1] == nil {
+		t.Fatalf("expected async cmd at end of batch, got %d items", len(batch))
+	}
+	return batch[len(batch)-1]
+}
+
+func TestTUIAsyncCommandsEscCancellationClosures(t *testing.T) {
+	dir := t.TempDir()
+
+	// 1. /mcp reload: even if ReloadMCP swallows error and returns ("partial warning", nil),
+	// Esc cancels ctx, closure normalizes err to context.Canceled, neutral notice is shown,
+	// and queued inputs are NOT auto-started.
+	mcpStarted := make(chan struct{}, 1)
+	eng := agent.NewEngine(agent.Options{CWD: dir, Model: "m1", Provider: noopProvider{}})
+	m := NewModel(eng, dir, nil)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.reloadMCP = func(ctx context.Context) (string, error) {
+		mcpStarted <- struct{}{}
+		<-ctx.Done()
+		return "partial warning", nil
+	}
+	eng.EnqueueInput("cleared-by-esc")
+	out := m.handleSlashCommand("/mcp reload")
+	if !out.handled || !m.running {
+		t.Fatalf("expected /mcp reload running, out=%+v running=%v", out, m.running)
+	}
+	mcpCmd := extractAsyncCmd(t, out.cmd)
+	doneCh := make(chan asyncOpDoneMsg, 1)
+	go func() {
+		doneCh <- mcpCmd().(asyncOpDoneMsg)
+	}()
+	<-mcpStarted
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if len(eng.QueuedInputs()) != 0 {
+		t.Fatalf("expected Esc to clear queued input, got %v", eng.QueuedInputs())
+	}
+	// Enqueue another item while cancellation finishes; msg.err != nil must NOT auto-start it.
+	eng.EnqueueInput("must-not-run")
+	done := <-doneCh
+	if !errors.Is(done.err, context.Canceled) {
+		t.Fatalf("expected /mcp reload closure to return context.Canceled, got %+v", done)
+	}
+	_, nextCmd := m.Update(done)
+	if m.running || m.cancelling || nextCmd != nil {
+		t.Fatalf("expected /mcp reload cancelled cleanly without starting queued turn, running=%v cancelling=%v nextCmd=%v", m.running, m.cancelling, nextCmd != nil)
+	}
+	last := m.entries[len(m.entries)-1]
+	if last.role != "system" || last.isError || last.content != "MCP reload cancelled." {
+		t.Fatalf("expected neutral MCP reload cancelled. entry, got %+v", last)
+	}
+	if m.input.Value() != "must-not-run" || len(eng.QueuedInputs()) != 0 {
+		t.Fatalf("expected cancelled /mcp reload to restore post-cancel queued input, input=%q q=%v", m.input.Value(), eng.QueuedInputs())
+	}
+
+	// 2. /undo: subprocess non-context.Canceled error is normalized to context.Canceled.
+	undoStarted := make(chan struct{}, 1)
+	cp := &blockingCheckpointer{started: undoStarted, retErr: errors.New("signal: killed")}
+	undoEng := agent.NewEngine(agent.Options{
+		CWD:          dir,
+		Model:        "m1",
+		Provider:     noopProvider{},
+		Checkpointer: cp,
+		InitialState: &session.ReplayedState{
+			Checkpoints: []session.CheckpointPayload{{TreeHash: "abc123", TurnIndex: 1}},
+		},
+	})
+	m2 := NewModel(undoEng, dir, nil)
+	m2.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	out = m2.handleSlashCommand("/undo")
+	if !out.handled || !m2.running {
+		t.Fatalf("expected /undo running, out=%+v running=%v", out, m2.running)
+	}
+	undoCmd := extractAsyncCmd(t, out.cmd)
+	go func() {
+		doneCh <- undoCmd().(asyncOpDoneMsg)
+	}()
+	<-undoStarted
+	m2.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	done = <-doneCh
+	if !errors.Is(done.err, context.Canceled) {
+		t.Fatalf("expected /undo closure to return context.Canceled, got %+v", done)
+	}
+	m2.Update(done)
+	last = m2.entries[len(m2.entries)-1]
+	if last.role != "system" || last.isError || last.content != "Undo cancelled." {
+		t.Fatalf("expected neutral Undo cancelled. entry, got %+v", last)
+	}
+
+	// 3. /compact: non-context.Canceled provider error after Esc is normalized to context.Canceled.
+	cmpStarted := make(chan struct{}, 1)
+	msgs := make([]llm.Message, 10)
+	for i := range msgs {
+		role := llm.RoleUser
+		if i%2 == 1 {
+			role = llm.RoleAssistant
+		}
+		msgs[i] = llm.TextMessage(role, "msg")
+	}
+	cmpEng := agent.NewEngine(agent.Options{
+		CWD:          dir,
+		Model:        "m1",
+		Provider:     &blockingCancelProvider{started: cmpStarted, retErr: errors.New("stream killed")},
+		InitialState: &session.ReplayedState{ActiveMessages: msgs},
+	})
+	m3 := NewModel(cmpEng, dir, nil)
+	m3.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	out = m3.handleSlashCommand("/compact")
+	if !out.handled || !m3.running {
+		t.Fatalf("expected /compact running, out=%+v running=%v", out, m3.running)
+	}
+	cmpCmd := extractAsyncCmd(t, out.cmd)
+	go func() {
+		doneCh <- cmpCmd().(asyncOpDoneMsg)
+	}()
+	<-cmpStarted
+	m3.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	done = <-doneCh
+	if !errors.Is(done.err, context.Canceled) {
+		t.Fatalf("expected /compact closure to return context.Canceled, got %+v", done)
+	}
+	m3.Update(done)
+	last = m3.entries[len(m3.entries)-1]
+	if last.role != "system" || last.isError || last.content != "Compact cancelled." {
+		t.Fatalf("expected neutral Compact cancelled. entry, got %+v", last)
+	}
+
+	// 4. /skills status: real closure returns context.Canceled and renders neutral notice.
+	t.Setenv("WORKORCH_SKILL_HUB_BIN", os.Args[0])
+	m4 := NewModel(eng, dir, nil)
+	m4.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	out = m4.handleSlashCommand("/skills status")
+	if !out.handled || !m4.running {
+		t.Fatalf("expected /skills status running, out=%+v running=%v", out, m4.running)
+	}
+	skillsCmd := extractAsyncCmd(t, out.cmd)
+	m4.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	done = skillsCmd().(asyncOpDoneMsg)
+	if !errors.Is(done.err, context.Canceled) {
+		t.Fatalf("expected /skills status closure to return context.Canceled, got %+v", done)
+	}
+	m4.Update(done)
+	last = m4.entries[len(m4.entries)-1]
+	if last.role != "system" || last.isError || last.content != "Skills command cancelled." {
+		t.Fatalf("expected neutral Skills command cancelled. entry, got %+v", last)
+	}
+}

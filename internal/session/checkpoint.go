@@ -41,8 +41,14 @@ func (g *GitCheckpointManager) isGitRepo(ctx context.Context) (string, bool) {
 // CreateCheckpoint snapshots the full working tree (tracked + untracked, honoring .gitignore)
 // into an unreferenced git tree object using a temporary index file.
 func (g *GitCheckpointManager) CreateCheckpoint(ctx context.Context) (string, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 	root, ok := g.isGitRepo(ctx)
 	if !ok {
+		if ctx != nil && ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		return "", nil // Non-git directory: degrade silently.
 	}
 	tmpIndex, err := os.CreateTemp("", "workorch-git-idx-*")
@@ -68,12 +74,18 @@ func (g *GitCheckpointManager) CreateCheckpoint(ctx context.Context) (string, er
 // RestoreCheckpoint restores the working tree to the exact files recorded in treeHash
 // without modifying HEAD, branches, or the user's real staging index.
 func (g *GitCheckpointManager) RestoreCheckpoint(ctx context.Context, treeHash string) error {
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	treeHash = strings.TrimSpace(treeHash)
 	if treeHash == "" {
 		return fmt.Errorf("empty checkpoint tree hash")
 	}
 	root, ok := g.isGitRepo(ctx)
 	if !ok {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return fmt.Errorf("not a git repository")
 	}
 
@@ -132,6 +144,9 @@ func runGitEnv(ctx context.Context, dir string, env []string, args ...string) er
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return nil
@@ -145,6 +160,9 @@ func runGitEnvOutput(ctx context.Context, dir string, env []string, args ...stri
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		if ctx != nil && ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.String(), nil

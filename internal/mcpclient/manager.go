@@ -63,7 +63,15 @@ func (m *Manager) Connect(ctx context.Context, cfg ServerConfig) error {
 func (m *Manager) ConnectAll(ctx context.Context, servers []ServerConfig) []error {
 	var errs []error
 	for _, s := range servers {
+		if ctx != nil && ctx.Err() != nil {
+			errs = append(errs, ctx.Err())
+			break
+		}
 		if err := m.Connect(ctx, s); err != nil {
+			if ctx != nil && ctx.Err() != nil {
+				errs = append(errs, ctx.Err())
+				break
+			}
 			errs = append(errs, err)
 		}
 	}
@@ -84,8 +92,14 @@ func (m *Manager) ListTools(ctx context.Context) ([]ToolInfo, error) {
 
 	var all []ToolInfo
 	for _, name := range names {
+		if ctx != nil && ctx.Err() != nil {
+			return all, ctx.Err()
+		}
 		tools, err := clients[name].ListTools(ctx)
 		if err != nil {
+			if ctx != nil && ctx.Err() != nil {
+				return all, ctx.Err()
+			}
 			return all, fmt.Errorf("list tools on mcp server %q: %w", name, err)
 		}
 		all = append(all, tools...)

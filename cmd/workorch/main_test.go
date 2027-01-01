@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,7 +17,9 @@ import (
 	"testing"
 
 	"github.com/muidea/workorch/internal/config"
+	"github.com/muidea/workorch/internal/mcpclient"
 	"github.com/muidea/workorch/internal/session"
+	"github.com/muidea/workorch/internal/tools"
 )
 
 func TestHeadlessPromptAndResume(t *testing.T) {
@@ -421,5 +424,18 @@ func TestSkillsCLISubcommandsAndHeadlessGlobalSkillRead(t *testing.T) {
 	}
 	if !strings.Contains(toolPayload, "permission denied") {
 		t.Fatalf("expected write_file blocked in headless read_only, got payload=%s", toolPayload)
+	}
+}
+
+func TestReloadMCPReturnsContextCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	rt := &wiredRuntime{
+		cwd:    t.TempDir(),
+		mcpMgr: mcpclient.NewManager(),
+		reg:    tools.NewRegistry(),
+	}
+	if _, err := rt.ReloadMCP(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled from ReloadMCP, got %v", err)
 	}
 }
