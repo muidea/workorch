@@ -141,7 +141,7 @@ func (m *Model) handleSkillsCommand(rawArgs string) slashOutcome {
 
 	case "reload":
 		if m.running {
-			return slashOutcome{handled: true, notice: "Busy — press Ctrl+C to cancel the active operation first."}
+			return slashOutcome{handled: true, notice: "Busy — press Esc or Ctrl+C to cancel the active operation first."}
 		}
 		skills := m.reloadActiveSkills()
 		if len(skills) == 0 {
@@ -151,7 +151,7 @@ func (m *Model) handleSkillsCommand(rawArgs string) slashOutcome {
 
 	case "status":
 		if m.running {
-			return slashOutcome{handled: true, notice: "Busy — press Ctrl+C to cancel the active operation first."}
+			return slashOutcome{handled: true, notice: "Busy — press Esc or Ctrl+C to cancel the active operation first."}
 		}
 		global, _ := parseGlobalAndArgs(rest)
 		client := config.NewSkillHubClient(m.cwd)
@@ -167,7 +167,7 @@ func (m *Model) handleSkillsCommand(rawArgs string) slashOutcome {
 
 	case "avail":
 		if m.running {
-			return slashOutcome{handled: true, notice: "Busy — press Ctrl+C to cancel the active operation first."}
+			return slashOutcome{handled: true, notice: "Busy — press Esc or Ctrl+C to cancel the active operation first."}
 		}
 		pattern := ""
 		if len(rest) > 0 {
@@ -186,7 +186,7 @@ func (m *Model) handleSkillsCommand(rawArgs string) slashOutcome {
 
 	case "use", "remove", "sync":
 		if m.running {
-			return slashOutcome{handled: true, notice: "Busy — press Ctrl+C to cancel the active operation first."}
+			return slashOutcome{handled: true, notice: "Busy — press Esc or Ctrl+C to cancel the active operation first."}
 		}
 		if m.engine.PermissionMode() == permission.ModeReadOnly {
 			return slashOutcome{

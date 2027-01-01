@@ -94,7 +94,7 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 
 	case "/setup":
 		if m.running {
-			return slashOutcome{handled: true, notice: "Busy — press Ctrl+C to cancel the active operation first."}
+			return slashOutcome{handled: true, notice: "Busy — press Esc or Ctrl+C to cancel the active operation first."}
 		}
 		m.openSetupWizard("", false)
 		return slashOutcome{handled: true, cmd: textinput.Blink}
@@ -104,7 +104,7 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 
 	case "/compact":
 		if m.running {
-			return slashOutcome{handled: true, notice: "Busy — press Ctrl+C to cancel the active operation first."}
+			return slashOutcome{handled: true, notice: "Busy — press Esc or Ctrl+C to cancel the active operation first."}
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		m.startRunning(cancel, "Compacting context…")
@@ -118,7 +118,7 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 
 	case "/undo":
 		if m.running {
-			return slashOutcome{handled: true, notice: "Busy — press Ctrl+C to cancel the active operation first."}
+			return slashOutcome{handled: true, notice: "Busy — press Esc or Ctrl+C to cancel the active operation first."}
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		m.startRunning(cancel, "Restoring checkpoint…")
@@ -158,7 +158,7 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 		}
 		if arg != "" {
 			if m.running {
-				return slashOutcome{handled: true, notice: "Busy — press Ctrl+C to cancel the active operation first."}
+				return slashOutcome{handled: true, notice: "Busy — press Esc or Ctrl+C to cancel the active operation first."}
 			}
 			store := m.store
 			cwd := m.cwd
@@ -182,7 +182,7 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 
 	case "/new":
 		if m.running {
-			return slashOutcome{handled: true, notice: "Busy — press Ctrl+C to cancel the active operation first."}
+			return slashOutcome{handled: true, notice: "Busy — press Esc or Ctrl+C to cancel the active operation first."}
 		}
 		if m.store == nil {
 			m.engine.ResetMessages()
@@ -348,7 +348,7 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 			return slashOutcome{handled: true, notice: fmt.Sprintf("MCP tools (%d):\n  %s", len(mcpTools), strings.Join(mcpTools, "\n  "))}
 		case "reload":
 			if m.running {
-				return slashOutcome{handled: true, notice: "Busy — press Ctrl+C to cancel the active operation first."}
+				return slashOutcome{handled: true, notice: "Busy — press Esc or Ctrl+C to cancel the active operation first."}
 			}
 			if m.reloadMCP == nil {
 				return slashOutcome{handled: true, notice: "MCP reload is not configured."}
@@ -385,7 +385,7 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 
 	case "/init":
 		if m.running {
-			return slashOutcome{handled: true, notice: "Busy — press Ctrl+C to cancel the active operation first."}
+			return slashOutcome{handled: true, notice: "Busy — press Esc or Ctrl+C to cancel the active operation first."}
 		}
 		if m.engine.Mode() == "plan" {
 			return slashOutcome{handled: true, notice: "Switch to BUILD mode (Shift+Tab or /build) before running /init."}
@@ -442,7 +442,8 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 				"  Mouse drag  Select transcript text (copied on release); Shift+drag = terminal selection",
 				"  Right-click Paste clipboard into input at the cursor",
 				"  Up/Down     History / popup navigation  PgUp/PgDn   Scroll transcript / diff",
-				"  End         Jump to bottom & follow     Ctrl+C      Cancel running op / exit",
+				"  End         Jump to bottom & follow     Esc         Cancel running op / close",
+				"  Ctrl+C      Cancel running op / exit",
 			}, "\n"),
 		}
 

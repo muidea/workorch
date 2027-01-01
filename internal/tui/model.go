@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -125,6 +126,7 @@ type Model struct {
 	autoFollow bool
 
 	running      bool
+	cancelling   bool
 	hasNewOutput bool
 	runStatus    string
 	runStartedAt time.Time
@@ -338,6 +340,7 @@ func (m *Model) finishSetupWizard(out setupWizardOutcome) {
 
 func (m *Model) startRunning(cancel context.CancelFunc, status string) {
 	m.running = true
+	m.cancelling = false
 	m.cancelTurn = cancel
 	m.runStatus = status
 	m.runStartedAt = time.Now()
@@ -346,9 +349,16 @@ func (m *Model) startRunning(cancel context.CancelFunc, status string) {
 
 func (m *Model) stopRunning() {
 	m.running = false
+	m.cancelling = false
 	m.cancelTurn = nil
 	m.runStatus = ""
 	m.currentStep = 0
+}
+
+func (m *Model) setRunStatus(status string) {
+	if !m.cancelling {
+		m.runStatus = status
+	}
 }
 
 func (m *Model) cancelActiveTurn() []string {
@@ -358,13 +368,40 @@ func (m *Model) cancelActiveTurn() []string {
 		m.cancelTurn = nil
 	}
 	if m.pending != nil {
-		select {
-		case m.pending.reply <- permission.ApprovalResponse{Decision: permission.DecisionDeny, Reason: "cancelled"}:
-		default:
+		m.feedbackInput.Reset()
+		m.feedbackInput.Blur()
+		if m.pending.reply != nil {
+			select {
+			case m.pending.reply <- permission.ApprovalResponse{Decision: permission.DecisionDeny, Reason: "cancelled"}:
+			default:
+			}
 		}
 		m.pending = nil
 	}
+	m.cancelling = true
+	if m.running {
+		m.runStatus = "Cancelling…"
+	}
 	return cleared
+}
+
+func (m *Model) requestCancelActive() {
+	wasCancelling := m.cancelling
+	cleared := m.cancelActiveTurn()
+	switch {
+	case !wasCancelling:
+		notice := "Cancelling active operation..."
+		if len(cleared) > 0 {
+			notice = fmt.Sprintf("Cancelling active operation... (cleared %d queued)", len(cleared))
+		}
+		m.entries = append(m.entries, entry{role: "system", content: notice})
+	case len(cleared) > 0:
+		m.entries = append(m.entries, entry{role: "system", content: fmt.Sprintf("Cancellation in progress... (cleared %d queued)", len(cleared))})
+	default:
+		m.setToast("Cancellation already in progress...", false)
+	}
+	m.layoutViewport()
+	m.refreshViewport()
 }
 
 func (m *Model) restoreQueuedInputs() {
@@ -433,9 +470,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case turnDoneMsg:
 		m.stopRunning()
 		m.flushStreams()
-		if msg.err != nil {
+		if errors.Is(msg.err, context.Canceled) || msg.res.StopReason == "cancelled" {
+			m.lastStatus = "cancelled"
+			m.entries = append(m.entries, entry{role: "system", content: "Operation cancelled."})
+			m.restoreQueuedInputs()
+		} else if msg.err != nil {
 			m.entries = append(m.entries, entry{role: "error", content: msg.err.Error(), isError: true})
 			m.restoreQueuedInputs()
+			m.lastStatus = msg.res.StopReason
 		} else {
 			m.lastStatus = msg.res.StopReason
 			if queued := m.engine.DrainQueuedInputs(); len(queued) > 0 {
@@ -445,44 +487,58 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.entries = append(m.entries, entry{role: "system", content: "Reached max loop steps (soft pause). Send 'continue' to resume."})
 			}
 		}
-		m.lastStatus = msg.res.StopReason
 		m.layoutViewport()
 		m.refreshViewport()
 		return m, detectGitBranchCmd(m.cwd)
 
 	case asyncOpDoneMsg:
+		wasCancelling := m.cancelling
 		if msg.kind == "compact" || msg.kind == "undo" || msg.kind == "shell" || msg.kind == "mcp" || msg.kind == "skills" {
 			m.stopRunning()
 		}
 		switch msg.kind {
 		case "compact":
-			if msg.err != nil {
+			if errors.Is(msg.err, context.Canceled) {
+				m.entries = append(m.entries, entry{role: "system", content: "Compact cancelled."})
+			} else if msg.err != nil {
 				m.entries = append(m.entries, entry{role: "error", content: "Compact failed: " + msg.err.Error(), isError: true})
 			} else {
 				m.clearSelection()
 				m.entries = append(m.entries, entry{role: "system", content: "Compacted conversation:\n" + msg.output})
 			}
 		case "undo":
-			if msg.err != nil {
+			if errors.Is(msg.err, context.Canceled) {
+				m.entries = append(m.entries, entry{role: "system", content: "Undo cancelled."})
+			} else if msg.err != nil {
 				m.entries = append(m.entries, entry{role: "error", content: "Undo failed: " + msg.err.Error(), isError: true})
 			} else {
 				m.entries = append(m.entries, entry{role: "system", content: fmt.Sprintf("Restored workspace to checkpoint %s.", msg.output)})
 			}
 		case "mcp":
-			if msg.err != nil {
+			if errors.Is(msg.err, context.Canceled) {
+				m.entries = append(m.entries, entry{role: "system", content: "MCP reload cancelled."})
+			} else if msg.err != nil {
 				m.entries = append(m.entries, entry{role: "error", content: "MCP reload failed: " + msg.err.Error(), isError: true})
 			} else {
 				m.entries = append(m.entries, entry{role: "system", content: msg.output})
 			}
 		case "skills":
-			if msg.err != nil {
+			if errors.Is(msg.err, context.Canceled) {
+				m.entries = append(m.entries, entry{role: "system", content: "Skills command cancelled."})
+			} else if msg.err != nil {
 				m.entries = append(m.entries, entry{role: "error", content: "Skills command failed: " + msg.err.Error(), isError: true})
 			} else {
 				m.entries = append(m.entries, entry{role: "system", content: msg.output})
 			}
 		case "shell":
 			out := strings.TrimSpace(msg.output)
-			if msg.err != nil {
+			if wasCancelling && msg.err != nil {
+				content := "Command cancelled."
+				if out != "" {
+					content += "\n" + out
+				}
+				m.entries = append(m.entries, entry{role: "system", content: content})
+			} else if msg.err != nil {
 				content := msg.err.Error()
 				if out != "" {
 					content += "\n" + out
@@ -725,6 +781,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			switch msg.Type {
 			case tea.KeyEsc:
 				m.pending.feedback = false
+				m.feedbackInput.Reset()
 				m.feedbackInput.Blur()
 				m.layoutViewport()
 				return m, nil
@@ -739,8 +796,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			case tea.KeyCtrlV:
 				return m, readClipboardCmd()
 			case tea.KeyCtrlC:
-				m.cancelActiveTurn()
-				m.layoutViewport()
+				m.requestCancelActive()
 				return m, nil
 			}
 			var cmd tea.Cmd
@@ -755,7 +811,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "a":
 			m.resolvePending(permission.DecisionAllowSession, "")
 			return m, nil
-		case "n", "esc":
+		case "n":
 			m.resolvePending(permission.DecisionDeny, "denied in TUI")
 			return m, nil
 		case "r":
@@ -778,9 +834,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "ctrl+y":
 			return m, copyTextCmd("approval details", m.pendingApprovalText())
-		case "ctrl+c":
-			m.cancelActiveTurn()
-			m.layoutViewport()
+		case "esc", "ctrl+c":
+			m.requestCancelActive()
 			return m, nil
 		}
 		return m, nil
@@ -901,14 +956,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.Type {
 	case tea.KeyCtrlC:
 		if m.running {
-			cleared := m.cancelActiveTurn()
-			notice := "Cancelling active operation..."
-			if len(cleared) > 0 {
-				notice = fmt.Sprintf("Cancelling active operation... (cleared %d queued)", len(cleared))
-			}
-			m.entries = append(m.entries, entry{role: "system", content: notice})
-			m.layoutViewport()
-			m.refreshViewport()
+			m.requestCancelActive()
 			return m, nil
 		}
 		if m.cleanup != nil {
@@ -977,6 +1025,10 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		if m.sel.active {
 			m.clearSelection()
+			return m, nil
+		}
+		if m.running {
+			m.requestCancelActive()
 			return m, nil
 		}
 		if m.input.Value() != "" {
@@ -1090,7 +1142,7 @@ func (m *Model) submitInput() (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.running {
-			m.entries = append(m.entries, entry{role: "system", content: "Busy — press Ctrl+C to cancel the active operation before running !<cmd>."})
+			m.entries = append(m.entries, entry{role: "system", content: "Busy — press Esc or Ctrl+C to cancel the active operation before running !<cmd>."})
 			m.refreshViewport()
 			return m, nil
 		}
@@ -1171,7 +1223,7 @@ func (m *Model) applyAgentEvent(ev agent.Event) {
 			m.entries = append(m.entries, entry{role: "user", content: ev.Text})
 			m.layoutViewport()
 		}
-		m.runStatus = "Thinking…"
+		m.setRunStatus("Thinking…")
 	case agent.EventThinkingDelta:
 		if ev.Reset {
 			m.streamThink = ""
@@ -1180,13 +1232,13 @@ func (m *Model) applyAgentEvent(ev agent.Event) {
 		if ev.Step > 0 {
 			m.currentStep = ev.Step
 		}
-		m.runStatus = "Thinking…"
+		m.setRunStatus("Thinking…")
 	case agent.EventTextDelta:
 		m.streamText += ev.Text
 		if ev.Step > 0 {
 			m.currentStep = ev.Step
 		}
-		m.runStatus = "Responding…"
+		m.setRunStatus("Responding…")
 	case agent.EventToolCall:
 		m.flushStreams()
 		if ev.Step > 0 {
@@ -1196,7 +1248,7 @@ func (m *Model) applyAgentEvent(ev agent.Event) {
 		if summary == "" {
 			summary = ev.ToolName
 		}
-		m.runStatus = "Running " + ev.ToolName + "…"
+		m.setRunStatus("Running " + ev.ToolName + "…")
 		e := entry{
 			role:       "tool",
 			toolCallID: ev.ToolCallID,
@@ -1231,7 +1283,7 @@ func (m *Model) applyAgentEvent(ev agent.Event) {
 				isError:    ev.IsError,
 			})
 		}
-		m.runStatus = "Thinking…"
+		m.setRunStatus("Thinking…")
 	case agent.EventTodoUpdated:
 		m.todos = ev.Todos
 		m.layoutViewport()
@@ -1526,10 +1578,12 @@ func (m *Model) renderFooter() string {
 	case m.pending != nil && m.pending.feedback:
 		left = "Enter submit · Esc back · Ctrl+C cancel"
 	case m.pending != nil:
-		if w >= 88 {
-			left = "y allow once · a allow session · n deny · r feedback · j/k scroll diff"
+		if w >= 96 {
+			left = "y allow once · a allow session · n deny · r feedback · Esc cancel · j/k scroll"
+		} else if w >= 72 {
+			left = "y once · a sess · n deny · r note · Esc cancel · j/k"
 		} else {
-			left = "y once · a sess · n deny · r note · j/k"
+			left = "y/a/n/r · Esc cancel · j/k"
 		}
 	case m.secretPromptOpen:
 		left = "Enter save API key · Ctrl+V paste · Esc cancel"
@@ -1538,10 +1592,10 @@ func (m *Model) renderFooter() string {
 	case m.pickerOpen:
 		left = "↑/↓ select · Enter resume · Esc close"
 	case m.running:
-		if w >= 72 {
-			left = "Enter queue · Ctrl+C cancel · Ctrl+O details · PgUp/PgDn scroll"
+		if w >= 76 {
+			left = "Enter queue · Esc/Ctrl+C cancel · Ctrl+O details · PgUp/PgDn scroll"
 		} else {
-			left = "Enter queue · Ctrl+C cancel"
+			left = "Enter queue · Esc/Ctrl+C cancel"
 		}
 	default:
 		if w >= 100 {

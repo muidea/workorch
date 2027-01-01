@@ -2077,3 +2077,185 @@ func TestTUISkillsCommandsCompletionReadOnlyGuardAndReload(t *testing.T) {
 		t.Fatalf("unexpected /skills reload output: %+v", reloadOut)
 	}
 }
+
+func TestTUIEscCancelsActiveExecutionAndRespectsOverlays(t *testing.T) {
+	dir := t.TempDir()
+	eng := agent.NewEngine(agent.Options{CWD: dir, Model: "m1", Provider: noopProvider{}})
+	m := NewModel(eng, dir, nil)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+
+	// 1. Global Esc while running cancels ctx, clears queued inputs, preserves draft, deduplicates notices.
+	ctx, cancel := context.WithCancel(context.Background())
+	m.startRunning(cancel, "Thinking…")
+	m.input.SetValue("keep this draft")
+	eng.EnqueueInput("queued-1")
+	entriesBefore := len(m.entries)
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if cmd != nil {
+		t.Fatalf("expected Esc while running not to quit, got cmd=%v", cmd)
+	}
+	if ctx.Err() != context.Canceled {
+		t.Fatalf("expected active ctx cancelled by Esc, got %v", ctx.Err())
+	}
+	if !m.cancelling || m.runStatus != "Cancelling…" {
+		t.Fatalf("expected cancelling=true and runStatus='Cancelling…', got cancelling=%v status=%q", m.cancelling, m.runStatus)
+	}
+	if len(eng.QueuedInputs()) != 0 {
+		t.Fatalf("expected queued inputs cleared by Esc, got %v", eng.QueuedInputs())
+	}
+	if m.input.Value() != "keep this draft" {
+		t.Fatalf("expected input draft preserved while cancelling, got %q", m.input.Value())
+	}
+	last := m.entries[len(m.entries)-1]
+	if last.role != "system" || !strings.Contains(last.content, "Cancelling active operation...") || !strings.Contains(last.content, "cleared 1 queued") {
+		t.Fatalf("unexpected cancel notice: %+v", last)
+	}
+
+	// Repeated Esc while cancelling uses toast instead of duplicating transcript entries.
+	entriesAfterFirst := len(m.entries)
+	m.applyAgentEvent(agent.Event{Type: agent.EventTextDelta, Text: "late"})
+	if m.runStatus != "Cancelling…" {
+		t.Fatalf("expected late stream event not to overwrite Cancelling…, got %q", m.runStatus)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if len(m.entries) != entriesAfterFirst {
+		t.Fatalf("expected repeated Esc not to duplicate transcript notice: before=%d after=%d", entriesAfterFirst, len(m.entries))
+	}
+	if !strings.Contains(m.toast, "Cancellation already in progress") {
+		t.Fatalf("expected repeated Esc toast, got %q", m.toast)
+	}
+
+	m.Update(turnDoneMsg{res: agent.RunTurnResult{StopReason: "cancelled"}, err: context.Canceled})
+	if m.running || m.cancelling || m.lastStatus != "cancelled" {
+		t.Fatalf("expected clean cancelled reset, running=%v cancelling=%v lastStatus=%q", m.running, m.cancelling, m.lastStatus)
+	}
+	doneEntry := m.entries[len(m.entries)-1]
+	if doneEntry.role != "system" || doneEntry.isError || doneEntry.content != "Operation cancelled." {
+		t.Fatalf("expected neutral Operation cancelled. entry, got %+v", doneEntry)
+	}
+	if m.input.Value() != "keep this draft" {
+		t.Fatalf("expected input draft still preserved after turn cancellation, got %q", m.input.Value())
+	}
+	if len(m.entries) <= entriesBefore {
+		t.Fatal("expected cancel notices appended")
+	}
+
+	// 2. Global Esc while idle clears input box and resets historyIdx without quitting.
+	m.historyIdx = 2
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if cmd != nil || m.input.Value() != "" || m.historyIdx != -1 {
+		t.Fatalf("expected idle Esc to clear input and reset historyIdx, cmd=%v val=%q idx=%d", cmd, m.input.Value(), m.historyIdx)
+	}
+
+	// 3. Layered UI priority while running: completion popup, selection, and perm picker close before cancelling.
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	m.startRunning(cancel2, "Thinking…")
+	m.completion = completionState{kind: completionSlash, items: []completionItem{{Label: "/help", Insert: "/help"}}}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.completion.kind != completionNone || ctx2.Err() != nil {
+		t.Fatalf("expected 1st Esc to close completion without cancelling, kind=%v err=%v", m.completion.kind, ctx2.Err())
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if ctx2.Err() != context.Canceled {
+		t.Fatalf("expected 2nd Esc to cancel ctx after closing completion, got %v", ctx2.Err())
+	}
+
+	ctx3, cancel3 := context.WithCancel(context.Background())
+	m.startRunning(cancel3, "Thinking…")
+	m.sel = selection{active: true, anchor: selPoint{line: 0, col: 0}, cursor: selPoint{line: 0, col: 3}}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.sel.active || ctx3.Err() != nil {
+		t.Fatalf("expected 1st Esc to clear selection without cancelling, sel=%v err=%v", m.sel.active, ctx3.Err())
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if ctx3.Err() != context.Canceled {
+		t.Fatalf("expected 2nd Esc to cancel ctx after clearing selection, got %v", ctx3.Err())
+	}
+
+	ctx4, cancel4 := context.WithCancel(context.Background())
+	m.startRunning(cancel4, "Thinking…")
+	m.permPickerOpen = true
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.permPickerOpen || ctx4.Err() != nil {
+		t.Fatalf("expected 1st Esc to close perm picker without cancelling, open=%v err=%v", m.permPickerOpen, ctx4.Err())
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if ctx4.Err() != context.Canceled {
+		t.Fatalf("expected 2nd Esc to cancel ctx after closing perm picker, got %v", ctx4.Err())
+	}
+
+	// 4. Approval overlay: 'n' denies single tool call without cancelling; feedback Esc exits draft first, 2nd Esc cancels.
+	ctx5, cancel5 := context.WithCancel(context.Background())
+	m.startRunning(cancel5, "Running shell…")
+	replyN := make(chan permission.ApprovalResponse, 1)
+	m.pending = &pendingApproval{req: permission.ApprovalRequest{ToolName: "shell", Summary: "ls"}, reply: replyN}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	select {
+	case resp := <-replyN:
+		if resp.Decision != permission.DecisionDeny || resp.Reason != "denied in TUI" {
+			t.Fatalf("unexpected 'n' approval response: %+v", resp)
+		}
+	default:
+		t.Fatal("expected 'n' to reply on approval channel")
+	}
+	if ctx5.Err() != nil {
+		t.Fatalf("expected 'n' not to cancel active ctx, got %v", ctx5.Err())
+	}
+
+	replyEsc := make(chan permission.ApprovalResponse, 1)
+	m.pending = &pendingApproval{req: permission.ApprovalRequest{ToolName: "shell", Summary: "rm"}, reply: replyEsc, feedback: true}
+	m.feedbackInput.SetValue("temp draft")
+	m.feedbackInput.Focus()
+	eng.EnqueueInput("queued-approval")
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.pending == nil || m.pending.feedback || m.feedbackInput.Value() != "" || ctx5.Err() != nil {
+		t.Fatalf("expected 1st Esc in feedback mode to exit & reset draft without cancelling, pending=%+v val=%q err=%v", m.pending, m.feedbackInput.Value(), ctx5.Err())
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if ctx5.Err() != context.Canceled || m.pending != nil || len(eng.QueuedInputs()) != 0 {
+		t.Fatalf("expected 2nd Esc in approval overlay to cancel turn and clear queue, err=%v pending=%v q=%v", ctx5.Err(), m.pending, eng.QueuedInputs())
+	}
+	select {
+	case resp := <-replyEsc:
+		if resp.Decision != permission.DecisionDeny || resp.Reason != "cancelled" {
+			t.Fatalf("unexpected approval Esc cancel response: %+v", resp)
+		}
+	default:
+		t.Fatal("expected approval Esc to send cancelled deny reply")
+	}
+
+	// 5. Local shell !<cmd> cancellation via Esc yields neutral system entry.
+	ctx6, cancel6 := context.WithCancel(context.Background())
+	m.startRunning(cancel6, "Running !sleep 10…")
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if ctx6.Err() != context.Canceled || !m.cancelling {
+		t.Fatalf("expected Esc to cancel local shell ctx, err=%v cancelling=%v", ctx6.Err(), m.cancelling)
+	}
+	m.Update(asyncOpDoneMsg{kind: "shell", output: "partial", err: errors.New("command cancelled or timed out")})
+	if m.running || m.cancelling {
+		t.Fatalf("expected shell cancellation to stop running/cancelling, running=%v cancelling=%v", m.running, m.cancelling)
+	}
+	shellEntry := m.entries[len(m.entries)-1]
+	if shellEntry.role != "system" || shellEntry.isError || shellEntry.content != "Command cancelled.\npartial" {
+		t.Fatalf("expected neutral Command cancelled. entry, got %+v", shellEntry)
+	}
+
+	// 6. Responsive footer breakpoints advertise Esc cancel while running and in approval overlay.
+	m.toast = ""
+	m.running = true
+	for _, w := range []int{100, 60} {
+		m.width = w
+		if f := m.renderFooter(); !strings.Contains(f, "Esc/Ctrl+C cancel") {
+			t.Fatalf("expected running footer at width %d to mention Esc/Ctrl+C cancel, got %q", w, f)
+		}
+	}
+	m.running = false
+	m.pending = &pendingApproval{req: permission.ApprovalRequest{ToolName: "shell", Summary: "ls"}}
+	for _, w := range []int{100, 76, 60} {
+		m.width = w
+		if f := m.renderFooter(); !strings.Contains(f, "Esc cancel") {
+			t.Fatalf("expected approval footer at width %d to mention Esc cancel, got %q", w, f)
+		}
+	}
+	m.pending = nil
+}
