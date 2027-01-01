@@ -151,7 +151,7 @@ func TestHTTPClientRoutesThroughProxy(t *testing.T) {
 	mgr := NewManager()
 	defer mgr.Close()
 	if errs := mgr.ConnectAll(context.Background(), []ServerConfig{
-		{Name: "proxied_mcp", Transport: "http", URL: "http://mcp.test.abc/mcp"},
+		{Name: "proxied_mcp", Transport: "http", URL: "http://mcp.example.invalid/mcp"},
 	}); len(errs) > 0 {
 		t.Fatalf("expected MCP HTTP routed through proxy, got errors: %v", errs)
 	}
@@ -159,7 +159,7 @@ func TestHTTPClientRoutesThroughProxy(t *testing.T) {
 	if err != nil || len(tools) != 1 || tools[0].Name != "proxied_tool" {
 		t.Fatalf("unexpected tools via proxy: tools=%+v err=%v", tools, err)
 	}
-	if got, _ := seenURI.Load().(string); !strings.Contains(got, "http://mcp.test.abc/mcp") {
-		t.Fatalf("expected proxy URI http://mcp.test.abc/mcp, got %q", got)
+	if got, _ := seenURI.Load().(string); !strings.Contains(got, "http://mcp.example.invalid/mcp") {
+		t.Fatalf("expected proxy URI http://mcp.example.invalid/mcp, got %q", got)
 	}
 }

@@ -863,12 +863,12 @@ func TestOpenAIResponsesRoutesThroughProxyWithoutLocalDNS(t *testing.T) {
 	}
 	t.Setenv("HTTP_PROXY", proxySrv.URL)
 
-	p := NewOpenAIResponsesProvider("openai-responses", "http://api.test.abc/v1", "k", "mock", 128000, 1024, 5*time.Second)
+	p := NewOpenAIResponsesProvider("openai-responses", "http://api.example.invalid/v1", "k", "mock", 128000, 1024, 5*time.Second)
 	msg, _, err := p.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "hi")}}, nil)
 	if err != nil {
 		t.Fatalf("expected HTTP_PROXY routing without local DNS lookup, got %v", err)
 	}
-	if got, _ := seenURI.Load().(string); !strings.Contains(got, "http://api.test.abc/v1/responses") || msg.PlainText() != "proxied-ok" {
+	if got, _ := seenURI.Load().(string); !strings.Contains(got, "http://api.example.invalid/v1/responses") || msg.PlainText() != "proxied-ok" {
 		t.Fatalf("unexpected proxy result: uri=%q msg=%q", got, msg.PlainText())
 	}
 
@@ -880,7 +880,7 @@ func TestOpenAIResponsesRoutesThroughProxyWithoutLocalDNS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected ALL_PROXY routing without local DNS lookup, got %v", err)
 	}
-	if got, _ := seenURI.Load().(string); !strings.Contains(got, "http://api.test.abc/v1/responses") || msg2.PlainText() != "proxied-ok" {
+	if got, _ := seenURI.Load().(string); !strings.Contains(got, "http://api.example.invalid/v1/responses") || msg2.PlainText() != "proxied-ok" {
 		t.Fatalf("unexpected ALL_PROXY result: uri=%q msg=%q", got, msg2.PlainText())
 	}
 }

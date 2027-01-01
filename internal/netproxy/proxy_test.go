@@ -30,7 +30,7 @@ func TestProxyParsers(t *testing.T) {
 	// Real-world GNOME output where mode='manual' and deprecated http.enabled=false.
 	gnomeOut := `
 org.gnome.system.proxy autoconfig-url ''
-org.gnome.system.proxy ignore-hosts ['localhost', '127.0.0.0/8', '::1', 'aiapi.bluetron.cn', '192.168.0.0/16']
+org.gnome.system.proxy ignore-hosts ['localhost', '127.0.0.0/8', '::1', 'intranet.example.test', '192.168.0.0/16']
 org.gnome.system.proxy mode 'manual'
 org.gnome.system.proxy use-same-proxy true
 org.gnome.system.proxy.http enabled false
@@ -47,11 +47,11 @@ org.gnome.system.proxy.socks port 10808
 		gCfg.Manual.HTTPProxy != "http://127.0.0.1:10809" || gCfg.Manual.HTTPSProxy != "http://127.0.0.1:10809" {
 		t.Fatalf("unexpected GNOME proxy config: %+v", gCfg)
 	}
-	if !strings.Contains(gCfg.NoProxy, "aiapi.bluetron.cn") || !strings.Contains(gCfg.NoProxy, "192.168.0.0/16") {
+	if !strings.Contains(gCfg.NoProxy, "intranet.example.test") || !strings.Contains(gCfg.NoProxy, "192.168.0.0/16") {
 		t.Fatalf("expected ignore-hosts preserved in NoProxy, got %q", gCfg.NoProxy)
 	}
 	fn := gCfg.Manual.ProxyFunc()
-	for _, bypass := range []string{"https://aiapi.bluetron.cn/v1", "http://192.168.1.10:8080/api"} {
+	for _, bypass := range []string{"https://intranet.example.test/v1", "http://192.168.1.10:8080/api"} {
 		u, _ := url.Parse(bypass)
 		if p, err := fn(u); err != nil || p != nil {
 			t.Fatalf("expected %s bypassed by GNOME ignore-hosts, got p=%v err=%v", bypass, p, err)
@@ -245,7 +245,7 @@ func TestWindowsPACProxyListParsing(t *testing.T) {
 
 func TestPACCacheInvalidationOnConfigSwitch(t *testing.T) {
 	c := newPACCache(10*time.Second, 2)
-	target, _ := url.Parse("http://api.test.abc/v1/responses")
+	target, _ := url.Parse("http://api.example.invalid/v1/responses")
 	k1 := pacTargetKey(target) + "|http://pac1/a.pac|false"
 	k2 := pacTargetKey(target) + "|http://pac2/b.pac|false"
 	k3 := pacTargetKey(target) + "|http://pac3/c.pac|false"
@@ -284,25 +284,25 @@ func TestWindowsPACHookRoutesUnresolvableHostThroughProxy(t *testing.T) {
 
 	orig := windowsProxyResolver
 	windowsProxyResolver = func(_ context.Context, target *url.URL, _ string) (*url.URL, string, error) {
-		if target.Hostname() == "api.test.abc" {
+		if target.Hostname() == "api.example.invalid" {
 			return pu, "windows-pac", nil
 		}
 		return nil, "windows-pac", nil
 	}
 	t.Cleanup(func() { windowsProxyResolver = orig })
 
-	desc, warn := Describe(context.Background(), "http://api.test.abc/v1/responses")
+	desc, warn := Describe(context.Background(), "http://api.example.invalid/v1/responses")
 	if warn || !strings.Contains(desc, "source=windows-pac") || !strings.Contains(desc, pu.Host) {
 		t.Fatalf("unexpected Describe output: desc=%q warn=%v", desc, warn)
 	}
 
 	client := NewHTTPClient(5 * time.Second)
-	resp, err := client.Post("http://api.test.abc/v1/responses", "application/json", strings.NewReader(`{}`))
+	resp, err := client.Post("http://api.example.invalid/v1/responses", "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatalf("expected unresolvable host routed via Windows PAC hook, got err=%v", err)
 	}
 	_ = resp.Body.Close()
-	if got, _ := sawURI.Load().(string); !strings.Contains(got, "http://api.test.abc/v1/responses") {
+	if got, _ := sawURI.Load().(string); !strings.Contains(got, "http://api.example.invalid/v1/responses") {
 		t.Fatalf("expected proxy to receive full target URI, got %q", got)
 	}
 }
@@ -352,7 +352,7 @@ func TestLinuxPACResolutionAndDoctorWarning(t *testing.T) {
 	// 1. Missing libproxy helper produces warning with redacted PAC URL.
 	lookPathProxyFn = func() string { return "" }
 	resetCachesForTest()
-	desc, warn := Describe(context.Background(), "http://api.test.abc/v1/responses")
+	desc, warn := Describe(context.Background(), "http://api.example.invalid/v1/responses")
 	if !warn || !strings.Contains(desc, "libproxy-tools") || strings.Contains(desc, "pacsecret") {
 		t.Fatalf("expected warning with redacted PAC URL, got desc=%q warn=%v", desc, warn)
 	}
@@ -360,7 +360,7 @@ func TestLinuxPACResolutionAndDoctorWarning(t *testing.T) {
 	// 2. With libproxy helper available, routes unresolvable host via PAC proxy and bypasses ignore-hosts.
 	lookPathProxyFn = func() string { return "/usr/bin/proxy" }
 	runLibProxyFn = func(_ context.Context, _, targetURL string) (string, error) {
-		if strings.Contains(targetURL, "api.test.abc") {
+		if strings.Contains(targetURL, "api.example.invalid") {
 			return proxySrv.URL + "\n", nil
 		}
 		return "direct://\n", nil
@@ -373,12 +373,12 @@ func TestLinuxPACResolutionAndDoctorWarning(t *testing.T) {
 	}
 
 	client := NewHTTPClient(5 * time.Second)
-	resp, err := client.Post("http://api.test.abc/v1/responses", "application/json", strings.NewReader(`{}`))
+	resp, err := client.Post("http://api.example.invalid/v1/responses", "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatalf("expected Linux PAC routing to succeed, got %v", err)
 	}
 	_ = resp.Body.Close()
-	if got, _ := sawURI.Load().(string); !strings.Contains(got, "http://api.test.abc/v1/responses") {
+	if got, _ := sawURI.Load().(string); !strings.Contains(got, "http://api.example.invalid/v1/responses") {
 		t.Fatalf("expected proxy to receive full target URI, got %q", got)
 	}
 }
@@ -487,12 +487,12 @@ func TestCancelledContextDoesNotPoisonOSProxyCache(t *testing.T) {
 func TestSanitizeURLForPACAndMalformedCredentialRedaction(t *testing.T) {
 	clearProxyEnv(t)
 
-	uWithPath, _ := url.Parse("https://u:secretpass@api.test.abc/v1/models/gemini:generateContent?key=AIzaSecret#frag")
-	if got := sanitizeURLForPAC(uWithPath); got != "https://api.test.abc/v1/models/gemini:generateContent" {
+	uWithPath, _ := url.Parse("https://u:secretpass@api.example.invalid/v1/models/gemini:generateContent?key=AIzaSecret#frag")
+	if got := sanitizeURLForPAC(uWithPath); got != "https://api.example.invalid/v1/models/gemini:generateContent" {
 		t.Fatalf("unexpected sanitized URL with path: %q", got)
 	}
-	uNoPath, _ := url.Parse("https://u:secretpass@api.test.abc?key=AIzaSecret#frag")
-	if got := sanitizeURLForPAC(uNoPath); got != "https://api.test.abc/" {
+	uNoPath, _ := url.Parse("https://u:secretpass@api.example.invalid?key=AIzaSecret#frag")
+	if got := sanitizeURLForPAC(uNoPath); got != "https://api.example.invalid/" {
 		t.Fatalf("unexpected sanitized URL without path: %q", got)
 	}
 
@@ -550,7 +550,7 @@ func TestSanitizeURLForPACAndMalformedCredentialRedaction(t *testing.T) {
 	}
 	lookPathProxyFn = func() string { return "" }
 	resetCachesForTest()
-	desc, warn := Describe(context.Background(), "https://api.test.abc/v1/responses")
+	desc, warn := Describe(context.Background(), "https://api.example.invalid/v1/responses")
 	if !warn || strings.Contains(desc, "alice") || strings.Contains(desc, "p%ss") {
 		t.Fatalf("expected warning with redacted malformed PAC URL, got desc=%q warn=%v", desc, warn)
 	}
@@ -568,18 +568,18 @@ func TestSanitizeURLForPACAndMalformedCredentialRedaction(t *testing.T) {
 	}
 	resetCachesForTest()
 
-	req, _ := http.NewRequest(http.MethodPost, "https://u:secretpass@api.test.abc/v1/models/gemini:generateContent?key=AIzaSecret#frag", nil)
+	req, _ := http.NewRequest(http.MethodPost, "https://u:secretpass@api.example.invalid/v1/models/gemini:generateContent?key=AIzaSecret#frag", nil)
 	if _, err := ProxyFunc()(req); err == nil {
 		t.Fatal("expected error for malformed proxy URL from libproxy")
 	} else if strings.Contains(err.Error(), "bob") || strings.Contains(err.Error(), "p%ss") || strings.Contains(err.Error(), "%ss") {
 		t.Fatalf("ProxyFunc error leaked credentials: %v", err)
 	}
-	if got, _ := seenPACTarg.Load().(string); got != "https://api.test.abc/v1/models/gemini:generateContent" {
+	if got, _ := seenPACTarg.Load().(string); got != "https://api.example.invalid/v1/models/gemini:generateContent" {
 		t.Fatalf("expected sanitized target URL passed to libproxy, got %q", got)
 	}
 
 	// Describe must also return warn=true without leaking credentials when libproxy returns malformed output.
-	descBad, warnBad := Describe(context.Background(), "https://api.test.abc/v1/models/gemini:generateContent")
+	descBad, warnBad := Describe(context.Background(), "https://api.example.invalid/v1/models/gemini:generateContent")
 	if !warnBad {
 		t.Fatalf("expected warn=true from Describe for malformed libproxy output, got %q", descBad)
 	}
@@ -590,7 +590,7 @@ func TestSanitizeURLForPACAndMalformedCredentialRedaction(t *testing.T) {
 	}
 
 	// Next call must invoke runLibProxyFn again because invalid entries were not cached.
-	desc2, warn2 := Describe(context.Background(), "https://api.test.abc/v1/models/gemini:generateContent")
+	desc2, warn2 := Describe(context.Background(), "https://api.example.invalid/v1/models/gemini:generateContent")
 	if warn2 || !strings.Contains(desc2, "http://127.0.0.1:7890") {
 		t.Fatalf("expected invalid libproxy output not cached and third call to succeed, got desc=%q warn=%v", desc2, warn2)
 	}
@@ -601,6 +601,7 @@ func TestSanitizeURLForPACAndMalformedCredentialRedaction(t *testing.T) {
 	// Both *url.Error and formatted non-*url.Error containing malformed credentials
 	// must be redacted by Describe and ProxyFunc without leaking user, password, or escape bytes.
 	clearProxyEnv(t)
+	osProxyDetector = nil
 	origWin := windowsProxyResolver
 	t.Cleanup(func() { windowsProxyResolver = origWin })
 

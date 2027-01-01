@@ -225,6 +225,9 @@ func resolveProxyWithSource(ctx context.Context, target *url.URL) (*url.URL, str
 		}
 		return u, src, false, err
 	}
+	if osProxyDetector != nil {
+		return resolveOSProxyForRequest(ctx, target, envNo)
+	}
 	if runtime.GOOS == "windows" {
 		u, src, err := detectWindowsProxyForRequest(ctx, target, envNo)
 		if src == "" {
