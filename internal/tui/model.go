@@ -301,6 +301,7 @@ func (m *Model) openSetupWizard(reason string, onStartup bool) {
 	m.pickerOpen = false
 	m.permPickerOpen = false
 	m.secretPromptOpen = false
+	m.clearSelection()
 	m.input.Blur()
 	m.setupWizard = newSetupWizard(m.effectiveConfigPath(), reason, onStartup, m.setupProbeFn)
 }
@@ -685,13 +686,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// In-app drag selection over the transcript (wheel events fall through).
 		if !tea.MouseEvent(msg).IsWheel() {
-			if cmd, handled := m.handleRightClickPaste(msg); handled {
-				return m, cmd
-			}
 			if m.pending == nil {
 				if cmd, handled := m.handleMouseSelection(msg); handled {
 					return m, cmd
 				}
+			}
+			if cmd, handled := m.handleRightClickPaste(msg); handled {
+				return m, cmd
 			}
 		}
 		if m.pending != nil {
@@ -980,6 +981,11 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyCtrlY:
+		if m.sel.active {
+			if text := m.selectionText(); text != "" {
+				return m, copyTextCmd("selection", text)
+			}
+		}
 		if cmd := m.copyViewCmd(); cmd != nil {
 			return m, cmd
 		}

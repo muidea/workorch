@@ -199,6 +199,19 @@ func (m *Model) handleMouseSelection(msg tea.MouseMsg) (tea.Cmd, bool) {
 	if msg.Shift || msg.Alt {
 		return nil, false
 	}
+	// Right-clicking while a selection is active (or mid-drag) copies the
+	// selection and clears the highlight instead of pasting into the prompt.
+	if msg.Button == tea.MouseButtonRight && (m.sel.active || m.selDragging) {
+		if msg.Action == tea.MouseActionPress {
+			text := m.selectionText()
+			m.clearSelection()
+			if text != "" {
+				return copyTextCmd("selection", text), true
+			}
+			return nil, true
+		}
+		return nil, true
+	}
 	switch {
 	case msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft:
 		pt, ok := m.transcriptPoint(msg, false)

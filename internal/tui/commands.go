@@ -450,7 +450,7 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 				"  Tab         Complete /cmd or @file      Ctrl+Y      Copy visible view",
 				"  Ctrl+V      Paste clipboard into input",
 				"  Mouse drag  Select transcript text (copied on release); Shift+drag = terminal selection",
-				"  Right-click Paste clipboard into input at the cursor",
+				"  Right-click Copy & clear active selection, or paste clipboard when unselected",
 				"  Up/Down     History / popup navigation  PgUp/PgDn   Scroll transcript / diff",
 				"  End         Jump to bottom & follow     Esc         Cancel running op / close",
 				"  Ctrl+C      Cancel running op / exit",

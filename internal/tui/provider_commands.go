@@ -27,6 +27,7 @@ func (m *Model) openSecretPrompt(providerName string) {
 	m.secretInput.Reset()
 	m.secretInput.Focus()
 	m.completion = completionState{}
+	m.clearSelection()
 	m.layoutViewport()
 }
 

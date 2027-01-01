@@ -2447,3 +2447,144 @@ func TestTUIAsyncCommandsEscCancellationClosures(t *testing.T) {
 		t.Fatalf("expected neutral Skills command cancelled. entry, got %+v", last)
 	}
 }
+
+func TestTUIRightClickWithActiveSelectionCopiesInsteadOfPasting(t *testing.T) {
+	origWrite := writeClipboardText
+	origRead := readClipboardText
+	var copied []string
+	var reads int
+	writeClipboardText = func(text string) (int, error) {
+		copied = append(copied, text)
+		return len(text), nil
+	}
+	readClipboardText = func() (string, error) {
+		reads++
+		return "clipboard body\n", nil
+	}
+	t.Cleanup(func() {
+		writeClipboardText = origWrite
+		readClipboardText = origRead
+	})
+
+	dir := t.TempDir()
+	eng := agent.NewEngine(agent.Options{CWD: dir, Model: "m1", Provider: noopProvider{}})
+	m := NewModel(eng, dir, nil)
+	m.Update(tea.WindowSizeMsg{Width: 90, Height: 24})
+	m.entries = []entry{
+		{role: "user", content: "first line alpha"},
+		{role: "assistant", content: "second line beta"},
+	}
+	m.autoFollow = false
+	m.refreshViewport()
+
+	line := plainLineIndex(t, m, "first line alpha")
+	row := screenRowForLine(m, line)
+	_, mid, _ := splitByCells(m.plainLines[line], 0, 5)
+	wantSel := strings.TrimRight(mid, " \t")
+
+	// 1. Active selection + right-click inside transcript copies & clears without pasting.
+	m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 0, Y: row})
+	m.Update(tea.MouseMsg{Action: tea.MouseActionMotion, Button: tea.MouseButtonLeft, X: 5, Y: row})
+	_, relCmd := m.Update(tea.MouseMsg{Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft, X: 5, Y: row})
+	if relCmd == nil {
+		t.Fatal("expected copy cmd on drag release")
+	}
+	m.Update(relCmd())
+	copied = nil
+
+	_, cmd := m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonRight, X: 2, Y: row})
+	if cmd == nil {
+		t.Fatal("expected right-click with active selection to copy selection")
+	}
+	m.Update(cmd())
+	if reads != 0 || m.input.Value() != "" {
+		t.Fatalf("expected right-click with active selection NOT to paste, reads=%d input=%q", reads, m.input.Value())
+	}
+	if len(copied) != 1 || copied[0] != wantSel {
+		t.Fatalf("expected selected text %q copied, got %+v", wantSel, copied)
+	}
+	if !strings.Contains(m.toast, "Copied selection") || m.sel.active {
+		t.Fatalf("expected selection toast and selection cleared, toast=%q active=%v", m.toast, m.sel.active)
+	}
+	if _, cmd = m.Update(tea.MouseMsg{Action: tea.MouseActionRelease, Button: tea.MouseButtonRight, X: 2, Y: row}); cmd != nil {
+		t.Fatal("expected right-click release swallowed")
+	}
+
+	// 2. Active selection + right-click in input/footer area still copies & clears without pasting.
+	copied = nil
+	m.sel = selection{active: true, anchor: selPoint{line: line, col: 0}, cursor: selPoint{line: line, col: 5}}
+	_, cmd = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonRight, X: 2, Y: m.height - 1})
+	if cmd == nil {
+		t.Fatal("expected right-click outside transcript with active selection to copy")
+	}
+	m.Update(cmd())
+	m.Update(tea.MouseMsg{Action: tea.MouseActionRelease, Button: tea.MouseButtonRight, X: 2, Y: m.height - 1})
+	if reads != 0 || m.input.Value() != "" || m.sel.active || len(copied) != 1 || copied[0] != wantSel {
+		t.Fatalf("unexpected footer right-click result: reads=%d input=%q active=%v copied=%+v", reads, m.input.Value(), m.sel.active, copied)
+	}
+
+	// 3. Subsequent right-click with NO active selection pastes normally.
+	_, cmd = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonRight, X: 2, Y: row})
+	if cmd == nil {
+		t.Fatal("expected right-click without selection to paste")
+	}
+	m.Update(cmd())
+	if reads != 1 || m.input.Value() != "clipboard body" {
+		t.Fatalf("expected normal paste when unselected, reads=%d input=%q", reads, m.input.Value())
+	}
+
+	// 4. Right-click mid-drag copies & clears drag state without pasting; trailing left-release is a no-op.
+	m.input.Reset()
+	copied = nil
+	m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: 0, Y: row})
+	m.Update(tea.MouseMsg{Action: tea.MouseActionMotion, Button: tea.MouseButtonLeft, X: 5, Y: row})
+	_, cmd = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonRight, X: 5, Y: row})
+	if cmd == nil {
+		t.Fatal("expected mid-drag right-click to copy selection")
+	}
+	m.Update(cmd())
+	if reads != 1 || m.input.Value() != "" || m.sel.active || m.selDragging || len(copied) != 1 || copied[0] != wantSel {
+		t.Fatalf("unexpected mid-drag right-click result: reads=%d input=%q active=%v dragging=%v copied=%+v", reads, m.input.Value(), m.sel.active, m.selDragging, copied)
+	}
+	if _, cmd = m.Update(tea.MouseMsg{Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft, X: 5, Y: row}); cmd != nil {
+		t.Fatal("expected trailing left-release after mid-drag right-click to be a no-op")
+	}
+
+	// 5. Shift+Right-click while selection is active leaves selection intact and does not paste.
+	m.sel = selection{active: true, anchor: selPoint{line: line, col: 0}, cursor: selPoint{line: line, col: 5}}
+	if _, cmd = m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonRight, X: 2, Y: row, Shift: true}); cmd != nil {
+		t.Fatal("expected Shift+Right-click ignored")
+	}
+	if reads != 1 || !m.sel.active {
+		t.Fatalf("expected Shift+Right-click to preserve selection without pasting, reads=%d active=%v", reads, m.sel.active)
+	}
+
+	// 6. Ctrl+Y while selection is active copies the selection instead of full view.
+	copied = nil
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyCtrlY})
+	if cmd == nil {
+		t.Fatal("expected Ctrl+Y to copy active selection")
+	}
+	msg := cmd().(clipboardCopiedMsg)
+	m.Update(msg)
+	if msg.label != "selection" || len(copied) != 1 || copied[0] != wantSel {
+		t.Fatalf("expected Ctrl+Y to copy selection %q, got label=%q copied=%+v", wantSel, msg.label, copied)
+	}
+
+	// 7. openSecretPrompt and openSetupWizard clear active selection and drag state.
+	m.sel = selection{active: true, anchor: selPoint{line: line, col: 0}, cursor: selPoint{line: line, col: 5}}
+	m.selDragging = true
+	m.openSecretPrompt("openai")
+	if m.sel.active || m.selDragging {
+		t.Fatal("expected openSecretPrompt to clear selection and drag state")
+	}
+	m.secretPromptOpen = false
+
+	m.sel = selection{active: true, anchor: selPoint{line: line, col: 0}, cursor: selPoint{line: line, col: 5}}
+	m.selDragging = true
+	m.openSetupWizard("test", false)
+	if m.sel.active || m.selDragging {
+		t.Fatal("expected openSetupWizard to clear selection and drag state")
+	}
+	m.setupWizard = nil
+}
