@@ -849,9 +849,9 @@ func TestCustomAliasWithDeepSeekTypeUsesDeepSeekProtocol(t *testing.T) {
 }
 
 func TestOpenAIResponsesRoutesThroughProxyWithoutLocalDNS(t *testing.T) {
-	var seenURI string
+	var seenURI atomic.Value
 	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seenURI = r.RequestURI
+		seenURI.Store(r.RequestURI)
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"proxied-ok\"}\n\n")
 		fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
@@ -868,19 +868,19 @@ func TestOpenAIResponsesRoutesThroughProxyWithoutLocalDNS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected HTTP_PROXY routing without local DNS lookup, got %v", err)
 	}
-	if !strings.Contains(seenURI, "http://api.test.abc/v1/responses") || msg.PlainText() != "proxied-ok" {
-		t.Fatalf("unexpected proxy result: uri=%q msg=%q", seenURI, msg.PlainText())
+	if got, _ := seenURI.Load().(string); !strings.Contains(got, "http://api.test.abc/v1/responses") || msg.PlainText() != "proxied-ok" {
+		t.Fatalf("unexpected proxy result: uri=%q msg=%q", got, msg.PlainText())
 	}
 
 	// Verify ALL_PROXY fallback also routes the request without local DNS resolution.
-	seenURI = ""
+	seenURI.Store("")
 	t.Setenv("HTTP_PROXY", "")
 	t.Setenv("ALL_PROXY", proxySrv.URL)
 	msg2, _, err := p.Stream(context.Background(), ChatRequest{Messages: []Message{TextMessage(RoleUser, "hi again")}}, nil)
 	if err != nil {
 		t.Fatalf("expected ALL_PROXY routing without local DNS lookup, got %v", err)
 	}
-	if !strings.Contains(seenURI, "http://api.test.abc/v1/responses") || msg2.PlainText() != "proxied-ok" {
-		t.Fatalf("unexpected ALL_PROXY result: uri=%q msg=%q", seenURI, msg2.PlainText())
+	if got, _ := seenURI.Load().(string); !strings.Contains(got, "http://api.test.abc/v1/responses") || msg2.PlainText() != "proxied-ok" {
+		t.Fatalf("unexpected ALL_PROXY result: uri=%q msg=%q", got, msg2.PlainText())
 	}
 }

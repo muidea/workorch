@@ -2,6 +2,7 @@ package netproxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -158,6 +159,9 @@ func ProxyFunc() func(*http.Request) (*url.URL, error) {
 			return nil, nil
 		}
 		u, _, _, err := resolveProxyWithSource(req.Context(), req.URL)
+		if err != nil && strings.Contains(err.Error(), "@") {
+			return nil, errors.New(redactProxyError(err))
+		}
 		return u, err
 	}
 }
@@ -176,7 +180,7 @@ func Describe(ctx context.Context, targetURL string) (summary string, warning bo
 	}
 	proxyURL, source, warn, rerr := resolveProxyWithSource(ctx, target)
 	if rerr != nil {
-		return fmt.Sprintf("direct (error: %v, target=%s)", rerr, targetDisplay), true
+		return fmt.Sprintf("direct (error: %s, target=%s)", redactProxyError(rerr), targetDisplay), true
 	}
 	if warn {
 		return fmt.Sprintf("%s (target=%s)", source, targetDisplay), true
@@ -265,28 +269,43 @@ func getCachedOSProxyConfig(ctx context.Context) *osProxyConfig {
 	}
 	osCacheMu.Unlock()
 
-	probeCtx, cancel := context.WithTimeout(ctx, proxyProbeTimeout)
-	defer cancel()
+	if ctx != nil && ctx.Err() != nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
+	probeCtx, cancel := context.WithTimeout(ctx, proxyProbeTimeout)
 	var cfg *osProxyConfig
 	if osProxyDetector != nil {
 		cfg = osProxyDetector(probeCtx)
 	} else {
 		cfg = detectOSProxyConfig(probeCtx)
 	}
+	probeErr := probeCtx.Err()
+	cancel()
 
-	osCacheMu.Lock()
-	osCacheConfig = cfg
-	osCacheExpiresAt = osCacheNow().Add(osProxyCacheTTL)
-	osCacheMu.Unlock()
+	if ctx.Err() == nil && probeErr == nil {
+		osCacheMu.Lock()
+		osCacheConfig = cfg
+		osCacheExpiresAt = osCacheNow().Add(osProxyCacheTTL)
+		osCacheMu.Unlock()
+	}
 	return cfg
 }
 
 func detectOSProxyConfig(ctx context.Context) *osProxyConfig {
+	if ctx != nil && ctx.Err() != nil {
+		return nil
+	}
 	switch runtime.GOOS {
 	case "linux":
 		if cfg := detectGNOMEProxy(ctx); cfg != nil {
 			return cfg
+		}
+		if ctx != nil && ctx.Err() != nil {
+			return nil
 		}
 		return detectKDEProxy()
 	case "darwin":
@@ -320,19 +339,26 @@ func resolveOSProxyForRequest(ctx context.Context, target *url.URL, envNo string
 					return nil, osCfg.Source, false, nil
 				}
 				u, err := url.Parse(ent.proxyStr)
-				return u, osCfg.Source, false, err
+				if err != nil {
+					return nil, osCfg.Source, false, formatInvalidProxyURLError(osCfg.Source, ent.proxyStr, err)
+				}
+				return u, osCfg.Source, false, nil
 			}
 			probeCtx, cancel := context.WithTimeout(ctx, proxyProbeTimeout)
-			out, err := runLibProxyFn(probeCtx, bin, target.String())
+			out, err := runLibProxyFn(probeCtx, bin, sanitizeURLForPAC(target))
 			cancel()
 			if err == nil {
 				resolved := parseLibProxyOutput(out)
-				pacCache.set(cacheKey, pacCacheEntry{proxyStr: resolved, ok: true})
 				if resolved == "" {
+					pacCache.set(cacheKey, pacCacheEntry{proxyStr: "", ok: true})
 					return nil, osCfg.Source, false, nil
 				}
 				u, perr := url.Parse(resolved)
-				return u, osCfg.Source, false, perr
+				if perr != nil {
+					return nil, osCfg.Source, false, formatInvalidProxyURLError(osCfg.Source, resolved, perr)
+				}
+				pacCache.set(cacheKey, pacCacheEntry{proxyStr: resolved, ok: true})
+				return u, osCfg.Source, false, nil
 			}
 		}
 		if osCfg.Manual != nil && (osCfg.Manual.HTTPProxy != "" || osCfg.Manual.HTTPSProxy != "") {
@@ -362,15 +388,185 @@ func pacTargetKey(u *url.URL) string {
 	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host) + u.Path
 }
 
+func sanitizeURLForPAC(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	path := u.Path
+	if path == "" {
+		path = "/"
+	}
+	clean := &url.URL{
+		Scheme: u.Scheme,
+		Host:   u.Host,
+		Path:   path,
+	}
+	return clean.String()
+}
+
+func formatInvalidProxyURLError(source, rawURL string, err error) error {
+	redacted := redactURLString(rawURL)
+	if strings.Contains(rawURL, "@") {
+		return fmt.Errorf("invalid proxy URL %q from %s", redacted, source)
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.Err != nil {
+		return fmt.Errorf("invalid proxy URL %q from %s: %v", redacted, source, ue.Err)
+	}
+	return fmt.Errorf("invalid proxy URL %q from %s", redacted, source)
+}
+
 func redactURLString(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return ""
 	}
 	if u, err := url.Parse(s); err == nil {
+		if u.User == nil && (strings.Contains(u.Opaque, "@") || (u.Scheme == "" && u.Host == "" && strings.Contains(u.Path, "@"))) {
+			return "<redacted-invalid-url>"
+		}
 		return u.Redacted()
 	}
+	if schemeIdx := strings.Index(s, "://"); schemeIdx > 0 {
+		rest := s[schemeIdx+3:]
+		auth, suffix := rest, ""
+		if cut := strings.IndexAny(rest, "/?#"); cut >= 0 {
+			auth = rest[:cut]
+			suffix = rest[cut:]
+		}
+		atIdx := strings.LastIndex(auth, "@")
+		if atIdx >= 0 && !strings.Contains(suffix, "@") {
+			hostPart := auth[atIdx+1:]
+			if hostPart != "" && !strings.ContainsAny(hostPart, " \t\r\n") {
+				return s[:schemeIdx+3] + "xxxxx@" + hostPart + suffix
+			}
+		}
+	}
+	if strings.Contains(s, "@") {
+		return "<redacted-invalid-url>"
+	}
 	return s
+}
+
+func redactQuotedCredentials(msg string) (string, bool) {
+	var b strings.Builder
+	b.Grow(len(msg))
+	redacted := false
+	for i := 0; i < len(msg); {
+		if msg[i] != '"' {
+			b.WriteByte(msg[i])
+			i++
+			continue
+		}
+		j := i + 1
+		escaped := false
+		for j < len(msg) {
+			if escaped {
+				escaped = false
+				j++
+				continue
+			}
+			if msg[j] == '\\' {
+				escaped = true
+				j++
+				continue
+			}
+			if msg[j] == '"' {
+				break
+			}
+			j++
+		}
+		if j >= len(msg) {
+			raw := msg[i:]
+			if strings.Contains(raw, "@") {
+				b.WriteString(`"<redacted-invalid-url>"`)
+				redacted = true
+			} else {
+				b.WriteString(raw)
+			}
+			break
+		}
+		quoted := msg[i : j+1]
+		if strings.Contains(quoted, "@") {
+			redacted = true
+			if unquoted, err := strconv.Unquote(quoted); err == nil {
+				b.WriteString(strconv.Quote(redactURLString(unquoted)))
+			} else {
+				b.WriteString(`"<redacted-invalid-url>"`)
+			}
+		} else {
+			b.WriteString(quoted)
+		}
+		i = j + 1
+	}
+	return b.String(), redacted
+}
+
+func redactProxyError(err error) string {
+	if err == nil {
+		return ""
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		redacted := redactURLString(ue.URL)
+		if strings.Contains(ue.URL, "@") {
+			return fmt.Sprintf("%s %q: invalid URL", ue.Op, redacted)
+		}
+		return fmt.Sprintf("%s %q: %v", ue.Op, redacted, ue.Err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "@") {
+		return msg
+	}
+	msg, redacted := redactQuotedCredentials(msg)
+	if strings.Contains(msg, "@") {
+		var b strings.Builder
+		b.Grow(len(msg))
+		for i := 0; i < len(msg); {
+			if msg[i] == ' ' || msg[i] == '\t' || msg[i] == '\r' || msg[i] == '\n' {
+				b.WriteByte(msg[i])
+				i++
+				continue
+			}
+			j := i
+			for j < len(msg) && msg[j] != ' ' && msg[j] != '\t' && msg[j] != '\r' && msg[j] != '\n' {
+				j++
+			}
+			tok := msg[i:j]
+			if strings.Contains(tok, "@") {
+				lead := 0
+				for lead < len(tok) && strings.ContainsRune(`"'([`, rune(tok[lead])) {
+					lead++
+				}
+				trail := len(tok)
+				for trail > lead && strings.ContainsRune(`"')].,;:`, rune(tok[trail-1])) {
+					trail--
+				}
+				core := tok[lead:trail]
+				if strings.Contains(core, "@") {
+					r := redactURLString(core)
+					if r != core {
+						redacted = true
+					}
+					b.WriteString(tok[:lead])
+					b.WriteString(r)
+					b.WriteString(tok[trail:])
+				} else {
+					b.WriteString(tok)
+				}
+			} else {
+				b.WriteString(tok)
+			}
+			i = j
+		}
+		msg = b.String()
+	}
+	if redacted {
+		if idx := strings.Index(msg, "invalid URL escape"); idx >= 0 {
+			msg = msg[:idx] + "invalid URL"
+		}
+	}
+	return msg
 }
 
 func normalizeProxyURL(raw, defaultScheme string) string {

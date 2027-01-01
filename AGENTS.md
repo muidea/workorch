@@ -30,7 +30,7 @@ WorkOrch is a pure-Go (`Go 1.26.x`, `CGO_ENABLED=0`, zero Node/frontend) single-
 2. **Pure Go interfaces**: Direct Go interface calls only; do not reintroduce EventHub, multi-module buses, Web consoles, or CGo dependencies.
 3. **KV cache stability**: Keep the system prompt prefix deterministic (`base prompt + cwd + rules + skills + mode`); never inject timestamps, step counters, or dynamic todo lists into the system prompt. Keep registered tool specs sorted.
 4. **Data & credential safety**: Never print or commit API keys, live `config/application.toml`, raw diagnostics, `.workorch-data/`, `.workorch-workspaces/`, or `docs/validation-reports/`. Keep `/docs/validation-reports/` in `.gitignore` and verify `git ls-files -- docs/validation-reports` is empty.
-5. **Production LOC target**: Keep production Go code under `cmd/` and `internal/` lean (`<= 30,000` lines); the current total is `22,182` lines across `71` files (`find cmd internal -name '*.go' ! -name '*_test.go' -exec cat {} + | wc -l`).
+5. **Production LOC target**: Keep production Go code under `cmd/` and `internal/` lean (`<= 30,000` lines); the current total is `22,388` lines across `71` files (`find cmd internal -name '*.go' ! -name '*_test.go' -exec cat {} + | wc -l`).
 
 ## Commands
 

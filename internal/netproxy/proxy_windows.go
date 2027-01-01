@@ -90,14 +90,24 @@ func getCachedWindowsRegProxy(ctx context.Context) *httpproxy.Config {
 	}
 	winRegCacheMu.Unlock()
 
+	if ctx != nil && ctx.Err() != nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	probeCtx, cancel := context.WithTimeout(ctx, proxyProbeTimeout)
 	cfg := detectWindowsProxy(probeCtx)
+	probeErr := probeCtx.Err()
 	cancel()
 
-	winRegCacheMu.Lock()
-	winRegCacheCfg = cfg
-	winRegCacheExpiresAt = time.Now().Add(osProxyCacheTTL)
-	winRegCacheMu.Unlock()
+	if ctx.Err() == nil && probeErr == nil {
+		winRegCacheMu.Lock()
+		winRegCacheCfg = cfg
+		winRegCacheExpiresAt = time.Now().Add(osProxyCacheTTL)
+		winRegCacheMu.Unlock()
+	}
 	return cfg
 }
 
@@ -145,7 +155,7 @@ func detectWindowsProxyForRequest(ctx context.Context, target *url.URL, envNo st
 		cacheKey := pacTargetKey(target) + "|" + autoConfigURL + "|" + strconv.FormatBool(autoDetect)
 		ent, hit := pacCache.get(cacheKey)
 		if !hit {
-			at, p, b, ok := resolveWinHTTPPAC(target.String(), autoConfigURL, autoDetect)
+			at, p, b, ok := resolveWinHTTPPAC(sanitizeURLForPAC(target), autoConfigURL, autoDetect)
 			ent = pacCacheEntry{
 				accessType: at,
 				proxyStr:   p,

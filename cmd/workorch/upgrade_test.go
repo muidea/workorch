@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -340,9 +341,9 @@ func clearProxyEnv(t *testing.T) {
 }
 
 func TestUpgradeRoutesThroughProxyEndToEnd(t *testing.T) {
-	var sawTarget string
+	var sawTarget atomic.Value
 	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sawTarget = r.RequestURI
+		sawTarget.Store(r.RequestURI)
 		if r.URL.Host == "upgrade.example.test" && r.URL.Path == "/repos/muidea/workorch/releases/latest" {
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"tag_name":"v0.9.9"}`)
@@ -372,8 +373,8 @@ func TestUpgradeRoutesThroughProxyEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upgrade through proxy failed: %v", err)
 	}
-	if !strings.Contains(sawTarget, "http://upgrade.example.test/repos/muidea/workorch/releases/latest") {
-		t.Fatalf("expected request routed via HTTP proxy, saw RequestURI=%q", sawTarget)
+	if got, _ := sawTarget.Load().(string); !strings.Contains(got, "http://upgrade.example.test/repos/muidea/workorch/releases/latest") {
+		t.Fatalf("expected request routed via HTTP proxy, saw RequestURI=%q", got)
 	}
 	if !strings.Contains(out.String(), "Update available: v0.3.0 -> v0.9.9") {
 		t.Fatalf("unexpected output: %q", out.String())

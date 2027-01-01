@@ -2,14 +2,20 @@ package netproxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/net/http/httpproxy"
 )
 
 func clearProxyEnv(t *testing.T) {
@@ -389,5 +395,251 @@ func TestDescribeRedactsProxyCredentials(t *testing.T) {
 	}
 	if !strings.Contains(desc, "source=env") || !strings.Contains(desc, "proxy.corp:8080") {
 		t.Fatalf("unexpected Describe output: %q", desc)
+	}
+}
+
+func TestCancelledContextDoesNotPoisonOSProxyCache(t *testing.T) {
+	clearProxyEnv(t)
+	origDet := osProxyDetector
+	t.Cleanup(func() {
+		osProxyDetector = origDet
+		resetCachesForTest()
+	})
+
+	var calls atomic.Int32
+	goodCfg := &osProxyConfig{
+		Source: "gnome",
+		Manual: &httpproxy.Config{
+			HTTPProxy:  "http://127.0.0.1:7890",
+			HTTPSProxy: "http://127.0.0.1:7890",
+		},
+	}
+	osProxyDetector = func(context.Context) *osProxyConfig {
+		calls.Add(1)
+		return goodCfg
+	}
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	// Cold cache + already-cancelled ctx must not probe or poison cache.
+	if cfg := getCachedOSProxyConfig(canceledCtx); cfg != nil {
+		t.Fatalf("expected nil on cold cache with cancelled ctx, got %+v", cfg)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("expected detector not called for already-cancelled ctx, got %d calls", calls.Load())
+	}
+
+	// Follow-up healthy request probes and populates the cache.
+	if cfg := getCachedOSProxyConfig(context.Background()); cfg == nil || cfg.Source != "gnome" {
+		t.Fatalf("expected healthy call to return gnome config, got %+v", cfg)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected 1 detector call after healthy request, got %d", calls.Load())
+	}
+
+	// Warm cache + already-cancelled ctx returns cached config without re-probing.
+	if cfg := getCachedOSProxyConfig(canceledCtx); cfg == nil || cfg.Source != "gnome" {
+		t.Fatalf("expected warm cache hit on cancelled ctx, got %+v", cfg)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected warm cache hit without re-probe, got %d calls", calls.Load())
+	}
+
+	// Mid-probe cancellation returning nil must not poison the cache for the next healthy call.
+	resetCachesForTest()
+	calls.Store(0)
+	midCtx, midCancel := context.WithCancel(context.Background())
+	osProxyDetector = func(context.Context) *osProxyConfig {
+		if calls.Add(1) == 1 {
+			midCancel()
+			return nil
+		}
+		return goodCfg
+	}
+	if cfg := getCachedOSProxyConfig(midCtx); cfg != nil {
+		t.Fatalf("expected nil on mid-probe cancellation, got %+v", cfg)
+	}
+	if cfg := getCachedOSProxyConfig(context.Background()); cfg == nil || cfg.Source != "gnome" {
+		t.Fatalf("expected follow-up healthy call after mid-probe cancel to succeed, got %+v", cfg)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expected detector called twice (cancelled probe not cached), got %d", calls.Load())
+	}
+
+	// Cancelled ctx on Linux must not fall back to KDE kioslaverc.
+	if runtime.GOOS == "linux" {
+		tmpHome := t.TempDir()
+		cfgDir := filepath.Join(tmpHome, ".config")
+		if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cfgDir, "kioslaverc"), []byte("[Proxy Settings]\nProxyType=1\nhttpProxy=http://127.0.0.1 7890\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", tmpHome)
+		if cfg := detectOSProxyConfig(canceledCtx); cfg != nil {
+			t.Fatalf("expected nil from detectOSProxyConfig with cancelled ctx (no KDE fallback), got %+v", cfg)
+		}
+	}
+}
+
+func TestSanitizeURLForPACAndMalformedCredentialRedaction(t *testing.T) {
+	clearProxyEnv(t)
+
+	uWithPath, _ := url.Parse("https://u:secretpass@api.test.abc/v1/models/gemini:generateContent?key=AIzaSecret#frag")
+	if got := sanitizeURLForPAC(uWithPath); got != "https://api.test.abc/v1/models/gemini:generateContent" {
+		t.Fatalf("unexpected sanitized URL with path: %q", got)
+	}
+	uNoPath, _ := url.Parse("https://u:secretpass@api.test.abc?key=AIzaSecret#frag")
+	if got := sanitizeURLForPAC(uNoPath); got != "https://api.test.abc/" {
+		t.Fatalf("unexpected sanitized URL without path: %q", got)
+	}
+
+	for _, tc := range []struct {
+		raw       string
+		forbidden []string
+		wantSub   string
+	}{
+		{
+			raw:       "http://alice:p%ss@pac.corp:badport/proxy.pac",
+			forbidden: []string{"alice", "p%ss"},
+			wantSub:   "pac.corp:badport/proxy.pac",
+		},
+		{
+			raw:       "http://alice:p@ss%2@pac.corp:badport/proxy.pac",
+			forbidden: []string{"alice", "p@ss%2"},
+			wantSub:   "pac.corp:badport/proxy.pac",
+		},
+		{
+			raw:       "http://alice:p/ss%2@pac.corp:8080/proxy.pac",
+			forbidden: []string{"alice", "p/ss"},
+			wantSub:   "<redacted-invalid-url>",
+		},
+		{
+			raw:       "alice:p%ss@pac.corp:badport",
+			forbidden: []string{"alice", "p%ss"},
+			wantSub:   "<redacted-invalid-url>",
+		},
+	} {
+		got := redactURLString(tc.raw)
+		for _, f := range tc.forbidden {
+			if strings.Contains(got, f) {
+				t.Fatalf("redactURLString(%q) leaked %q in %q", tc.raw, f, got)
+			}
+		}
+		if !strings.Contains(got, tc.wantSub) {
+			t.Fatalf("redactURLString(%q) = %q, want substring %q", tc.raw, got, tc.wantSub)
+		}
+	}
+
+	origDet, origLook, origRun := osProxyDetector, lookPathProxyFn, runLibProxyFn
+	t.Cleanup(func() {
+		osProxyDetector = origDet
+		lookPathProxyFn = origLook
+		runLibProxyFn = origRun
+		resetCachesForTest()
+	})
+
+	// Malformed credentialed AutoConfigURL in missing-helper warning.
+	osProxyDetector = func(context.Context) *osProxyConfig {
+		return &osProxyConfig{
+			Source:        "gnome-pac",
+			AutoConfigURL: "http://alice:p%ss@pac.corp:badport/proxy.pac",
+		}
+	}
+	lookPathProxyFn = func() string { return "" }
+	resetCachesForTest()
+	desc, warn := Describe(context.Background(), "https://api.test.abc/v1/responses")
+	if !warn || strings.Contains(desc, "alice") || strings.Contains(desc, "p%ss") {
+		t.Fatalf("expected warning with redacted malformed PAC URL, got desc=%q warn=%v", desc, warn)
+	}
+
+	// Sanitized target passed to runLibProxyFn, and malformed libproxy output is redacted & NOT cached.
+	lookPathProxyFn = func() string { return "/usr/bin/proxy" }
+	var seenPACTarg atomic.Value
+	var runCalls atomic.Int32
+	runLibProxyFn = func(_ context.Context, _, targetURL string) (string, error) {
+		seenPACTarg.Store(targetURL)
+		if runCalls.Add(1) <= 2 {
+			return "http://bob:p%ss@proxy.corp:badport\n", nil
+		}
+		return "http://127.0.0.1:7890\n", nil
+	}
+	resetCachesForTest()
+
+	req, _ := http.NewRequest(http.MethodPost, "https://u:secretpass@api.test.abc/v1/models/gemini:generateContent?key=AIzaSecret#frag", nil)
+	if _, err := ProxyFunc()(req); err == nil {
+		t.Fatal("expected error for malformed proxy URL from libproxy")
+	} else if strings.Contains(err.Error(), "bob") || strings.Contains(err.Error(), "p%ss") || strings.Contains(err.Error(), "%ss") {
+		t.Fatalf("ProxyFunc error leaked credentials: %v", err)
+	}
+	if got, _ := seenPACTarg.Load().(string); got != "https://api.test.abc/v1/models/gemini:generateContent" {
+		t.Fatalf("expected sanitized target URL passed to libproxy, got %q", got)
+	}
+
+	// Describe must also return warn=true without leaking credentials when libproxy returns malformed output.
+	descBad, warnBad := Describe(context.Background(), "https://api.test.abc/v1/models/gemini:generateContent")
+	if !warnBad {
+		t.Fatalf("expected warn=true from Describe for malformed libproxy output, got %q", descBad)
+	}
+	for _, f := range []string{"bob", "p%ss", "%ss"} {
+		if strings.Contains(descBad, f) {
+			t.Fatalf("Describe leaked %q from malformed libproxy output: %q", f, descBad)
+		}
+	}
+
+	// Next call must invoke runLibProxyFn again because invalid entries were not cached.
+	desc2, warn2 := Describe(context.Background(), "https://api.test.abc/v1/models/gemini:generateContent")
+	if warn2 || !strings.Contains(desc2, "http://127.0.0.1:7890") {
+		t.Fatalf("expected invalid libproxy output not cached and third call to succeed, got desc=%q warn=%v", desc2, warn2)
+	}
+	if runCalls.Load() != 3 {
+		t.Fatalf("expected 3 libproxy calls, got %d", runCalls.Load())
+	}
+
+	// Both *url.Error and formatted non-*url.Error containing malformed credentials
+	// must be redacted by Describe and ProxyFunc without leaking user, password, or escape bytes.
+	clearProxyEnv(t)
+	origWin := windowsProxyResolver
+	t.Cleanup(func() { windowsProxyResolver = origWin })
+
+	_, rawParseErr := url.Parse("http://carol:my%secret@proxy.corp:badport")
+	if rawParseErr == nil {
+		t.Fatal("expected url.Parse error for malformed proxy URL")
+	}
+	errCases := []struct {
+		name string
+		err  error
+	}{
+		{name: "url.Error", err: rawParseErr},
+		{
+			name: "formatted",
+			err:  errors.New(`invalid proxy address "http://carol:my%secret@proxy.corp:badport": parse "http://carol:my%secret@proxy.corp:badport": invalid URL escape "%se"`),
+		},
+	}
+	for _, tc := range errCases {
+		windowsProxyResolver = func(_ context.Context, _ *url.URL, _ string) (*url.URL, string, error) {
+			return nil, "windows-pac", tc.err
+		}
+		desc3, warn3 := Describe(context.Background(), "https://api.openai.com/v1")
+		if !warn3 || !strings.Contains(desc3, "proxy.corp:badport") {
+			t.Fatalf("[%s] expected warning keeping host, got desc=%q warn=%v", tc.name, desc3, warn3)
+		}
+		for _, f := range []string{"carol", "my%secret", "%se"} {
+			if strings.Contains(desc3, f) {
+				t.Fatalf("[%s] Describe leaked %q: %q", tc.name, f, desc3)
+			}
+		}
+		pfReq, _ := http.NewRequest(http.MethodGet, "https://api.openai.com/v1", nil)
+		if _, err := ProxyFunc()(pfReq); err == nil {
+			t.Fatalf("[%s] expected ProxyFunc error", tc.name)
+		} else {
+			for _, f := range []string{"carol", "my%secret", "%se"} {
+				if strings.Contains(err.Error(), f) {
+					t.Fatalf("[%s] ProxyFunc leaked %q: %v", tc.name, f, err)
+				}
+			}
+		}
 	}
 }

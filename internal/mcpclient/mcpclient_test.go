@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -122,9 +123,9 @@ func TestManagerStdioAndHTTP(t *testing.T) {
 }
 
 func TestHTTPClientRoutesThroughProxy(t *testing.T) {
-	var seenURI string
+	var seenURI atomic.Value
 	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seenURI = r.RequestURI
+		seenURI.Store(r.RequestURI)
 		var req jsonRPCRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			w.WriteHeader(400)
@@ -158,7 +159,7 @@ func TestHTTPClientRoutesThroughProxy(t *testing.T) {
 	if err != nil || len(tools) != 1 || tools[0].Name != "proxied_tool" {
 		t.Fatalf("unexpected tools via proxy: tools=%+v err=%v", tools, err)
 	}
-	if !strings.Contains(seenURI, "http://mcp.test.abc/mcp") {
-		t.Fatalf("expected proxy URI http://mcp.test.abc/mcp, got %q", seenURI)
+	if got, _ := seenURI.Load().(string); !strings.Contains(got, "http://mcp.test.abc/mcp") {
+		t.Fatalf("expected proxy URI http://mcp.test.abc/mcp, got %q", got)
 	}
 }
