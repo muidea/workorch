@@ -403,7 +403,7 @@ func applyEnv(cfg *Config) error {
 			}
 		}
 	}
-	if cfg.Provider.APIKey == "" && len(cfg.Providers) == 0 && len(cfg.LoadedFrom) == 0 {
+	if cfg.Provider.APIKey == "" && len(cfg.Providers) == 0 && strings.TrimSpace(cfg.DefaultProvider) == "" && strings.TrimSpace(os.Getenv("WORKORCH_PROVIDER")) == "" {
 		for _, env := range []struct {
 			key      string
 			provider string

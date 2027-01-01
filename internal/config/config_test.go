@@ -582,3 +582,61 @@ defaultModel = "qwen2.5-coder"
 		t.Fatalf("expected ready for --base-url override without key, got %+v", rd)
 	}
 }
+
+func TestZeroProviderConfigFilePreservesVendorAutoDetectAndReadiness(t *testing.T) {
+	home := t.TempDir()
+	clearEnvs := func(t *testing.T) {
+		t.Helper()
+		for _, k := range []string{
+			"WORKORCH_API_KEY", "WORKORCH_PROVIDER", "WORKORCH_BASE_URL",
+			"WORKORCH_MODEL", "WORKORCH_PROVIDERS_JSON", "WORKORCH_PERMISSION_MODE",
+			"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY",
+		} {
+			t.Setenv(k, "")
+		}
+		t.Setenv("WORKORCH_HOME", home)
+	}
+
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("permissionMode = \"full_auto\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. DEEPSEEK_API_KEY auto-detect still works when config.toml only sets global options.
+	clearEnvs(t)
+	t.Setenv("DEEPSEEK_API_KEY", "sk-ds-auto")
+	cfg, err := Load(t.TempDir(), Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PermissionMode != "full_auto" || cfg.Provider.Name != "deepseek" || cfg.Provider.Type != "deepseek" || cfg.Provider.APIKey != "sk-ds-auto" {
+		t.Fatalf("unexpected auto-detected config: perm=%q prov=%+v", cfg.PermissionMode, cfg.Provider)
+	}
+	if rd := cfg.CheckProviderReadiness(); !rd.Ready || rd.Reason != ReadinessReady {
+		t.Fatalf("expected ready with vendor env key, got %+v", rd)
+	}
+
+	// 2. Explicit WORKORCH_PROVIDER=openai must not be hijacked by DEEPSEEK_API_KEY.
+	clearEnvs(t)
+	t.Setenv("WORKORCH_PROVIDER", "openai")
+	t.Setenv("DEEPSEEK_API_KEY", "sk-ds-auto")
+	cfg, err = Load(t.TempDir(), Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Provider.Type != "openai" || cfg.Provider.APIKey != "" {
+		t.Fatalf("expected WORKORCH_PROVIDER=openai preserved without hijack, got %+v", cfg.Provider)
+	}
+
+	// 3. With no API keys and no providers configured, readiness reports ReadinessNoConfig.
+	clearEnvs(t)
+	cfg, err = Load(t.TempDir(), Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PermissionMode != "full_auto" {
+		t.Fatalf("expected permissionMode=full_auto loaded, got %q", cfg.PermissionMode)
+	}
+	if rd := cfg.CheckProviderReadiness(); rd.Ready || rd.Reason != ReadinessNoConfig {
+		t.Fatalf("expected no_config for providerless config.toml, got %+v", rd)
+	}
+}

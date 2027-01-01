@@ -233,7 +233,7 @@ func (c Config) CheckProviderReadiness() ProviderReadiness {
 			Message:      fmt.Sprintf("Provider %q references ${%s}, which is not set in the environment.", name, envName),
 		}
 	}
-	if len(c.Providers) > 0 || len(c.LoadedFrom) > 0 {
+	if len(c.Providers) > 0 || strings.TrimSpace(c.DefaultProvider) != "" {
 		return ProviderReadiness{
 			Ready:        false,
 			Reason:       ReadinessMissingAPIKey,

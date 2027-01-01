@@ -2826,3 +2826,65 @@ func TestTUIPermCommandPersistsToConfigAndReloads(t *testing.T) {
 		t.Fatalf("expected no config.toml created in temp HOME, err=%v", err)
 	}
 }
+
+func TestTUIPermPersistInZeroConfigVendorEnvMode(t *testing.T) {
+	for _, k := range []string{
+		"WORKORCH_API_KEY", "WORKORCH_PROVIDER", "WORKORCH_BASE_URL",
+		"WORKORCH_MODEL", "WORKORCH_PROVIDERS_JSON", "WORKORCH_PERMISSION_MODE",
+		"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY",
+	} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("WORKORCH_HOME", t.TempDir())
+	t.Setenv("DEEPSEEK_API_KEY", "sk-ds-zero-cfg")
+
+	dir := t.TempDir()
+	cfg, err := config.Load(dir, config.Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Provider.Type != "deepseek" || cfg.PermissionMode != "ask" {
+		t.Fatalf("unexpected initial zero-config load: perm=%q prov=%+v", cfg.PermissionMode, cfg.Provider)
+	}
+
+	eng := agent.NewEngine(agent.Options{
+		CWD:      dir,
+		Model:    cfg.Provider.Model,
+		Provider: noopProvider{},
+		Gate:     permission.NewGate(permission.Mode(cfg.PermissionMode), nil),
+	})
+	m := NewModel(eng, dir, nil)
+	m.cfg = &cfg
+	m.configPath = cfg.ConfigFile
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+
+	out := m.handleSlashCommand("/perm full_auto")
+	if !out.handled || eng.PermissionMode() != permission.ModeFullAuto {
+		t.Fatalf("expected /perm full_auto applied, out=%+v mode=%s", out, eng.PermissionMode())
+	}
+
+	// Simulated restart with DEEPSEEK_API_KEY keeps both full_auto and vendor auto-detect.
+	reloaded, err := config.Load(dir, config.Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.PermissionMode != "full_auto" || reloaded.Provider.Type != "deepseek" || reloaded.Provider.APIKey != "sk-ds-zero-cfg" {
+		t.Fatalf("unexpected reloaded zero-config state: perm=%q prov=%+v", reloaded.PermissionMode, reloaded.Provider)
+	}
+	if rd := reloaded.CheckProviderReadiness(); !rd.Ready {
+		t.Fatalf("expected reloaded config ready, got %+v", rd)
+	}
+
+	// Simulated restart without DEEPSEEK_API_KEY keeps full_auto and reports ReadinessNoConfig.
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	reloaded2, err := config.Load(dir, config.Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded2.PermissionMode != "full_auto" {
+		t.Fatalf("expected permissionMode=full_auto retained, got %q", reloaded2.PermissionMode)
+	}
+	if rd := reloaded2.CheckProviderReadiness(); rd.Ready || rd.Reason != config.ReadinessNoConfig {
+		t.Fatalf("expected ReadinessNoConfig without vendor key, got %+v", rd)
+	}
+}
