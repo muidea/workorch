@@ -202,7 +202,7 @@ workorch --acp
 
 内置斜杠命令：`/plan`、`/build`、`/perm`（支持 `read_only|ask|full_auto|reset`）、`/setup`（交互式 LLM Provider 配置向导）、`/provider [list|use|default|add|set|key|remove]`、`/model [id|provider/id|list|add|remove|default]`、`/effort [none|low|medium|high|max|off]`、`/compact`、`/undo`、`/diff`、`/trace`、`/status`、`/skills [list|show|reload|status|avail|use|remove|sync]`、`/mcp [reload]`、`/export [path]`、`/init`、`/new`、`/sessions`、`/clear`、`/help`、`/exit`（`/quit`），以及 `!<cmd>` 本地直跑命令。
 
-> 在 TUI 中执行 `/setup`、`/provider add/set/key/default/remove` 与 `/model add/remove/default` 会以 `0600` 权限原子写回当前 `config.toml`；`/setup` 与不带参数的 `/provider key <name>` 会使用掩码输入框（`••••`），且历史与提示中均自动脱敏明文密钥。
+> 在 TUI 中执行 `/perm <read_only|ask|full_auto>`（含 `Ctrl+P` 权限选择器；`reset` 仅清空当前会话授权）、`/setup`、`/provider add/set/key/default/remove` 与 `/model add/remove/default` 会以 `0600` 权限原子写回当前 `config.toml`；`/setup` 与不带参数的 `/provider key <name>` 会使用掩码输入框（`••••`），且历史与提示中均自动脱敏明文密钥。
 
 | 快捷键 | 功能 |
 | --- | --- |

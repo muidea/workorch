@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/muidea/workorch/internal/config"
 	"github.com/muidea/workorch/internal/permission"
 	"github.com/muidea/workorch/internal/session"
 )
@@ -423,7 +424,7 @@ func (m *Model) handleSlashCommand(input string) slashOutcome {
 				"Slash commands:",
 				"  /plan                              Switch to read-only PLAN mode",
 				"  /build                             Switch to BUILD mode",
-				"  /perm [read_only|ask|full_auto|reset]  Open permission picker or set policy",
+				"  /perm [read_only|ask|full_auto|reset]  Open permission picker or set & save policy",
 				"  /setup                             Launch interactive LLM provider setup wizard",
 				"  /provider [list|use|default|add|set|key|remove]  Manage & switch providers",
 				"  /model [id|provider/id|list|add|remove|default]  View, switch, or configure models",
@@ -569,23 +570,79 @@ func formatSessionGrants(tools, dirs []string) string {
 	return strings.Join(parts, " ")
 }
 
+func (m *Model) configuredConfigPath() string {
+	if strings.TrimSpace(m.configPath) != "" {
+		return strings.TrimSpace(m.configPath)
+	}
+	if m.cfg != nil && strings.TrimSpace(m.cfg.ConfigFile) != "" {
+		return strings.TrimSpace(m.cfg.ConfigFile)
+	}
+	return ""
+}
+
+func (m *Model) persistPermissionMode(mode permission.Mode) (string, error) {
+	path := m.configuredConfigPath()
+	if path == "" {
+		return "", nil
+	}
+	fileCfg, err := config.LoadConfigFile(path)
+	if err != nil {
+		return path, err
+	}
+	fileCfg.PermissionMode = string(mode)
+	if err := config.SaveConfigFile(path, fileCfg); err != nil {
+		return path, err
+	}
+	if m.cfg != nil {
+		m.cfg.PermissionMode = string(mode)
+		m.cfg.ConfigFile = path
+	}
+	return path, nil
+}
+
+func normalizePermEnv(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "read_only", "read-only":
+		return string(permission.ModeReadOnly)
+	case "full_auto", "full-auto", "auto":
+		return string(permission.ModeFullAuto)
+	case "ask":
+		return string(permission.ModeAsk)
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+}
+
 func (m *Model) setPermByArg(argLower string) (string, bool) {
+	var mode permission.Mode
 	switch argLower {
 	case "read_only", "read-only", "ro":
-		m.engine.SetPermissionMode(permission.ModeReadOnly)
-		return fmt.Sprintf("Permission mode set to %s.", m.engine.PermissionMode()), true
+		mode = permission.ModeReadOnly
 	case "ask":
-		m.engine.SetPermissionMode(permission.ModeAsk)
-		return fmt.Sprintf("Permission mode set to %s.", m.engine.PermissionMode()), true
+		mode = permission.ModeAsk
 	case "full_auto", "full-auto", "auto":
-		m.engine.SetPermissionMode(permission.ModeFullAuto)
-		return fmt.Sprintf("Permission mode set to %s.", m.engine.PermissionMode()), true
+		mode = permission.ModeFullAuto
 	case "reset", "clear-grants":
 		m.engine.ResetPermissionGrants()
 		return "Cleared session permission grants.", true
 	default:
 		return "", false
 	}
+	m.engine.SetPermissionMode(mode)
+	if m.cfg != nil {
+		m.cfg.PermissionMode = string(mode)
+	}
+	path, err := m.persistPermissionMode(mode)
+	if err != nil {
+		return fmt.Sprintf("Permission mode set to %s (session only; failed to save %s: %v).", mode, path, err), true
+	}
+	if path != "" {
+		if envPerm := strings.TrimSpace(os.Getenv("WORKORCH_PERMISSION_MODE")); envPerm != "" && normalizePermEnv(envPerm) != string(mode) {
+			return fmt.Sprintf("Permission mode set to %s (saved to %s; note: WORKORCH_PERMISSION_MODE=%s will override on restart unless unset).", mode, path, envPerm), true
+		}
+		return fmt.Sprintf("Permission mode set to %s (saved to %s).", mode, path), true
+	}
+	return fmt.Sprintf("Permission mode set to %s.", mode), true
 }
 
 func (m *Model) applyPermChoice(choice string) {

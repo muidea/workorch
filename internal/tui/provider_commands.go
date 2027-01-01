@@ -142,6 +142,9 @@ func (m *Model) syncRuntimeFromSaved(fileCfg config.Config, path string) {
 	cfg := m.ensureConfig()
 	cfg.ConfigFile = path
 	cfg.DefaultProvider = fileCfg.DefaultProvider
+	if fileCfg.PermissionMode != "" {
+		cfg.PermissionMode = fileCfg.PermissionMode
+	}
 	if cfg.Providers == nil {
 		cfg.Providers = make(map[string]config.ProviderConfig, len(fileCfg.Providers))
 	}

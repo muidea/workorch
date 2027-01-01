@@ -2695,3 +2695,134 @@ func TestTUIInvisibleSelectionAndSiblingOverlayReset(t *testing.T) {
 	}
 	m.permPickerOpen = false
 }
+
+func TestTUIPermCommandPersistsToConfigAndReloads(t *testing.T) {
+	t.Setenv("WORKORCH_PERMISSION_MODE", "")
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("USERPROFILE", tmpHome)
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	seed := strings.Join([]string{
+		`defaultProvider = "deepseek"`,
+		`permissionMode = "ask"`,
+		``,
+		`[providers.deepseek]`,
+		`type = "deepseek"`,
+		`baseURL = "https://api.deepseek.com/v1"`,
+		`apiKey = "${DEEPSEEK_API_KEY}"`,
+		`defaultModel = "deepseek-flash"`,
+		``,
+		`[[mcpServers]]`,
+		`name = "fs"`,
+		`transport = "stdio"`,
+		`command = "echo"`,
+		``,
+	}, "\n")
+	if err := os.WriteFile(cfgPath, []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.Load(dir, config.Overrides{ConfigPath: cfgPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := agent.NewEngine(agent.Options{
+		CWD:      dir,
+		Model:    "m1",
+		Provider: noopProvider{},
+		Gate:     permission.NewGate(permission.Mode(cfg.PermissionMode), nil),
+	})
+	m := NewModel(eng, dir, nil)
+	m.cfg = &cfg
+	m.configPath = cfgPath
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+
+	// 1. /perm full_auto persists atomically with 0600, preserves other config fields, and survives reload.
+	out := m.handleSlashCommand("/perm full_auto")
+	if !out.handled || eng.PermissionMode() != permission.ModeFullAuto || m.cfg.PermissionMode != "full_auto" {
+		t.Fatalf("unexpected /perm full_auto result: out=%+v mode=%s cfg=%q", out, eng.PermissionMode(), m.cfg.PermissionMode)
+	}
+	if !strings.Contains(out.notice, "saved to "+cfgPath) {
+		t.Fatalf("expected save confirmation in notice, got %q", out.notice)
+	}
+	if runtime.GOOS != "windows" {
+		if info, err := os.Stat(cfgPath); err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("expected 0600 config file mode, info=%v err=%v", info, err)
+		}
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "${DEEPSEEK_API_KEY}") {
+		t.Fatalf("expected raw env ref preserved in saved config, got:\n%s", string(raw))
+	}
+	reloaded, err := config.Load(dir, config.Overrides{ConfigPath: cfgPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.PermissionMode != "full_auto" || reloaded.DefaultProvider != "deepseek" || len(reloaded.MCPServers) != 1 || reloaded.MCPServers[0].Name != "fs" {
+		t.Fatalf("unexpected reloaded config: %+v", reloaded)
+	}
+
+	// Ctrl+P -> '1' persists read_only; /perm ask from read_only still persists ask.
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'1'}})
+	if eng.PermissionMode() != permission.ModeReadOnly {
+		t.Fatalf("expected read_only after Ctrl+P + 1, got %s", eng.PermissionMode())
+	}
+	if saved, err := config.LoadConfigFile(cfgPath); err != nil || saved.PermissionMode != "read_only" {
+		t.Fatalf("expected persisted read_only, got %+v err=%v", saved, err)
+	}
+	out = m.handleSlashCommand("/perm ask")
+	if !out.handled || eng.PermissionMode() != permission.ModeAsk {
+		t.Fatalf("expected /perm ask from read_only to succeed, out=%+v mode=%s", out, eng.PermissionMode())
+	}
+	if saved, err := config.LoadConfigFile(cfgPath); err != nil || saved.PermissionMode != "ask" {
+		t.Fatalf("expected persisted ask, got %+v err=%v", saved, err)
+	}
+
+	// 2. /perm reset clears session grants without touching config.toml.
+	eng.SetPermissionMode(permission.ModeFullAuto)
+	m.handleSlashCommand("/perm reset")
+	if saved, err := config.LoadConfigFile(cfgPath); err != nil || saved.PermissionMode != "ask" {
+		t.Fatalf("expected /perm reset not to alter saved permissionMode 'ask', got %+v err=%v", saved, err)
+	}
+
+	// 3. WORKORCH_PERMISSION_MODE override hint shown when env differs, suppressed when alias matches.
+	t.Setenv("WORKORCH_PERMISSION_MODE", "read_only")
+	out = m.handleSlashCommand("/perm full_auto")
+	if !strings.Contains(out.notice, "WORKORCH_PERMISSION_MODE=read_only will override on restart") {
+		t.Fatalf("expected env override hint, got %q", out.notice)
+	}
+	t.Setenv("WORKORCH_PERMISSION_MODE", "full-auto")
+	out = m.handleSlashCommand("/perm full_auto")
+	if strings.Contains(out.notice, "override on restart") {
+		t.Fatalf("did not expect env override hint for matching alias, got %q", out.notice)
+	}
+	t.Setenv("WORKORCH_PERMISSION_MODE", "")
+
+	// 4. Corrupt config.toml still applies in-memory and reports session-only warning.
+	badPath := filepath.Join(t.TempDir(), "bad.toml")
+	if err := os.WriteFile(badPath, []byte("not = [valid toml"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.configPath = badPath
+	out = m.handleSlashCommand("/perm read_only")
+	if eng.PermissionMode() != permission.ModeReadOnly || !strings.Contains(out.notice, "session only; failed to save") {
+		t.Fatalf("expected in-memory switch with save error notice, mode=%s notice=%q", eng.PermissionMode(), out.notice)
+	}
+
+	// 5. Unconfigured in-memory Model (configPath == "" && cfg == nil) must not create ~/.workorch/config.toml.
+	memEng := agent.NewEngine(agent.Options{CWD: dir, Model: "m1", Provider: noopProvider{}})
+	memModel := NewModel(memEng, dir, nil)
+	memOut := memModel.handleSlashCommand("/perm full_auto")
+	if memEng.PermissionMode() != permission.ModeFullAuto || strings.Contains(memOut.notice, "saved to") {
+		t.Fatalf("expected in-memory only update for unconfigured model, mode=%s notice=%q", memEng.PermissionMode(), memOut.notice)
+	}
+	if _, err := os.Stat(filepath.Join(tmpHome, ".workorch", "config.toml")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected no config.toml created in temp HOME, err=%v", err)
+	}
+}
